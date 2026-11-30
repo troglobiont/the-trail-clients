@@ -756,7 +756,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     }, existing.voided ? 'subtle' : 'subtle danger'));
   }
 
-  function editPayment({ clientId, serviceId, period, suggested, existing, fromAccount = false, paymentDate, onSaved } = {}) {
+  function editPayment({ clientId, serviceId, period, suggested, existing, fromAccount = false, paymentDate, onSaved, showHistory = false } = {}) {
     const all = choices();
     const own = clientId ? choices(clientId) : all;
     if (!own.length && !existing) return noService(clientId);
@@ -832,7 +832,10 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       };
       currency.addEventListener('change', () => { currencyChosen = true; sync(); });
       for (const allocation of existing?.allocations || [{ serviceId: seed }]) add(allocation, Boolean(clientId && !existing));
-      append(form, field('Дата получения', date), append(el('div', null, 'account-fields'), field('Получено', amount), field('Валюта платежа', currency)), payerField,
+      append(form, showHistory && button('История оплат и занятий',()=>{
+        form.closest('dialog').close();
+        openClient(clientId,{history:true});
+      },'back subtle'), field('Дата получения', date), append(el('div', null, 'account-fields'), field('Получено', amount), field('Валюта платежа', currency)), payerField,
         el('h3', 'Что покрывает оплата'), lines, row(button('+ Услуга или месяц', () => add({}, false), 'subtle')), noteField);
       correction(form, existing);
       return () => {
@@ -982,7 +985,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       .map(({service,month:period,due,remaining})=>({
       name:clientName(service.clientId), title:'Оплата · '+serviceTitle(service),
       due, next:A.money(remaining,service.currency), reminder:true, payment:true,
-      open:clientId?()=>navigate('#account'):()=>editPayment({clientId:service.clientId,serviceId:service.id,period,suggested:remaining})
+      open:clientId?()=>navigate('#account'):()=>editPayment({clientId:service.clientId,serviceId:service.id,period,suggested:remaining,showHistory:true})
     }));
   }
 
@@ -1371,6 +1374,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       return [withRestore(line(label,lastSession ? 'Последнее занятие · '+formatDate(lastSession) :
         lastPayment ? 'Последняя оплата · '+formatDate(lastPayment) : ''),A.TARIFF_LABELS[tariff],restore)];
     });
+    const historySection=section('История оплат и занятий', `${client.id}-account-history`, [clientHistory(history,client.id,historyByTariff)]);
+    historySection.id='account-history-client-panel';
+    historySection.tabIndex=-1;
     const panel=section('Оплаты и занятия', `${client.id}-account`, [
       client.billingNote && text(client.billingNote),
       ...active.map(currentStatus), !active.length && !client.billingNote &&
@@ -1391,7 +1397,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         future.length && text('Будущие тарифы'), ...future.map(s=>tariffLine(s,()=>editService(client.id,s))),
         button('Добавить тариф', () => editService(client.id), 'subtle')
       ]),
-      section('История оплат и занятий', `${client.id}-account-history`, [clientHistory(history,client.id,historyByTariff)])
+      historySection
     ]);
     panel.classList.add('client-accounting');
     return panel;

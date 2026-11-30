@@ -93,10 +93,10 @@ const accountingUI=createAccountingUI({state,el,append,button,row,field,input,se
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}),
   activateClient:(s,id,day)=>C.editClient(s,id,{status:'Активный',engagement:null,pause:null},day),
   pauseClientTariff:C.pauseClientTariff,
-  openClient(clientId,{tariffs=false}={}){
+  openClient(clientId,{tariffs=false,history=false}={}){
     ui.open.add(clientId+'-account');
     if(tariffs)ui.open.add(clientId+'-tariffs');
-    openClient(clientId);
+    openClient(clientId,history?'account-history':undefined);
     if(tariffs)ui.returnTo='#admin/tariffs';
   }
 });
@@ -1269,7 +1269,7 @@ function renderClient(clientId,targetType,targetId){
     return athleteProfile(c);
   }
   const backLabel=ui.returnTo==='#admin/tariffs'?'← К тарифам':ui.returnTo.startsWith('#admin/team/')?'← К работе и выплатам':ui.returnTo.startsWith(scheduleRoute+'/')?'← К тренировке':
-    {'#todo':'← К ToDo','#account':'← К учёту','#races':'← К стартам','#todo/birthdays':'← К дням рождения'}[ui.returnTo]||'← К списку клиентов';
+    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#todo/birthdays':'← К дням рождения'}[ui.returnTo]||'← К списку клиентов';
   page.append(button(backLabel,()=>navigate(ui.returnTo),'back subtle'));
   const header=el('header',null,'stack client-header');
   append(header,append(el('div',null,'page-title'),el('h1',c.name),hasFinance(ui.role)&&button('Изменить',()=>editClient(c.id),'subtle')),chips(c),
