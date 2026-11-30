@@ -1823,7 +1823,8 @@ if(parsed?.format===LEDGER_FORMAT||ledgerOnly){const ledger=parseLedgerImport(pa
 const incoming=C.parseImport(raw);modal('Импорт базы',form=>{const mode=select([['merge','Добавить отсутствующие, сохранить мои правки'],['replace','Заменить базу из резервной копии']],'merge');append(form,text('В файле: '+Object.keys(incoming.clients).length+' человек, '+Object.keys(incoming.tasks).length+' задач.'),field('Как перенести',mode));return async()=>{if(mode.value==='replace'){await backup();incoming.settings.serviceURL=state().settings.serviceURL||'';await store.replace(incoming);}else await commit(s=>Object.assign(s,C.mergeState(s,incoming)));ui.drafts=C.clone(state().settings.drafts||{});message('База импортирована');render();};});}));picker.click();}
 async function backup(){await saveDrafts();const content=C.exportState(state());if(window.TrailNative?.native)await window.TrailNative.exportJSON(content);else{const blob=new Blob([content],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='THE-TRAIL-Clients-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}
 const appearanceChoices = {
-  palette: [['graphite','Графит'], ['cobalt','Кобальт'], ['terracotta','Терракота'], ['plum','Слива']],
+  palette: [['graphite','Графит'], ['cobalt','Кобальт'], ['terracotta','Терракота'], ['plum','Слива'],
+    ['tarragon','Таррагон','graphite'], ['waterfall','Водопад','graphite'], ['lime','Лайм','graphite']],
   mode: [['light','Светлая'], ['dark','Тёмная']]
 };
 
@@ -1845,7 +1846,8 @@ function applyAppearance({ retryLauncher = false } = {}) {
     document.querySelector('meta[name="theme-color"]').content = getComputedStyle(html).getPropertyValue('--panel').trim();
   }
   if (paletteChanged || retryLauncher) {
-    window.TrailNative?.setLauncherPalette?.(palette)?.catch(() => {
+    const launcherPalette = appearanceChoices.palette.find(([key]) => key === palette)?.[2] ?? palette;
+    window.TrailNative?.setLauncherPalette?.(launcherPalette)?.catch(() => {
       if (currentAppearance().palette === palette) message('Не удалось сменить значок Android. Попробуй выбрать палитру ещё раз.',true);
     });
   }
