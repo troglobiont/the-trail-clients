@@ -92,7 +92,12 @@ const accountingUI=createAccountingUI({state,el,append,button,row,field,input,se
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}),
   activateClient:(s,id,day)=>C.editClient(s,id,{status:'Активный',engagement:null,pause:null},day),
   pauseClientTariff:C.pauseClientTariff,
-  openClient(clientId,{tariffs=false}={}){ui.open.add(clientId+'-account');if(tariffs)ui.open.add(clientId+'-tariffs');openClient(clientId);}
+  openClient(clientId,{tariffs=false}={}){
+    ui.open.add(clientId+'-account');
+    if(tariffs)ui.open.add(clientId+'-tariffs');
+    openClient(clientId);
+    if(tariffs)ui.returnTo='#admin/tariffs';
+  }
 });
 const scheduleRoute='#todo/schedule';
 const trainingCalendarUI=createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,modal,navigate,message,save:fn=>commit(fn),
@@ -133,7 +138,7 @@ const coachAccountingUI=createCoachAccountingUI({state,
   el,append,text,button,row,field,input,select,modal,commit,message,formatDate,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'})});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
-  addCoach:()=>editClient(null,'Тренер')});
+  tariffsPanel:accountingUI.tariffsPanel,addCoach:()=>editClient(null,'Тренер')});
 const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData});
 const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,
   zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},
@@ -1952,7 +1957,9 @@ function render(){
   const weekRoute=raw===TRAINING_WEEK_ROUTE||raw.startsWith(TRAINING_WEEK_ROUTE+'/');
   const pastOverview=raw===CALENDAR_ARCHIVE_ROUTE||raw.startsWith(CALENDAR_ARCHIVE_ROUTE+'/')&&raw.split('/').length<5;
   if(pastOverview)ui.open.add(CALENDAR_ARCHIVE_SECTION);
-  const hash=!athlete&&(pastOverview||(weekRoute||raw===GROUP_STAFFING_ROUTE)&&!canReadGroupWeek())
+  const tariffsOverview=raw==='#admin/tariffs'&&hasFinance(ui.role);
+  if(tariffsOverview)ui.open.add('admin-tariffs');
+  const hash=tariffsOverview?'#admin':!athlete&&(pastOverview||(weekRoute||raw===GROUP_STAFFING_ROUTE)&&!canReadGroupWeek())
     ?scheduleRoute:previewRoute(raw,roleContext());
   ui.scheduleDay=hash===scheduleRoute?C.localDate():null;
   if(hash!==raw)history.replaceState(null,'',hash);
@@ -2027,7 +2034,6 @@ function render(){
     :chooseAthlete()):accountingUI.page());
   else if(hash==='#races')root.append(detailsUI.races(athlete?{participantId:person?.id||null}:undefined));
   else if(hash==='#admin')root.append(adminUI.page({athlete,person}));
-  else if(hash==='#admin/tariffs')root.append(accountingUI.tariffsPage());
   else if(hash==='#admin/my-account')root.append(adminUI.myAccount());
   else if(hash.startsWith('#admin/team/'))root.append(adminUI.card(hash.split('/')[2]));
   else if(hash==='#partners'){ui.open.add('admin-partners');root.append(adminUI.page({athlete,person}));}

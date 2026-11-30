@@ -623,15 +623,15 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:null});
   }
 
-  function tariffsPage() {
+  function tariffsPanel() {
     const available = Object.values(book().services).filter(service=>!service.oneOff
       && state().clients[service.clientId]?.role==='Клиент'&&!state().clients[service.clientId].mergedInto);
     const current = today();
     const running = service=>state().clients[service.clientId].status==='Активный'&&A.activeService(service,current);
     const labels = tariffOptions.map(([key,label])=>[key,label+' · '+new Set(available
       .filter(service=>A.tariffKey(service)===key&&running(service)).map(service=>service.clientId)).size]);
-    const page=append(el('div',null,'stack-lg account-page'),button('← Админ',()=>navigate('#admin'),'back subtle'),el('h1','Тарифы'));
-    const picker=inlineSelect(page.ownerDocument,labels,adminTariff,'Тариф');
+    const panel=el('div',null,'stack');
+    const picker=inlineSelect(panel.ownerDocument,labels,adminTariff,'Тариф');
     const search=input('search','','Фамилия или имя клиента');
     const list=el('div',null,'stack');
     const scope=tariffButtons([['active','Действующие'],['all','Все']],includeOtherTariffs?'all':'active',value=>{
@@ -661,7 +661,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     };
     picker.element.addEventListener('change',()=>{adminTariff=picker.value;draw();});
     search.addEventListener('input',draw);draw();
-    return append(page,picker.field,
+    return append(panel,picker.field,
       button('+ Назначить клиенту',()=>chooseTariffClient(adminTariff),'primary'),
       scope,field('Поиск в назначениях',search),list);
   }
@@ -1612,6 +1612,6 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       })));
   }
 
-  return { page, clientPanel, tariffsPage, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
+  return { page, clientPanel, tariffsPanel, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
     scheduledSession, addScheduledTariff:(clientId,scheduled)=>editService(clientId,undefined,{scheduled}) };
 }
