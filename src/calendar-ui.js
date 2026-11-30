@@ -1,4 +1,4 @@
-import {addDays, localDate, TIMEZONE, validDate} from './model-utils.js';
+import {addDays, id, localDate, TIMEZONE, validDate} from './model-utils.js';
 import {linkCalendarTask, normalizeSearch} from './core.js';
 import {accounting, activeService, availablePersonalAdvance, clientServices, money, personalVisitSettlements, serviceBalance, tariffLabel} from './accounting.js';
 import {createCalendarData} from './calendar-data.js';
@@ -244,6 +244,8 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     };
     const staffing=(!kind||kind==='group')&&['coach','superadmin'].includes(context.role)
       && button('Расписание групповых',()=>{staffingWeek=null;navigate(GROUP_STAFFING_ROUTE);},'subtle');
+    const newGym=(!kind||kind==='gym')&&context.role==='superadmin'&&
+      button('+ Тренировка в зале',()=>bookGym(()=>{if(box.isConnected)void update(true);}),'primary');
     const copyGym=kind==='gym'&&context.role==='superadmin'&&button('Как на прошлой неделе',()=>{
       const gymWeek=async(action,from,rows)=>{
         if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
@@ -274,7 +276,8 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         }});
     },'subtle');
     append(box,append(el('div',null,'page-title calendar-heading'),el('h2','Тренировки'),
-      button('Обновить',()=>update(true),'subtle')),(staffing||copyGym)&&row(staffing,copyGym),status,append(el('div'),archive.fold,upcomingSection));
+      button('Обновить',()=>update(true),'subtle')),(newGym||staffing||copyGym)&&row(newGym,staffing,copyGym),
+      status,append(el('div'),archive.fold,upcomingSection));
     void update(false);
     return box;
   }
@@ -569,6 +572,65 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
       return display(event,ids,data.mode);
     }).catch(error=>content.replaceChildren(text(error.message)));
     return page;
+  }
+
+  function bookGym(refreshSchedule){
+    const bookingId=id('gym-booking');
+    let saved;
+    modal('Тренировка в зале',(form,enable)=>{
+      const query=input('search','','Имя или фамилия'),picker=el('div',null,'stack'),matches=el('div',null,'stack');
+      const day=input('date',localDate()),time=input('time'),minutes=input('number','60'),place=input('text','','Например, Mega Gym');
+      day.min=localDate();minutes.min=15;minutes.max=180;place.maxLength=174;
+      const selected=el('div',null,'row between'),name=el('strong'),note=text('');
+      const fields=el('div',null,'stack');
+      let clientId;
+      function available(client){
+        return client?.role==='Клиент'&&!client.mergedInto;
+      }
+      function refresh(){
+        const client=state().clients[clientId];
+        picker.hidden=Boolean(client);
+        selected.hidden=fields.hidden=!client;
+        name.textContent=client?.name||'';
+        note.textContent=client&&validDate(day.value)&&!athleteScheduleKinds(state(),client.id,day.value).includes('gym')
+          ?'Встреча появится у спортсмена, когда на эту дату действует тариф «Зал».':'';
+        note.hidden=!note.textContent;
+        enable(Boolean(available(client)&&validDate(day.value)&&day.value>=localDate()&&time.value&&minutes.value&&minutes.validity.valid));
+      }
+      function showMatches(){
+        const found=searchClients(query.value).filter(available).slice(0,8);
+        matches.replaceChildren(...found.map(client=>button(client.name,()=>{
+          clientId=client.id;refresh();day.focus();
+        },'client-tile')),...(!found.length?[text('Клиенты не найдены')]:[]));
+      }
+      append(selected,name,button('Сменить клиента',()=>{clientId=null;showMatches();refresh();query.focus();},'subtle'));
+      append(picker,field('Найти клиента',query),matches);
+      append(fields,row(field('Дата',day),field('Время Белграда',time)),
+        field('Длительность, мин',minutes),field('Место · можно указать название зала',place),note);
+      append(form,picker,selected,fields);
+      query.addEventListener('input',showMatches);
+      for(const control of [day,time,minutes])control.addEventListener('input',refresh);
+      showMatches();queueMicrotask(refresh);
+      return async()=>{
+        if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
+        const client=state().clients[clientId];
+        if(!available(client)||!validDate(day.value)||day.value<localDate()||!time.value||!minutes.value||!minutes.validity.valid)
+          throw Error('Проверь клиента, дату, время и длительность.');
+        const name=place.value.trim();
+        const location=!name?'Зал':calendarPlace(name)==='Зал'?name:'Зал · '+name;
+        try{
+          saved=await service('/calendar/book-gym',{bookingId,clientId,clientName:client.name,day:day.value,time:time.value,
+            minutes:Number(minutes.value),location});
+          if(saved?.error)throw Error(saved.error);
+          if(!saved?.event?.id||!['created','existing'].includes(saved.status))
+            throw Error('Google Календарь не подтвердил встречу. Можно повторить.');
+        }finally{dataSource.invalidate();}
+      };
+    },{saveLabel:'Добавить в расписание',onSaved:()=>{
+      refreshSchedule();
+      message((saved.status==='existing'?'Тренировка уже в расписании':'Тренировка добавлена')+' · '+
+        formatDate(saved.event.start,true)+' · '+saved.event.location);
+    }});
   }
 
   function book(task, onSaved) {

@@ -4,10 +4,39 @@ from datetime import datetime
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from server.calendar_sync import calendar_align, calendar_book, calendar_change, calendar_gym_week, calendar_list
+from server.calendar_sync import calendar_align, calendar_book, calendar_book_gym, calendar_change, calendar_gym_week, calendar_list
 
 
 class CalendarSyncTest(unittest.TestCase):
+    def test_direct_gym_booking_is_linked_to_the_client_and_does_not_use_a_task(self):
+        rows = []
+
+        def google(path='', params=None, body=None):
+            if body is not None:
+                self.assertEqual(params, {'sendUpdates':'none'})
+                rows.append({**body, 'etag':'stored'})
+                return rows[-1]
+            return {'items':rows}
+
+        future = {'bookingId':'manual-one','clientId':'test-client','clientName':'Тестова Анна',
+                  'day':'2026-11-30','time':'11:00','minutes':60,'location':'Зал · Тест'}
+        now=datetime.fromisoformat('2026-11-30T09:00:00+01:00')
+        with patch.dict(os.environ, {'TRAIL_GOOGLE_SERVICE_ACCOUNT':'test','TRAIL_GOOGLE_CALENDAR_ID':'test'}):
+            def book(**changes):
+                return calendar_book_gym({**future, **changes}, request=google, now=now)
+
+            self.assertIn('будущем',book(time='08:00')['error'])
+            first=book()
+            self.assertEqual(first['status'],'created')
+            self.assertEqual(first['event']['clientId'],'test-client')
+            self.assertEqual(first['event']['start'],'2026-11-30T11:00:00+01:00')
+            repeat=book(bookingId='opened-again')
+            self.assertEqual(repeat['event']['id'],first['event']['id'])
+            self.assertEqual(repeat['status'],'existing')
+            self.assertIn('уже есть занятие',book(time='11:30',clientId='other')['error'])
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['extendedProperties']['private'],{'trailClientId':'test-client'})
+
     def test_gym_week_copies_editable_future_slots_and_is_idempotent_even_after_a_move(self):
         def event(id, day, hour, location='Тестовый зал', summary='Персональная · Тестова Анна · Сергей', **extra):
             return {'id':id,'summary':summary,'start':{'dateTime':f'{day}T{hour:02d}:00:00+01:00'},
