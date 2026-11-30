@@ -7,6 +7,7 @@ import {GROUP_REPORT,groupCompletion,groupEventReference,groupRecords,saveGroupC
 import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
 import {openGymWeekDraft} from './gym-week-ui.js';
+import {inlineSelect} from './inline-select.js';
 
 const clock = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, hour:'2-digit', minute:'2-digit'});
 const monthFormat = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, month:'long', year:'numeric'});
@@ -52,6 +53,7 @@ async function sessionIds(eventId) {
 
 export function calendarPlace(location) {
   const name = location?.toLowerCase() || '';
+  if (/^улица\s*·/u.test(name)) return 'Улица';
   if (/\bgym\b|teretana|(^|\s)зал(\s|$)|fitness|фитнес/u.test(name)) return 'Зал';
   if (/кал[еи]мегдан|kalemegdan|улица|outdoor|\bpark\b|парк|ада циганлия|ada ciganlija/u.test(name)) return 'Улица';
   return null;
@@ -244,8 +246,8 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     };
     const staffing=(!kind||kind==='group')&&['coach','superadmin'].includes(context.role)
       && button('Расписание групповых',()=>{staffingWeek=null;navigate(GROUP_STAFFING_ROUTE);},'subtle');
-    const newGym=(!kind||kind==='gym')&&context.role==='superadmin'&&
-      button('+ Тренировка в зале',()=>bookGym(()=>{if(box.isConnected)void update(true);}),'primary');
+    const newTraining=kind!=='group'&&context.role==='superadmin'&&
+      button('+ Добавить тренировку',()=>bookPersonal(kind,()=>{if(box.isConnected)void update(true);}),'primary');
     const copyGym=kind==='gym'&&context.role==='superadmin'&&button('Как на прошлой неделе',()=>{
       const gymWeek=async(action,from,rows)=>{
         if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
@@ -276,7 +278,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         }});
     },'subtle');
     append(box,append(el('div',null,'page-title calendar-heading'),el('h2','Тренировки'),
-      button('Обновить',()=>update(true),'subtle')),(newGym||staffing||copyGym)&&row(newGym,staffing,copyGym),
+      button('Обновить',()=>update(true),'subtle')),(newTraining||staffing||copyGym)&&row(newTraining,staffing,copyGym),
       status,append(el('div'),archive.fold,upcomingSection));
     void update(false);
     return box;
@@ -574,57 +576,49 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     return page;
   }
 
-  function bookGym(refreshSchedule){
-    const bookingId=id('gym-booking');
+  function bookPersonal(scheduleKind,refreshSchedule){
+    const bookingId=id('personal-booking');
     let saved;
-    modal('Тренировка в зале',(form,enable)=>{
-      const query=input('search','','Имя или фамилия'),picker=el('div',null,'stack'),matches=el('div',null,'stack');
-      const day=input('date',localDate()),time=input('time'),minutes=input('number','60'),place=input('text','','Например, Mega Gym');
-      day.min=localDate();minutes.min=15;minutes.max=180;place.maxLength=174;
-      const selected=el('div',null,'row between'),name=el('strong'),note=text('');
-      const fields=el('div',null,'stack');
-      let clientId;
-      function available(client){
-        return client?.role==='Клиент'&&!client.mergedInto;
-      }
-      function refresh(){
-        const client=state().clients[clientId];
-        picker.hidden=Boolean(client);
-        selected.hidden=fields.hidden=!client;
-        name.textContent=client?.name||'';
-        note.textContent=client&&validDate(day.value)&&!athleteScheduleKinds(state(),client.id,day.value).includes('gym')
-          ?'Встреча появится у спортсмена, когда на эту дату действует тариф «Зал».':'';
-        note.hidden=!note.textContent;
-        enable(Boolean(available(client)&&validDate(day.value)&&day.value>=localDate()&&time.value&&minutes.value&&minutes.validity.valid));
-      }
-      function showMatches(){
-        const found=searchClients(query.value).filter(available).slice(0,8);
-        matches.replaceChildren(...found.map(client=>button(client.name,()=>{
-          clientId=client.id;refresh();day.focus();
-        },'client-tile')),...(!found.length?[text('Клиенты не найдены')]:[]));
-      }
-      append(selected,name,button('Сменить клиента',()=>{clientId=null;showMatches();refresh();query.focus();},'subtle'));
-      append(picker,field('Найти клиента',query),matches);
-      append(fields,row(field('Дата',day),field('Время Белграда',time)),
-        field('Длительность, мин',minutes),field('Место · можно указать название зала',place),note);
-      append(form,picker,selected,fields);
-      query.addEventListener('input',showMatches);
-      for(const control of [day,time,minutes])control.addEventListener('input',refresh);
-      showMatches();queueMicrotask(refresh);
+    modal('Добавить тренировку',(form,enable)=>{
+      const doc=form.ownerDocument;
+      const tariff=inlineSelect(doc,['gym','outside'].map(kind=>[kind,TRAINING_KIND_LABELS[kind]]),scheduleKind,'Тариф');
+      const day=input('date',localDate()),time=input('time'),minutes=input('number','60'),place=input('text');
+      day.min=localDate();minutes.min=15;minutes.max=180;place.maxLength=172;
+      const clientField=el('div');
+      let picker, submitting=false;
+      const dateReady=()=>validDate(day.value)&&day.value>=localDate();
+      const eligible=id=>dateReady()&&athleteScheduleKinds(state(),id,day.value).includes(tariff.value);
+      const ready=()=>eligible(picker?.value)&&time.value&&minutes.value&&minutes.validity.valid;
+      const refresh=()=>enable(!submitting&&Boolean(ready()));
+      const updateClients=previousId=>{
+        const clients=searchClients('').filter(client=>eligible(client.id));
+        picker=inlineSelect(doc,[['',clients.length?'Выбери клиента':'Нет клиентов с этим тарифом на эту дату'],
+          ...clients.map(client=>[client.id,client.name])],previousId,'Клиент');
+        picker.element.addEventListener('change',refresh);
+        clientField.replaceChildren(picker.field);
+        refresh();
+      };
+      const updatePlace=()=>{place.placeholder=tariff.value==='gym'?'Например, Mega Gym':'Например, парк Ушче';};
+      append(form,tariff.field,field('Дата',day),clientField,field('Время Белграда',time),
+        field('Длительность, мин',minutes),field('Место (необязательно)',place));
+      tariff.element.addEventListener('change',()=>{place.value='';updatePlace();updateClients();});
+      day.addEventListener('input',()=>updateClients(picker.value));
+      for(const control of [time,minutes])control.addEventListener('input',refresh);
+      updatePlace();updateClients();
       return async()=>{
         if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
-        const client=state().clients[clientId];
-        if(!available(client)||!validDate(day.value)||day.value<localDate()||!time.value||!minutes.value||!minutes.validity.valid)
-          throw Error('Проверь клиента, дату, время и длительность.');
-        const name=place.value.trim();
-        const location=!name?'Зал':calendarPlace(name)==='Зал'?name:'Зал · '+name;
+        if(!ready())throw Error('Проверь тариф клиента, дату, время и длительность.');
+        const client=state().clients[picker.value],kind=tariff.value;
+        const label=TRAINING_KIND_LABELS[kind],venue=place.value.trim();
+        const location=!venue?label:calendarPlace(venue)===label?venue:label+' · '+venue;
+        submitting=true;refresh();
         try{
-          saved=await service('/calendar/book-gym',{bookingId,clientId,clientName:client.name,day:day.value,time:time.value,
+          saved=await service('/calendar/book-personal',{bookingId,kind,clientId:client.id,clientName:client.name,day:day.value,time:time.value,
             minutes:Number(minutes.value),location});
           if(saved?.error)throw Error(saved.error);
           if(!saved?.event?.id||!['created','existing'].includes(saved.status))
             throw Error('Google Календарь не подтвердил встречу. Можно повторить.');
-        }finally{dataSource.invalidate();}
+        }finally{submitting=false;refresh();dataSource.invalidate();}
       };
     },{saveLabel:'Добавить в расписание',onSaved:()=>{
       refreshSchedule();

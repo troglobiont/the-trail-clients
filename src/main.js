@@ -865,7 +865,7 @@ function renderTodo(filter='all'){
   const filterPanel=append(el('div',null,'todo-filter-panel'),filters);
   page.append(filterPanel);
   if(filter==='schedule'){
-    const kinds=person?athleteScheduleKinds(state(),person.id,today):canReadGroupWeek()?['group','gym']:[];
+    const kinds=person?athleteScheduleKinds(state(),person.id,today):canReadGroupWeek()?['group','gym','outside']:[];
     const selected=person?ui.athleteScheduleKinds.get(person.id):ui.scheduleKind;
     const kind=kinds.includes(selected)?selected:null;
     if(kinds.length)filterPanel.append(todoPeriods('Виды тренировок',kind,kinds.map(value=>[value,TRAINING_KIND_LABELS[value]]),value=>{

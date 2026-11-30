@@ -4,7 +4,9 @@ from datetime import datetime
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from server.calendar_sync import calendar_align, calendar_book, calendar_book_gym, calendar_change, calendar_gym_week, calendar_list
+from server.calendar_sync import (
+    calendar_align, calendar_book, calendar_book_gym, calendar_book_personal, calendar_change, calendar_gym_week, calendar_list,
+)
 
 
 class CalendarSyncTest(unittest.TestCase):
@@ -36,6 +38,33 @@ class CalendarSyncTest(unittest.TestCase):
             self.assertIn('уже есть занятие',book(time='11:30',clientId='other')['error'])
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]['extendedProperties']['private'],{'trailClientId':'test-client'})
+
+    def test_direct_outdoor_booking_keeps_the_client_link_and_blocks_overlaps_with_gym(self):
+        rows = []
+
+        def google(path='', params=None, body=None):
+            if body is not None:
+                rows.append({**body, 'etag': 'stored'})
+                return rows[-1]
+            return {'items': rows}
+
+        slot = {'bookingId':'outdoor-one','clientId':'outdoor-client','clientName':'Тестов Владимир',
+                'day':'2026-12-01','time':'11:00','minutes':60,'kind':'outside','location':'Улица · Fitness Park'}
+        now = datetime.fromisoformat('2026-11-30T09:00:00+01:00')
+        with patch.dict(os.environ, {'TRAIL_GOOGLE_SERVICE_ACCOUNT':'test','TRAIL_GOOGLE_CALENDAR_ID':'test'}):
+            def book(**changes):
+                return calendar_book_personal({**slot, **changes}, request=google, now=now)
+
+            self.assertIn('error', book(kind='group'))
+            self.assertIn('error', book(location='Mega Gym'))
+            first = book()
+            self.assertEqual(first['status'], 'created')
+            self.assertEqual(first['event']['clientId'], slot['clientId'])
+            self.assertEqual(first['event']['location'], slot['location'])
+            self.assertEqual(book()['status'], 'existing')
+            self.assertIn('уже есть занятие', book(kind='gym', location='Зал', time='11:30')['error'])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['extendedProperties']['private'], {'trailClientId':slot['clientId']})
 
     def test_gym_week_copies_editable_future_slots_and_is_idempotent_even_after_a_move(self):
         def event(id, day, hour, location='Тестовый зал', summary='Персональная · Тестова Анна · Сергей', **extra):

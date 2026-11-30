@@ -62,12 +62,13 @@ test('the abbreviated title for an outdoor session resolves to the client and ou
 test('schedule filters keep group meetings separate from personal gym and outdoor sessions', () => {
   const group = {kind:'group', location:'Mega Gym'};
   const gym = {location:'Mega Gym'};
-  const outdoor = {location:'Калемегдан'};
+  const outdoor = {location:'Калемегдан'}, explicitlyOutdoor = {location:'Улица · Fitness Park'};
   const unknown = {location:''};
-  const events = [group,gym,outdoor,unknown];
+  const events = [group,gym,outdoor,explicitlyOutdoor,unknown];
   assert.deepEqual(events.filter(event=>matchesScheduleKind(event,null)),events);
   assert.deepEqual(events.filter(event=>matchesScheduleKind(event,'group')),[group]);
   assert.deepEqual(events.filter(event=>matchesScheduleKind(event,'gym')),[gym]);
+  assert.deepEqual(events.filter(event=>matchesScheduleKind(event,'outside')),[outdoor,explicitlyOutdoor]);
 });
 
 test('gym draft distinguishes past dates, prior copies, trainer overlaps and a second session',()=>{

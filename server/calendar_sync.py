@@ -187,7 +187,13 @@ def session_times(payload, minimum, maximum):
 
 
 def gym_place(location):
-    return bool(re.search(r'\bgym\b|teretana|(^|\s)зал(\s|$)|fitness|фитнес', location, re.I))
+    return not re.match(r'^улица\s*·', location, re.I) and bool(
+        re.search(r'\bgym\b|teretana|(^|\s)зал(\s|$)|fitness|фитнес', location, re.I))
+
+
+def outside_place(location):
+    return not gym_place(location) and bool(
+        re.search(r'кал[еи]мегдан|kalemegdan|улица|outdoor|\bpark\b|парк|ада циганлия|ada ciganlija', location, re.I))
 
 
 def coach_week_event(raw):
@@ -220,13 +226,19 @@ def overlaps(start, end, event):
 
 
 def calendar_book_gym(payload, request=None, *, now=None):
+    return calendar_book_personal({**payload, 'kind': 'gym'}, request=request, now=now)
+
+
+def calendar_book_personal(payload, request=None, *, now=None):
     if not calendar_connected():
         return {'error': 'Подключи Google Календарь к сервису на Mac.'}
     client_id, booking_id = (payload[key] for key in ('clientId', 'bookingId'))
     name, location = (payload[key].strip() for key in ('clientName', 'location'))
+    kind = payload.get('kind')
+    matches_place = {'gym': gym_place, 'outside': outside_place}.get(kind)
     if (any(not re.fullmatch(r'[a-zA-Z0-9_-]{1,180}', value) for value in (client_id, booking_id))
             or not re.fullmatch(r'[^·\r\n]{1,180}', name)
-            or len(location) > 180 or not gym_place(location)):
+            or len(location) > 180 or not matches_place or not matches_place(location)):
         return {'error': 'Проверь клиента и место тренировки.'}
     try:
         starts, ends = session_times(payload, 15, 180)
@@ -235,7 +247,7 @@ def calendar_book_gym(payload, request=None, *, now=None):
     if starts <= (now or datetime.now(BELGRADE)):
         return {'error': 'Выбери время в будущем.'}
     when = starts.astimezone(timezone.utc).isoformat()
-    event_id = hashlib.sha256(f'gym-booking\n{booking_id}\n{client_id}\n{when}'.encode()).hexdigest()[:40]
+    event_id = hashlib.sha256(f'{kind}-booking\n{booking_id}\n{client_id}\n{when}'.encode()).hexdigest()[:40]
     body = personal_event_body(event_id, name, location, starts, ends, {'trailClientId': client_id})
     request = request or calendar_session_request()
     occupied = {'error': 'На это время у Сергея уже есть занятие. Выбери другой час или измени существующую встречу.'}
