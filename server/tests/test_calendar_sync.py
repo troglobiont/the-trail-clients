@@ -1,12 +1,70 @@
 import os
 import unittest
+from datetime import datetime
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from server.calendar_sync import calendar_align, calendar_book, calendar_change, calendar_list
+from server.calendar_sync import calendar_align, calendar_book, calendar_change, calendar_gym_week, calendar_list
 
 
 class CalendarSyncTest(unittest.TestCase):
+    def test_gym_week_copies_editable_future_slots_and_is_idempotent_even_after_a_move(self):
+        def event(id, day, hour, location='Тестовый зал', summary='Персональная · Тестова Анна · Сергей', **extra):
+            return {'id':id,'summary':summary,'start':{'dateTime':f'{day}T{hour:02d}:00:00+01:00'},
+                    'end':{'dateTime':f'{day}T{hour+1:02d}:00:00+01:00'},'location':location,**extra}
+
+        rows = {
+            'source':event('source','2026-11-24',18,attendees=[{'self':True}],
+                           extendedProperties={'private':{'trailClientId':'anna','trailTaskId':'old-task'}}),
+            'outdoor':event('outdoor','2026-11-24',20,'Парк'),
+            'cancelled':event('cancelled','2026-11-23',10,status='cancelled'),
+            'group':event('group','2026-12-01',18,'Парк','Группа · Парк · Шелковой Сергей'),
+            'existing':event('existing','2026-12-01',14,extendedProperties={'private':{'trailClientId':'anna'}}),
+        }
+        writes = []
+
+        def request(path='',params=None,body=None,method=None):
+            if method=='POST':
+                writes.append((body,params))
+                rows[body['id']]=body
+                return {'id':body['id']}
+            if path:
+                return rows[path.lstrip('/')]
+            first,last=(datetime.fromisoformat(params[key]) for key in ('timeMin','timeMax'))
+            return {'items':[item for item in rows.values() if first<=datetime.fromisoformat(item['start']['dateTime'])<last]}
+
+        week='2026-11-30'
+        now=datetime.fromisoformat('2026-11-30T09:00:00+01:00')
+        original=rows['source']
+        item={'sourceId':'source','sourceStart':original['start']['dateTime'],'sourceEnd':original['end']['dateTime'],
+              'sourceTitle':original['summary'],'sourceLocation':original['location'],
+              'clientId':'anna','clientName':'Тестова Анна','day':'2026-12-01','time':'18:00','minutes':60,
+              'location':'Тестовый зал','allowSameDay':False}
+        with patch.dict(os.environ, {'TRAIL_GOOGLE_SERVICE_ACCOUNT':'test','TRAIL_GOOGLE_CALENDAR_ID':'test'}):
+            def action(kind, **kw):
+                return calendar_gym_week({'action':kind,'from':week,**kw},request=request,now=now)
+
+            preview=action('preview')
+            self.assertEqual([e['id'] for e in preview['source']],['source'])
+            self.assertEqual(writes,[])
+            def result(**changes):
+                return action('publish', rows=[{**item,**changes}])['results'][0]['status']
+
+            self.assertEqual(result(day='2026-11-30',time='07:30'),'invalid-slot')
+            self.assertEqual(result(sourceTitle='Заменили клиента'),'source-changed')
+            self.assertEqual(result(),'overlap')
+            self.assertEqual(result(time='14:00'),'existing')
+            self.assertEqual(result(time='19:15'),'same-day')
+            self.assertEqual(result(time='19:15',allowSameDay=True),'created')
+            self.assertEqual(result(day='2026-12-03',time='20:30'),'existing')
+        self.assertEqual(len(writes),1)
+        body,params=writes[0]
+        self.assertEqual(params['sendUpdates'],'none')
+        self.assertNotIn('attendees',body)
+        self.assertNotIn('trailTaskId',body['extendedProperties']['private'])
+        self.assertEqual(body['start']['dateTime'],'2026-12-01T19:15:00+01:00')
+        self.assertEqual(len(rows),6)
+
     def test_edit_updates_only_the_selected_occurrence_and_is_safe_to_retry(self):
         start, end = '2026-11-19T17:00:00+01:00', '2026-11-19T18:00:00+01:00'
         stored = {'id':'instance','summary':'Персональная · Тестовая Вера · Сергей','etag':'"v1"',

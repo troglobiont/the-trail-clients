@@ -16,7 +16,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from server.calendar_sync import calendar_align, calendar_book, calendar_change, calendar_list
+from server.calendar_sync import calendar_align, calendar_book, calendar_change, calendar_gym_week, calendar_list
 
 TEMPLATES = {"Привет! Как дела?", "Привет! Как самочувствие?", "Привет! Как прошла тренировка?"}
 CANCELLATION_TITLES = {"Групповая тренировка отменена.", "Персональная тренировка отменена."}
@@ -367,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
             handlers = {"/records/parse": parse_record, "/audio/transcribe": transcribe, "/telegram/send": telegram_send,
                         "/telegram/status": telegram_status, "/telegram/search": telegram_search, "/agent/status": agent_status,
                         "/calendar/list": calendar_list, "/calendar/book": calendar_book, "/calendar/align": calendar_align,
-                        "/calendar/change": calendar_change}
+                        "/calendar/change": calendar_change, "/calendar/gym-week": calendar_gym_week}
             if self.path not in handlers:
                 self.reply(404, {"error": "Not found"})
                 return

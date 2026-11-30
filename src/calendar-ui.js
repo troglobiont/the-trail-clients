@@ -1,4 +1,4 @@
-import {addDays, localDate, TIMEZONE} from './model-utils.js';
+import {addDays, localDate, TIMEZONE, validDate} from './model-utils.js';
 import {linkCalendarTask, normalizeSearch} from './core.js';
 import {accounting, activeService, availablePersonalAdvance, clientServices, money, personalVisitSettlements, serviceBalance, tariffLabel} from './accounting.js';
 import {createCalendarData} from './calendar-data.js';
@@ -6,6 +6,7 @@ import {assignedCoach,calendarGroupCoach,coachContact,groupCoach,OWNER_COACH,pre
 import {GROUP_REPORT,groupCompletion,groupEventReference,groupRecords,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
 import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
+import {openGymWeekDraft} from './gym-week-ui.js';
 
 const clock = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, hour:'2-digit', minute:'2-digit'});
 const monthFormat = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, month:'long', year:'numeric'});
@@ -243,8 +244,37 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     };
     const staffing=(!kind||kind==='group')&&['coach','superadmin'].includes(context.role)
       && button('Расписание групповых',()=>{staffingWeek=null;navigate(GROUP_STAFFING_ROUTE);},'subtle');
+    const copyGym=kind==='gym'&&context.role==='superadmin'&&button('Как на прошлой неделе',()=>{
+      const gymWeek=async(action,from,rows)=>{
+        if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
+        const response=await service('/calendar/gym-week',{action,from,rows});
+        if(response?.error)throw Error(response.error);
+        return response;
+      };
+      openGymWeekDraft({el,append,text,button,row,field,input,modal,formatDate,
+        load:async from=>{
+          const data=await gymWeek('preview',from);
+          if(!Array.isArray(data?.source)||!Array.isArray(data.target))throw Error('Не удалось открыть черновик зала.');
+          return {...data,target:data.target.map(event=>({...event,
+            clientId:event.clientId||cancellationRecipients(state(),event)[0]?.id}))};
+        },
+        publish:async(from,rows)=>{
+          try{
+            const data=await gymWeek('publish',from,rows);
+            if(!Array.isArray(data?.results))throw Error('Google Календарь не подтвердил запись. Можно повторить.');
+            return data;
+          }finally{dataSource.invalidate();}
+        },
+        resolve:event=>cancellationRecipients(state(),event)[0],
+        eligible:(id,day)=>state().clients[id]?.status==='Активный'&&validDate(day)&&athleteScheduleKinds(state(),id,day).includes('gym'),
+        isGym:place=>calendarPlace(place)==='Зал',
+        onPublished:({published,existing},done)=>{
+          if(box.isConnected)void update(true);
+          if(done)message('Добавлено: '+published+' · Уже в расписании: '+existing);
+        }});
+    },'subtle');
     append(box,append(el('div',null,'page-title calendar-heading'),el('h2','Тренировки'),
-      button('Обновить',()=>update(true),'subtle')),staffing&&row(staffing),status,append(el('div'),archive.fold,upcomingSection));
+      button('Обновить',()=>update(true),'subtle')),(staffing||copyGym)&&row(staffing,copyGym),status,append(el('div'),archive.fold,upcomingSection));
     void update(false);
     return box;
   }

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 BELGRADE = ZoneInfo('Europe/Belgrade')
 SCOPES = ['https://www.googleapis.com/auth/calendar.events']
 EVENT_FIELDS = 'id,summary,start,end,location,status,extendedProperties,recurringEventId,recurrence,attendees(self),etag'
+GYM_WEEK_LOCK = Lock()
 
 
 def event_view(raw):
@@ -38,15 +40,15 @@ def date_range(payload):
     return (datetime.combine(start, time.min, BELGRADE), datetime.combine(end, time.min, BELGRADE))
 
 
-def google_request(path='', params=None, body=None, method=None, etag=None):
+def google_request(path='', params=None, body=None, method=None, etag=None, *, credentials=None):
     from google.auth.transport.requests import Request as GoogleAuthRequest
     from google.oauth2.service_account import Credentials
 
-    account = os.environ['TRAIL_GOOGLE_SERVICE_ACCOUNT']
     calendar = quote(os.environ['TRAIL_GOOGLE_CALENDAR_ID'], safe='')
-    credentials = Credentials.from_service_account_file(account, scopes=SCOPES)
-    auth_request = GoogleAuthRequest()
-    credentials.refresh(lambda *args, **kwargs: auth_request(*args, **{**kwargs, 'timeout': 10}))
+    credentials = credentials or Credentials.from_service_account_file(os.environ['TRAIL_GOOGLE_SERVICE_ACCOUNT'], scopes=SCOPES)
+    if not credentials.valid:
+        auth_request = GoogleAuthRequest()
+        credentials.refresh(lambda *args, **kwargs: auth_request(*args, **{**kwargs, 'timeout': 10}))
     url = f'https://www.googleapis.com/calendar/v3/calendars/{calendar}/events{path}'
     if params:
         url += '?' + urlencode(params)
@@ -71,6 +73,19 @@ def event_link(event_id):
     return f'https://calendar.google.com/calendar/event?eid={key}'
 
 
+def calendar_rows(start, end, request):
+    params = {'timeMin': start.isoformat(), 'timeMax': end.isoformat(), 'singleEvents': 'true',
+              'orderBy': 'startTime', 'maxResults': '250', 'fields': f'nextPageToken,items({EVENT_FIELDS})'}
+    for _ in range(20):
+        response = request(params=params)
+        yield from response.get('items', [])
+        next_page = response.get('nextPageToken')
+        if not next_page:
+            return
+        params['pageToken'] = next_page
+    raise RuntimeError('Слишком много событий в Google Календаре')
+
+
 def calendar_list(payload, request=google_request):
     start, end = date_range(payload)
     if not calendar_connected():
@@ -82,16 +97,7 @@ def calendar_list(payload, request=google_request):
                   if start <= datetime.fromisoformat(event['start']) < end]
         events.sort(key=lambda event: datetime.fromisoformat(event['start']))
         return {'mode': 'snapshot', 'asOf': snapshot['asOf'], 'events': events}
-    params = {'timeMin': start.isoformat(), 'timeMax': end.isoformat(), 'singleEvents': 'true',
-              'orderBy': 'startTime', 'maxResults': '250', 'fields': f'nextPageToken,items({EVENT_FIELDS})'}
-    events = []
-    while True:
-        response = request(params=params)
-        events.extend(event for raw in response.get('items', []) if (event := event_view(raw)))
-        next_page = response.get('nextPageToken')
-        if not next_page:
-            break
-        params['pageToken'] = next_page
+    events = [event for raw in calendar_rows(start, end, request) if (event := event_view(raw))]
     for event in events:
         event['url'] = event_link(event['id'])
     return {'mode': 'live', 'events': events}
@@ -167,6 +173,145 @@ def session_times(payload, minimum, maximum):
     if utc_start.astimezone(BELGRADE) != starts or starts.replace(fold=1).utcoffset() != starts.utcoffset():
         raise ValueError('Выбери другое время из-за перехода на летнее или зимнее время')
     return starts, (utc_start + timedelta(minutes=duration)).astimezone(BELGRADE)
+
+
+def gym_place(location):
+    return bool(re.search(r'\bgym\b|teretana|(^|\s)зал(\s|$)|fitness|фитнес', location, re.I))
+
+
+def coach_week_event(raw):
+    event = event_view(raw)
+    props = raw.get('extendedProperties', {}).get('private', {})
+    if event:
+        return {**event, 'copySource': props.get('trailGymCopySource'), 'copyWeek': props.get('trailGymCopyWeek')}
+    title = raw.get('summary', '').strip()
+    start, end = raw.get('start', {}).get('dateTime'), raw.get('end', {}).get('dateTime')
+    if (raw.get('status') != 'cancelled' and start and end
+            and re.fullmatch(r'группа\s*·[^·]+·[^·]*\bсергей\b[^·]*', title, re.I)):
+        return {'id': raw['id'], 'title': title, 'start': start, 'end': end, 'kind': 'group', 'location': raw.get('location', '')}
+    return None
+
+
+def gym_client_name(title):
+    parts = title.split('·')
+    return tuple(sorted(parts[1].casefold().replace('ё', 'е').split())) if len(parts) == 3 else ()
+
+
+def copy_gym_rows(rows, source, target, first, last, now, request):
+    result = []
+    for item in rows:
+        source_id, client_id, name = (item[key] for key in ('sourceId', 'clientId', 'clientName'))
+        original = source.get(source_id)
+        if (not original or any(item[key] != original[field] for key, field in
+                (('sourceStart', 'start'), ('sourceEnd', 'end'), ('sourceLocation', 'location'), ('sourceTitle', 'title')))
+                or original['clientId'] not in (None, client_id)):
+            result.append({'sourceId': source_id, 'status': 'source-changed'})
+            continue
+        try:
+            starts, ends = session_times(item, 1, 1440)
+            location = item['location'].strip()
+            if (not first <= starts < last or ends > last or starts <= now or len(location) > 180 or not gym_place(location)):
+                raise ValueError()
+        except ValueError:
+            result.append({'sourceId': source_id, 'status': 'invalid-slot'})
+            continue
+        same_client = []
+        for event in target:
+            if event.get('kind') == 'group':
+                continue
+            linked = event.get('clientId')
+            if linked == client_id or not linked and gym_client_name(event['title']) == gym_client_name(f'Персональная · {name} · Сергей'):
+                same_client.append(event)
+        duplicate = any(e.get('copySource') == source_id and e.get('copyWeek') == first.date().isoformat() for e in target)
+        if duplicate or any(gym_place(e['location']) and datetime.fromisoformat(e['start']) == starts for e in same_client):
+            result.append({'sourceId': source_id, 'status': 'existing'})
+            continue
+        if any(starts.timestamp() < datetime.fromisoformat(e['end']).timestamp() and
+               ends.timestamp() > datetime.fromisoformat(e['start']).timestamp() for e in target):
+            result.append({'sourceId': source_id, 'status': 'overlap'})
+            continue
+        if not item.get('allowSameDay') and any(gym_place(e['location']) and
+                datetime.fromisoformat(e['start']).astimezone(BELGRADE).date() == starts.date() for e in same_client):
+            result.append({'sourceId': source_id, 'status': 'same-day'})
+            continue
+        week = first.date().isoformat()
+        event_id = hashlib.sha256(f"gym-week\n{os.environ['TRAIL_GOOGLE_CALENDAR_ID']}\n{week}\n{source_id}".encode()).hexdigest()[:40]
+        body = {'id': event_id, 'summary': f'Персональная · {name} · Сергей', 'location': location,
+                'description': 'Тип: персональная тренировка. Тренер: Сергей.', 'colorId': '10',
+                'start': {'dateTime': starts.isoformat(), 'timeZone': 'Europe/Belgrade'},
+                'end': {'dateTime': ends.isoformat(), 'timeZone': 'Europe/Belgrade'},
+                'extendedProperties': {'private': {'trailClientId': client_id, 'trailGymCopySource': source_id,
+                                                   'trailGymCopyWeek': week}}}
+        status = 'failed'
+        try:
+            request(params={'sendUpdates': 'none', 'fields': 'id'}, method='POST', body=body)
+            status = 'created'
+            target.append(coach_week_event(body))
+        except HTTPError as error:
+            code = error.code
+            error.close()
+            if code == 409:
+                try:
+                    existing = request(path='/' + event_id, params={'fields': EVENT_FIELDS})
+                    props = existing.get('extendedProperties', {}).get('private', {})
+                    if existing.get('status') == 'cancelled' or props.get('trailGymCopySource') == source_id and props.get('trailGymCopyWeek') == week:
+                        status = 'existing'
+                        if saved := coach_week_event(existing):
+                            target.append(saved)
+                except HTTPError as conflict:
+                    if conflict.code == 410:
+                        status = 'existing'
+                    conflict.close()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        result.append({'sourceId': source_id, 'status': status})
+    return result
+
+
+def calendar_gym_week(payload, request=None, *, now=None):
+    if not calendar_connected():
+        return {'error': 'Подключи Google Календарь к сервису на Mac.'}
+    now = now or datetime.now(BELGRADE)
+    requested = date.fromisoformat(payload['from'])
+    monday = now.astimezone(BELGRADE).date() - timedelta(days=now.astimezone(BELGRADE).weekday())
+    if requested not in (monday, monday + timedelta(days=7)):
+        return {'error': 'Выбери эту или следующую неделю.'}
+    action = payload['action']
+    rows = payload.get('rows')
+    if action not in ('preview', 'publish'):
+        raise ValueError('Проверь действие')
+    if action == 'publish':
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 80:
+            raise ValueError('Проверь список тренировок')
+        for item in rows:
+            if (not isinstance(item, dict) or any(not isinstance(item.get(key), str) for key in
+                    ('sourceId', 'clientId', 'clientName', 'sourceStart', 'sourceEnd', 'sourceLocation', 'sourceTitle',
+                     'day', 'time', 'location'))
+                    or not re.fullmatch(r'[a-zA-Z0-9_-]{1,300}', item['sourceId'])
+                    or not re.fullmatch(r'[a-zA-Z0-9_-]{1,180}', item['clientId'])
+                    or not re.fullmatch(r'[^·\r\n]{1,180}', item['clientName']) or not item['clientName'].strip()
+                    or type(item.get('allowSameDay', False)) is not bool):
+                raise ValueError('Проверь клиента и исходную тренировку')
+        if len({item['sourceId'] for item in rows}) != len(rows):
+            raise ValueError('Исходная тренировка повторяется')
+    if request is None:
+        from functools import partial
+        from google.oauth2.service_account import Credentials
+        credentials = Credentials.from_service_account_file(os.environ['TRAIL_GOOGLE_SERVICE_ACCOUNT'], scopes=SCOPES)
+        request = partial(google_request, credentials=credentials)
+    first = datetime.combine(requested, time.min, BELGRADE)
+    last = first + timedelta(days=7)
+    source = {event['id']: event for raw in calendar_rows(first - timedelta(days=7), first, request)
+              if (event := event_view(raw)) and gym_place(event['location'])
+              and first - timedelta(days=7) <= datetime.fromisoformat(event['start']) < first}
+    if action == 'preview':
+        target = [event for raw in calendar_rows(first, last, request) if (event := coach_week_event(raw))]
+        return {'source': list(source.values()), 'target': target}
+    with GYM_WEEK_LOCK:
+        target = [event for raw in calendar_rows(first, last, request) if (event := coach_week_event(raw))]
+        return {'results': copy_gym_rows(rows, source, target, first, last, now, request)}
 
 
 def calendar_change(payload, request=google_request):
