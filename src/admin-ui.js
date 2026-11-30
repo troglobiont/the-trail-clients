@@ -1,7 +1,7 @@
 import {teamMembers,teamRole,teamParticipation,teamEntries,teamEntryPeriod,teamSummary,teamMonthPayoutDue,recordTeamPayout,saveTeamEntry,saveTeamNotes,saveTeamVisibility,saveTeamGroupRate,saveTeamProfile,sharesTeamProfile,TEAM_ENTRY_KINDS,TEAM_PARTICIPATION} from './team.js';
 import {amountMinor,money,CURRENCIES} from './accounting.js';
 import {addDays,localDate,validDate} from './model-utils.js';
-import {coachContact,isOwnerPerson} from './role-preview.js';
+import {coachContact,hasFinance,isOwnerPerson} from './role-preview.js';
 import {GROUP_RATE} from './coach-accounting.js';
 import {inlineSelect} from './inline-select.js';
 
@@ -26,6 +26,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     const team=section('Команда','admin-team',[canManageTeam&&row(button('+ Добавить тренера',addCoach,'subtle')),list]);
     const partners=section('Партнёры','admin-partners',[partnersUI.page({embedded:true,readOnly:athlete})]);
     return append(el('div',null,'stack-lg admin-page'),el('h1',athlete?'Ещё':'Админ'),
+      hasFinance(ui.role)&&button('Тарифы',()=>navigate('#admin/tariffs'),'subtle'),
       ui.role==='coach'&&row(button('Мой учёт',()=>navigate('#admin/my-account'),'subtle')),partners,team,
       athlete&&isOwnerPerson(person)&&section('Интеграции','preview-athlete-integrations',[
         button('Источники данных',()=>openClient(person.id,'sources'),'subtle')

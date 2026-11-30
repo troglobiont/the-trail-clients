@@ -92,7 +92,7 @@ const accountingUI=createAccountingUI({state,el,append,button,row,field,input,se
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}),
   activateClient:(s,id,day)=>C.editClient(s,id,{status:'Активный',engagement:null,pause:null},day),
   pauseClientTariff:C.pauseClientTariff,
-  openClient(clientId){ui.open.add(clientId+'-account');openClient(clientId);}
+  openClient(clientId,{tariffs=false}={}){ui.open.add(clientId+'-account');if(tariffs)ui.open.add(clientId+'-tariffs');openClient(clientId);}
 });
 const scheduleRoute='#todo/schedule';
 const trainingCalendarUI=createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,modal,navigate,message,save:fn=>commit(fn),
@@ -1260,7 +1260,7 @@ function renderClient(clientId,targetType,targetId){
     }
     return athleteProfile(c);
   }
-  const backLabel=ui.returnTo.startsWith('#admin/team/')?'← К работе и выплатам':ui.returnTo.startsWith(scheduleRoute+'/')?'← К тренировке':
+  const backLabel=ui.returnTo==='#admin/tariffs'?'← К тарифам':ui.returnTo.startsWith('#admin/team/')?'← К работе и выплатам':ui.returnTo.startsWith(scheduleRoute+'/')?'← К тренировке':
     {'#todo':'← К ToDo','#account':'← К учёту','#races':'← К стартам','#todo/birthdays':'← К дням рождения'}[ui.returnTo]||'← К списку клиентов';
   page.append(button(backLabel,()=>navigate(ui.returnTo),'back subtle'));
   const header=el('header',null,'stack client-header');
@@ -2027,6 +2027,7 @@ function render(){
     :chooseAthlete()):accountingUI.page());
   else if(hash==='#races')root.append(detailsUI.races(athlete?{participantId:person?.id||null}:undefined));
   else if(hash==='#admin')root.append(adminUI.page({athlete,person}));
+  else if(hash==='#admin/tariffs')root.append(accountingUI.tariffsPage());
   else if(hash==='#admin/my-account')root.append(adminUI.myAccount());
   else if(hash.startsWith('#admin/team/'))root.append(adminUI.card(hash.split('/')[2]));
   else if(hash==='#partners'){ui.open.add('admin-partners');root.append(adminUI.page({athlete,person}));}

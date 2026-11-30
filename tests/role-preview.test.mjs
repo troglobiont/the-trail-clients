@@ -22,6 +22,8 @@ test('role routes do not open hidden pages or another athlete card',()=>{
   assert.equal(previewRoute('#partners/some-partner/task/one',personal),'#admin');
   for(const role of ['coach','accountant'])assert.equal(previewRoute('#admin/team/somebody',{role}),'#admin');
   assert.equal(previewRoute('#admin/team/somebody',{role:'superadmin'}),'#admin/team/somebody');
+  for(const role of ['superadmin','accountant'])assert.equal(previewRoute('#admin/tariffs',{role}),'#admin/tariffs');
+  for(const role of ['coach','athlete'])assert.equal(previewRoute('#admin/tariffs',{role}),'#admin');
   assert.equal(previewRoute('#settings',personal),'#settings');
   assert.equal(previewRoute('#settings',{role:'coach'}),'#settings');
   assert.equal(previewRoute('#settings',{role:'accountant'}),'#settings');

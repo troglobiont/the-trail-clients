@@ -2,6 +2,7 @@ import * as A from './accounting.js';
 import { addDays, localDate } from './model-utils.js';
 import { changeImportedPayment, editableImportedPayment, importedPaymentOriginal, ledgerRows } from './ledger-import.js';
 import { teamMonthFinance } from './team.js';
+import { inlineSelect } from './inline-select.js';
 
 const today = () => localDate();
 const currencyOptions = A.CURRENCIES.map(c => [c, ({ RSD: 'RSD · динары', RUB: 'RUB · рубли', EUR: 'EUR · евро', USD: 'USD · доллары' })[c]]);
@@ -11,6 +12,8 @@ const monthLabel = month => new Intl.DateTimeFormat('ru-RU', { month: 'long', ye
   .format(new Date(month + '-15T12:00:00Z')).replace(/\s*г\.$/, '');
 const isMonthly = service => service.kind !== 'personal';
 const paymentLabels = {paid:'Закрыто',upcoming:'Срок впереди',due:'К оплате',overdue:'Просрочено'};
+const tariffOptions = Object.entries(A.TARIFF_LABELS).map(([key,label])=>[key,
+  key==='gym'?'План Gym · тренировочный план':label]);
 
 export function createAccountingUI({ state, el, append, button, row, field, input, select, text, section, modal, commit, render, formatDate, openClient, navigate, message, importLedger, searchClients, activateClient, pauseClientTariff, canManageTeam }) {
   let month = today().slice(0, 7);
@@ -21,6 +24,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   let openScope = 'all';
   let monthlyTiming = 'all';
   let monthlyTariff = 'all';
+  let adminTariff = 'belgrade';
+  let includeOtherTariffs = false;
   const operationBatches = new Map();
   const historyFilters = new Map();
   const book = () => A.accounting(state());
@@ -410,69 +415,85 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     return activateClient(snapshot,clientId,date);
   }
 
-  function editService(clientId, existing, { resume = false, scheduled, restoreKey } = {}) {
+  function editService(clientId, existing, { resume = false, scheduled, restoreKey, tariff } = {}) {
     const client = state().clients[clientId];
-    const previousPlace = {'personal-gym':'Зал','personal-outside':'Улица'}[restoreKey];
-    modal(resume ? 'Возобновить сотрудничество' : restoreKey ? 'Вернуть услугу' : existing ? 'Условия услуги' : 'Добавить услугу', form => {
-      const initial = scheduled || previousPlace ? 'personal' : restoreKey || (client.group === 'Да' ? 'belgrade' : ['gym', 'outside'].includes(client.personal) ? 'personal'
-        : client.level === 'Премиум' ? 'coaching' : 'online');
-      const options = Object.entries(A.PACKAGES).map(([key,label]) => [key,A.TARIFF_LABELS[key] ?? label]);
-      if (resume && !restoreKey) options.unshift(['','Без тарифа']);
-      const kind = select(options, existing ? A.servicePackage(existing) : resume && !restoreKey ? '' : initial);
-      if (restoreKey) kind.disabled = true;
-      const defaultBlock = type => ({ online:'online', personal:'personal', coaching:'online', belgrade:'belgrade', gym:'belgrade', trainingpeaks:'online' })[type] || 'online';
-      const block = select(Object.entries(A.BLOCKS), existing?.block || defaultBlock(kind.value));
+    const scheduledKey = {'Зал':'personal-gym','Улица':'personal-outside'}[scheduled?.place];
+    const existingKey = existing && A.tariffKey(existing);
+    modal(resume ? 'Возобновить сотрудничество' : restoreKey ? 'Вернуть тариф' : existing ? 'Условия тарифа' : 'Добавить тариф', (form,enable) => {
+      const initial = existingKey || restoreKey || scheduledKey || tariff || '';
+      const locked = restoreKey || scheduledKey || tariff || !resume && existing?.id && A.operations(state(),{includeVoided:true}).some(op=>
+        op.serviceId===existing.id || op.allocations?.some(allocation=>allocation.serviceId===existing.id));
+      const options = [...((!existing && !locked) || resume ? [['',resume?'Без тарифа':'Выбери тариф']] : []),...tariffOptions];
+      const kind = inlineSelect(form.ownerDocument,options,initial,'Тариф');
+      const initialTerms = A.tariffTerms(kind.value);
+      const tariffControl = locked ? line('Тариф','',A.TARIFF_LABELS[initial]) : kind.field;
+      const block = select(Object.entries(A.BLOCKS), existing?.block || initialTerms?.block || 'online');
       const starts = dateInput(resume ? today() : existing?.startsOn || scheduled?.date || today(), resume);
       const ends = dateInput(resume ? '' : existing?.endsOn || '', false);
-      const currency = select(currencyOptions, existing?.currency || (block.value === 'online' ? 'RUB' : 'RSD'));
-      const rate = moneyInput(existing?.rate ?? (kind.value === 'belgrade' ? 800000 : undefined));
+      const currency = select(currencyOptions, existing?.currency || initialTerms?.currency || 'RSD');
+      const rate = moneyInput(existing?.rate ?? initialTerms?.rate);
       const managesSchedule = existing?.id && isMonthly(existing) && !resume;
       const thisMonth = today().slice(0,7);
       const period = existing?.endsOn && existing.endsOn.slice(0,7) < thisMonth ? existing.endsOn.slice(0,7)
         : starts.value.slice(0,7) > thisMonth ? starts.value.slice(0,7) : thisMonth;
       const day = numberInput(managesSchedule ? A.paymentDay(existing,period) : existing?.day ?? Number(starts.value.slice(-2)), 1, 31);
-      day.readOnly = Boolean(managesSchedule);
-      const place = select(A.PLACES, existing?.place || scheduled?.place || previousPlace || (client.personal === 'outside' ? 'Улица' : 'Зал'));
       const reminder = input('checkbox');
       reminder.checked = existing?.reminder ?? true;
       const monthlyFields = append(el('div', null, 'stack'), field('День оплаты', day), append(el('label', null, 'checkbox'), reminder, el('span', 'Напоминать в ToDo')));
-      if (managesSchedule) monthlyFields.append(button('Перенести срок',()=>editPaymentDay(existing,period),'subtle account-move-date'));
-      const placeField = field('Обычное место занятия', place);
+      const move = managesSchedule && button('Перенести срок',()=>editPaymentDay(existing,period),'subtle account-move-date');
+      if (move) monthlyFields.append(move);
       const rateLabel = el('span');
       const billingStart = input('month', resume ? '' : existing?.billingFrom || '');
       const cover = input('month', existing?.coveredThrough || '');
-      const tariffFields = append(el('div', null, 'stack'), field('Раздел отчёта', block),
-        field('Последний день', ends),
+      const advancedMonthly = append(el('div',null,'stack'),field('Начислять с месяца', billingStart),
+        field('Оплачено по месяц включительно', cover));
+      const advanced = append(el('details',null,'fold'),el('summary','Дополнительные условия'),
+        append(el('div',null,'fold-body stack'),field('Раздел учёта', block),field('Последний день', ends),advancedMonthly));
+      const tariffFields = append(el('div', null, 'stack'),
         append(el('div', null, 'account-fields'), append(el('label'), rateLabel, rate), field('Валюта тарифа', currency)),
-        monthlyFields, placeField);
-      monthlyFields.append(field('Начислять с месяца', billingStart), field('Оплачено по месяц включительно', cover));
+        monthlyFields,advanced);
+      const usesSchedule = () => managesSchedule && kind.value===existingKey;
+      let customDay=false;
+      day.addEventListener('input',()=>{customDay=true;});
       const sync = () => {
-        const personal = kind.value === 'personal';
+        const personal = A.tariffTerms(kind.value)?.kind === 'personal';
         tariffFields.hidden = !kind.value;
-        monthlyFields.hidden = personal;
-        placeField.hidden = !personal;
+        monthlyFields.hidden = advancedMonthly.hidden = personal;
+        day.readOnly = Boolean(usesSchedule());
+        if (move) move.hidden = !usesSchedule();
         rateLabel.textContent = personal ? 'Ставка за занятие' : 'Тариф за месяц';
+        enable(Boolean(resume || kind.value));
       };
-      kind.addEventListener('change', () => {
-        block.value = defaultBlock(kind.value);
-        currency.value = block.value === 'online' ? 'RUB' : 'RSD';
-        rate.value = kind.value === 'belgrade' ? '8000' : '';
+      kind.element.addEventListener('change', () => {
+        const terms = A.tariffTerms(kind.value);
+        const original = kind.value === existingKey;
+        block.value = original ? existing.block : terms?.block || 'online';
+        currency.value = original ? existing.currency : terms?.currency || 'RSD';
+        const nextRate = original ? existing.rate : terms?.rate;
+        rate.value = nextRate == null ? '' : String(nextRate/100);
+        day.value = usesSchedule() ? String(A.paymentDay(existing,period)) : original && existing.day ? existing.day : Number(starts.value.slice(-2)) || '';
+        customDay=false;
         sync();
       });
-      sync();
-      append(form, field('Пакет', kind), field('Действует с', starts), tariffFields, existing?.note && text(existing.note));
+      starts.addEventListener('input',()=>{
+        if (!existing && !customDay) day.value=Number(starts.value.slice(-2)) || '';
+      });
+      queueMicrotask(sync);
+      append(form, text(client.name,'account-form-client'),tariffControl,field('Действует с', starts),tariffFields,existing?.note && text(existing.note));
       return async () => {
         if (resume && !kind.value) return commit(s => activateClient(s, clientId, starts.value));
+        const terms = A.tariffTerms(kind.value);
+        if (!terms) throw Error('Выбери тариф');
         const activate = (s, service) => restoreKey ? activateWithTariff(s,clientId,service.id,starts.value) : activateClient(s,clientId,starts.value);
-        const personal = kind.value === 'personal';
+        const personal = terms.kind === 'personal';
         if (!personal && !day.value) throw Error('Укажи день оплаты');
         if (!personal && billingStart.value && billingStart.value < starts.value.slice(0,7)) {
           throw Error('Месяц начисления должен быть не раньше начала действия тарифа');
         }
         const values = {
-          clientId, kind: A.packageKind(kind.value), package:kind.value, block: block.value, startsOn: starts.value, endsOn: ends.value || null,
-          currency: currency.value, rate: A.amountMinor(rate.value), day: personal ? null : managesSchedule ? existing.day : Number(day.value),
-          reminder: !personal && reminder.checked, place: personal ? place.value : null,
+          clientId, kind:terms.kind, package:terms.package, block:block.value, startsOn:starts.value, endsOn:ends.value || null,
+          currency:currency.value, rate:A.amountMinor(rate.value), day:personal ? null : usesSchedule() ? existing.day : Number(day.value),
+          reminder:!personal && reminder.checked, place:terms.place,
           ...(!resume && !personal && existing?.paymentDays ? {paymentDays:existing.paymentDays} : {}),
           ...(!resume && existing?.pauses ? {pauses:existing.pauses} : {}),
           ...(personal && (restoreKey || !resume && existing?.returnState) ? {
@@ -487,7 +508,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           if (!resume) {
             if (restoreKey && A.clientServices(s,clientId).some(service => !service.oneOff && A.tariffKey(service) === A.tariffKey(values) &&
                 (!service.endsOn || service.endsOn >= values.startsOn))) throw Error('У клиента уже есть этот тариф');
-            return A.saveService(s, values, existing?.id);
+            return existing?.id || restoreKey ? A.saveService(s,values,existing?.id) : A.assignTariff(s,values);
           }
           const current = A.clientServices(s, clientId).find(service => !service.oneOff && A.servicePackage(service) === values.package
             && service.place === values.place && service.startsOn <= values.startsOn && (!service.endsOn || service.endsOn >= values.startsOn));
@@ -503,9 +524,14 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
             A.saveService(s, { ...current, endsOn:addDays(values.startsOn,-1) }, current.id);
           }
           return activate(s,A.saveService(s,values));
-        });
+        },!tariff);
+        if (tariff) {
+          includeOtherTariffs ||= client.status!=='Активный' || values.startsOn>today() || Boolean(values.endsOn&&values.endsOn<today());
+          render();
+        }
       };
-    });
+    },{saveLabel:resume?'Возобновить':existing?'Сохранить':'Назначить тариф',
+      onSaved:()=>{if(!resume)message(existing?'Условия тарифа сохранены':'Тариф назначен');}});
   }
 
   function editTariffPause(service, existing) {
@@ -560,22 +586,84 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:'Завершить'});
   }
 
-  function serviceActions(service) {
+  function serviceActions(service,{fromCatalog=false}={}) {
     const canCancel = A.canCancelServiceReturn(state(),service,today());
     const pause = A.servicePause(service,today()) || service.pauses?.find(item=>item.from>today());
+    const canPauseOrEnd = !canCancel && service.startsOn<=today() && (!service.endsOn || service.endsOn>=today());
     modal(serviceTitle(service), form => {
       const rate = A.money(service.rate,service.currency) + (isMonthly(service) ? ' / мес.' : ' / зан.');
-      append(form,text(rate),append(el('div',null,'stack'),
-        button('Условия услуги',()=>editService(service.clientId,service),'subtle'),
+      append(form,fromCatalog&&text(clientName(service.clientId),'account-form-client'),text(rate),append(el('div',null,'stack'),
+        button('Условия тарифа',()=>editService(service.clientId,service),'subtle'),
         canCancel && button('Отменить возврат',async()=>{
           await commit(s=>A.cancelServiceReturn(s,service.id));
           form.closest('dialog').close();
           message('Возврат отменён');
         },'subtle'),
-        pause && button('Изменить паузу',()=>editTariffPause(service,pause),'subtle'),
-        !canCancel && !pause && button('Поставить на паузу',()=>editTariffPause(service),'subtle'),
-        !canCancel && button('Завершить тариф',()=>endTariff(service),'subtle')));
+        canPauseOrEnd && pause && button('Изменить паузу',()=>editTariffPause(service,pause),'subtle'),
+        canPauseOrEnd && !pause && button('Поставить на паузу',()=>editTariffPause(service),'subtle'),
+        canPauseOrEnd && button('Завершить тариф',()=>endTariff(service),'subtle'),
+        fromCatalog && button('Открыть карточку клиента',()=>{
+          form.closest('dialog').close();
+          openClient(service.clientId,{tariffs:true});
+        },'subtle')));
     },{saveLabel:null,cancelLabel:'Закрыть'});
+  }
+
+  function chooseTariffClient(tariff) {
+    modal('Назначить тариф «'+A.TARIFF_LABELS[tariff]+'»',form=>{
+      const query=input('search','','Фамилия или имя клиента'), list=el('div',null,'stack');
+      const draw=()=>{
+        const matches=searchClients(query.value);
+        list.replaceChildren(...matches.slice(0,8).map(client=>line(client.name,client.status,'',
+          ()=>editService(client.id,undefined,{tariff}))),
+          ...(!matches.length?[text('Клиенты не найдены.')]:matches.length>8?[text('Уточни имя или фамилию клиента.')]:[]));
+      };
+      query.addEventListener('input',draw);draw();
+      append(form,field('Клиент',query),list);
+    },{saveLabel:null});
+  }
+
+  function tariffsPage() {
+    const available = Object.values(book().services).filter(service=>!service.oneOff
+      && state().clients[service.clientId]?.role==='Клиент'&&!state().clients[service.clientId].mergedInto);
+    const current = today();
+    const running = service=>state().clients[service.clientId].status==='Активный'&&A.activeService(service,current);
+    const labels = tariffOptions.map(([key,label])=>[key,label+' · '+new Set(available
+      .filter(service=>A.tariffKey(service)===key&&running(service)).map(service=>service.clientId)).size]);
+    const page=append(el('div',null,'stack-lg account-page'),button('← Админ',()=>navigate('#admin'),'back subtle'),el('h1','Тарифы'));
+    const picker=inlineSelect(page.ownerDocument,labels,adminTariff,'Тариф');
+    const search=input('search','','Фамилия или имя клиента');
+    const list=el('div',null,'stack');
+    const scope=tariffButtons([['active','Действующие'],['all','Все']],includeOtherTariffs?'all':'active',value=>{
+      includeOtherTariffs=value==='all';
+      draw();
+      return value;
+    },'Назначения');
+    const draw=()=>{
+      const ids=new Set(searchClients(search.value).map(client=>client.id));
+      const services=available.filter(service=>A.tariffKey(service)===adminTariff&&ids.has(service.clientId)
+          &&(includeOtherTariffs||running(service)))
+        .sort((a,b)=>Number(running(b))-Number(running(a))||clientName(a.clientId).localeCompare(clientName(b.clientId),'ru')
+          ||b.startsOn.localeCompare(a.startsOn));
+      const detail=service=>{
+        if(service.endsOn&&service.endsOn<current)return 'Завершён · до '+formatDate(service.endsOn);
+        if(service.startsOn>current)return 'Запланирован · с '+formatDate(service.startsOn);
+        const pause=A.servicePause(service,current);
+        if(pause)return 'На паузе · с '+formatDate(pause.from)+(pause.until?' · до '+formatDate(pause.until):'');
+        if(!running(service))return 'Статус клиента · '+state().clients[service.clientId].status;
+        return 'Действует · с '+formatDate(service.startsOn);
+      };
+      list.replaceChildren(el('h2','Клиенты'),
+        ...services.map(service=>line(clientName(service.clientId),detail(service),
+          A.money(service.rate,service.currency)+(isMonthly(service)?' / мес.':' / зан.'),
+          ()=>serviceActions(service,{fromCatalog:true}))),
+        ...(!services.length?[text('По выбранному тарифу нет назначений в этом списке.')]:[]));
+    };
+    picker.element.addEventListener('change',()=>{adminTariff=picker.value;draw();});
+    search.addEventListener('input',draw);draw();
+    return append(page,picker.field,
+      button('+ Назначить клиенту',()=>chooseTariffClient(adminTariff),'primary'),
+      scope,field('Поиск в назначениях',search),list);
   }
 
   function withRestore(entry, label, action) {
@@ -1301,7 +1389,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
             period:previousDebt.month,suggested:previousDebt.remaining}), 'subtle')
         ]),
         future.length && text('Будущие тарифы'), ...future.map(s=>tariffLine(s,()=>editService(client.id,s))),
-        button('Добавить услугу', () => editService(client.id), 'subtle')
+        button('Добавить тариф', () => editService(client.id), 'subtle')
       ]),
       section('История оплат и занятий', `${client.id}-account-history`, [clientHistory(history,client.id,historyByTariff)])
     ]);
@@ -1524,6 +1612,6 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       })));
   }
 
-  return { page, clientPanel, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
+  return { page, clientPanel, tariffsPage, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
     scheduledSession, addScheduledTariff:(clientId,scheduled)=>editService(clientId,undefined,{scheduled}) };
 }

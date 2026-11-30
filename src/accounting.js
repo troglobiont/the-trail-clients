@@ -11,6 +11,14 @@ export const TARIFF_LABELS = { belgrade:'Группа', 'personal-gym':'Зал',
   online:'Онлайн', coaching:'Премиум', gym:'План Gym', trainingpeaks:'TrainingPeaks' };
 export const tariffKey = service => service.kind === 'personal' ? service.place === 'Зал' ? 'personal-gym' : 'personal-outside' : servicePackage(service);
 export const tariffLabel = service => TARIFF_LABELS[tariffKey(service)];
+export function tariffTerms(key) {
+  if (!Object.hasOwn(TARIFF_LABELS, key)) return null;
+  const place = {'personal-gym':'Зал', 'personal-outside':'Улица'}[key] ?? null;
+  const pack = place ? 'personal' : key;
+  const block = place ? 'personal' : ['belgrade','gym'].includes(key) ? 'belgrade' : 'online';
+  return {kind:packageKind(pack),package:pack,place,block,currency:block==='online'?'RUB':'RSD',
+    rate:key==='belgrade'?800000:null};
+}
 export const BLOCKS = { belgrade: 'Белград', online: 'Онлайн', personal: 'Персональные' };
 export const CURRENCIES = ['RSD', 'RUB', 'EUR', 'USD'];
 export const PLACES = ['Зал', 'Улица'];
@@ -95,8 +103,8 @@ export function saveService(state, values, serviceId = id('service')) {
   if (before) {
     const history = Object.values(book.operations).filter(o => linked(o, serviceId));
     if (history.length && (servicePackage(before) !== servicePackage(service)
-      || ['kind', 'clientId', 'currency', 'block'].some(key => before[key] !== service[key]))) {
-      throw Error('У услуги есть операции. Для нового вида, раздела или валюты добавь отдельную услугу');
+      || ['kind', 'clientId', 'currency', 'block', 'place'].some(key => before[key] !== service[key]))) {
+      throw Error('У услуги есть операции. Для нового вида, места, раздела или валюты добавь отдельную услугу');
     }
     if (history.length && before.kind !== 'personal' && ['startsOn', 'rate', 'day'].some(key => before[key] !== service[key])) {
       throw Error('Для новых условий заверши текущую услугу и добавь новую с нужной даты');
@@ -104,6 +112,16 @@ export function saveService(state, values, serviceId = id('service')) {
   }
   writable(state).services[serviceId] = service;
   return service;
+}
+
+export function assignTariff(state, values) {
+  if (clientServices(state,values.clientId).some(service => !service.oneOff
+      && tariffKey(service)===tariffKey(values) && service.currency===values.currency
+      && (!service.endsOn || service.endsOn>=values.startsOn)
+      && (!values.endsOn || service.startsOn<=values.endsOn))) {
+    throw Error('На этот период уже назначен такой тариф в этой валюте. Открой его условия или выбери другой период.');
+  }
+  return saveService(state,values);
 }
 
 function checkOperation(book, operation) {

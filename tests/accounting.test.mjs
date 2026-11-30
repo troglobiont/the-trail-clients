@@ -18,6 +18,23 @@ function payment(state, date, currency, amount, allocations) {
 
 const credit = (service, month, part, credited = part) => ({ serviceId: service.id, month, part, credit: credited });
 
+test('gym and outdoor appointments are distinct tariffs and cannot overlap an equivalent assignment',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const terms=(key,overrides={})=>({...A.tariffTerms(key),clientId:client.id,startsOn:'2026-11-30',
+    endsOn:'2026-12-08',rate:400000,day:null,reminder:false,...overrides});
+  const gym=A.assignTariff(state,terms('personal-gym')),street=A.assignTariff(state,terms('personal-outside'));
+  assert.equal(A.tariffKey(gym),'personal-gym');
+  assert.equal(A.tariffKey(street),'personal-outside');
+  assert.equal(A.tariffTerms('gym').kind,'coaching');
+  assert.equal(A.tariffTerms('gym').place,null);
+  assert.throws(()=>A.assignTariff(state,terms('personal-gym',{startsOn:'2026-12-08',endsOn:null})),/уже назначен/u);
+  A.assignTariff(state,terms('personal-gym',{startsOn:'2026-12-09',endsOn:null}));
+  A.assignTariff(state,terms('personal-gym',{currency:'EUR',rate:4000}));
+  A.saveOperation(state,{kind:'session',serviceId:gym.id,date:gym.startsOn,currency:'RSD',amount:gym.rate,place:'Зал',note:''});
+  assert.throws(()=>A.saveService(state,{...gym,place:'Улица'},gym.id),/есть операции/u);
+  assert.equal(A.clientServices(state,client.id).length,4);
+});
+
 test('monthly journal uses receipt dates and the same per-currency reconciliation as the summary', () => {
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-09-01');
   const service=enrollment(state,client,{startsOn:'2026-09-01'});
