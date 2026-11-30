@@ -1993,7 +1993,7 @@ function render(){
     else if(type==='restriction'&&target&&hasAthleteCard(client)&&!client.mergedInto)root.append(restrictionCard(client,target));
     else if(type==='training'&&target&&client?.athlete&&!client.mergedInto)root.append(athleteUI.entry(client,target));
     else if(hasAthleteCard(client)&&!client.mergedInto&&['load','recovery'].includes(type))root.append(athleteUI.logPage(client,type));
-    else if(hasAthleteCard(client)&&!client.mergedInto&&type==='metric'&&['restHr','lt1','lthr','zones'].includes(target))
+    else if(hasAthleteCard(client)&&!client.mergedInto&&type==='metric'&&['pulse','restHr','lt1','lthr','zones'].includes(target))
       root.append(athleteUI.metricPage(client,target));
     else {
       if(type==='training')ui.open.add(id+'-zones');

@@ -6,7 +6,10 @@ const number=value=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).for
 const fullDate=day=>day.split('-').reverse().join('.');
 const duration=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 const pulseNames={lt1:'LT1 / АэП',lthr:'LT2 / ПАНО',restHr:'RHR',maxHr:'Максимальный пульс'};
-const summaryMetrics=[['restHr','RHR'],['lt1','LT1'],['lthr','LT2 / LTHR']];
+const summaryMetrics=[['restHr','RHR'],['lt1','LT1'],['lthr','LT2']];
+const pulseHeadings={restHr:'RHR · Пульс покоя',lt1:'LT1 · Аэробный порог',lthr:'LT2 · Беговой порог'};
+const unavailablePulse={restHr:'Пульс покоя пока не измерен.',lt1:'Аэробный порог пока не определён.',lthr:'Рабочий беговой порог пока не определён.'};
+const decisionConfidence={unknown:'уверенность не оценена',low:'низкая уверенность',medium:'средняя уверенность',high:'высокая уверенность'};
 const zoneRange=(name,min,max)=>name==='Z0'?'≤'+max:name==='Z5'?'≥'+min:min+'–'+max;
 function metricValue(metric,value){
   const unit=ATHLETE_METRICS[metric]?.[1];
@@ -33,13 +36,35 @@ function shortValue(entry){
   if(entry.kind==='snapshot'&&entry.metrics?.lthr!=null)return number(entry.metrics.lthr)+' уд/мин';
   return '';
 }
+const fromSleep=(c,item)=>item.metric==='restHr'&&item.references.some(ref=>c.athlete.entries[ref]?.kind==='observation'
+  &&c.athlete.entries[ref].metrics?.sleepMin!=null);
+
+export function athletePulseReading(c,metric,{today=localDate(),snapshot}={}){
+  if(metric==='restHr'){
+    const manual=c.sportLog?.recovery?.[today], garmin=latestGarminPulse(snapshot,today);
+    if(garmin&&(garmin.day===today||manual?.restingHeartRate==null))
+      return {value:garmin.value,day:garmin.day,source:'Garmin',recovery:true};
+    if(manual?.restingHeartRate!=null)
+      return {value:manual.restingHeartRate,day:today,source:manual.source||'Журнал восстановления',recovery:true};
+  }
+  const entry=athleteMetric(c,metric);
+  if(metric==='restHr'&&entry?.status==='temporary'&&fromSleep(c,entry))
+    return {value:null,sleepMinimum:entry.value,entry};
+  const run=athleteRunProfile(c);
+  const legacy=c.athlete&&!run?null:c.training;
+  const stored=Number.isFinite(legacy?.[metric])?legacy[metric]:null;
+  const candidate=metric==='lthr'&&legacy?.status==='candidate'?stored:null;
+  if(entry)return {value:entry.value,entry};
+  return {value:metric==='lthr'&&run?run.value:candidate!=null?null:stored,
+    day:legacy?.date,source:legacy?.source,candidate};
+}
+
 export function createAthleteUI({ui,el,append,button,text,section,navigate,renderRestrictions,logUI,garminData,zoneTask}){
   let trail=[],origin=null;
   const clientRoute=c=>'#client/'+c.id;
   const summaryRoute=c=>ui.role==='athlete'?'#progress':clientRoute(c);
   const route=(c,id)=>'#client/'+c.id+'/training/'+id;
-  const fromSleep=(c,item)=>item.metric==='restHr'&&item.references.some(ref=>c.athlete.entries[ref]?.kind==='observation'
-    &&c.athlete.entries[ref].metrics?.sleepMin!=null);
+  const metricRoute=(c,metric)=>clientRoute(c)+'/metric/'+metric;
   function openEntry(c,id,source=null){
     if(!c.athlete?.entries[id])return;
     const current=location.hash.split('/');
@@ -52,6 +77,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
   function back(c,entry){
     trail.pop();
     if(trail.length){navigate(route(c,trail.at(-1)));return;}
+    if(summaryMetrics.some(([metric])=>metric===origin)){navigate(metricRoute(c,origin));return;}
     if(entry.kind==='observation'||origin==='recovery'){
       ui.open.add(c.id+'-athlete-recovery');
       navigate(clientRoute(c)+'/recovery');return;
@@ -62,10 +88,6 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     ui.open.add(c.id+'-zones');ui.open.add(c.id+'-athlete-'+groupFor(entry));
     ui.athleteReturnEntry=entry.id;navigate('#client/'+c.id+'/training');
   }
-  function legacyValue(c,metric){
-    const value=c.training?.[metric];
-    return Number.isFinite(value)?value:null;
-  }
   function storedZones(c){
     return athleteZones(c)||(!c.athlete||c.athlete.runProfile?c.zones:null);
   }
@@ -73,37 +95,24 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const out=el('div',null,'stack');
     if(trainingPlan)out.append(trainingPlan);
     const run=athleteRunProfile(c);
-    const metrics=el('div',null,run?'athlete-metrics with-run-profile':'athlete-metrics');
-    const today=localDate(),measuredRest=c.sportLog?.recovery?.[today]?.restingHeartRate;
-    const garminRest=latestGarminPulse(garminData(c),today);
+    const metrics=el('div',null,'athlete-metrics');
+    const context={today:localDate(),snapshot:garminData(c)};
     for(const [metric,label] of summaryMetrics){
-      if(run&&metric==='lthr')continue;
-      const entry=athleteMetric(c,metric);
-      const sleepMinimum=metric==='restHr'&&entry?.status==='temporary'&&fromSleep(c,entry);
-      const sensorRest=metric==='restHr'&&garminRest&&(garminRest.day===today||measuredRest==null);
-      const currentRest=metric==='restHr'&&(measuredRest!=null||sensorRest);
-      const fallback=c.athlete&&!run||metric==='lthr'&&c.training?.status==='candidate'?null:legacyValue(c,metric);
-      const value=currentRest?(sensorRest?garminRest.value:measuredRest):sleepMinimum?null:entry?.value??fallback;
-      const item=button('',()=>{
-        if(currentRest)navigate(clientRoute(c)+'/recovery');
-        else if(entry)openEntry(c,entry.id,'summary');
-        else navigate(clientRoute(c)+'/metric/'+metric);
-      },'athlete-metric');
-      const day=currentRest?(sensorRest?garminRest.day:today):entry?.day||c.training?.date;
-      const status=currentRest?(sensorRest?'Garmin':'Замер'):entry?.status==='historical'?'Тест':
-        entry?.status==='working'||metric==='lthr'&&!entry&&c.training?.status==='working'?'Рабочий':'';
-      const context=[validDate(day)&&fullDate(day),status].filter(Boolean).join(' · ');
-      append(item,text(label),el('strong',value==null?'—':number(value)),value!=null&&context&&text(context));
+      const {value}=athletePulseReading(c,metric,context);
+      const labelAndValue=label+' · '+(value==null?'нет данных':metricValue(metric,value));
+      const item=append(button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),
+        el('strong',value==null?'—':number(value)));
+      item.setAttribute('aria-label',labelAndValue);
       metrics.append(item);
     }
-    out.append(metrics);
+    out.append(append(el('section',null,'athlete-pulse-summary'),
+      append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics));
     const zones=storedZones(c);
     const showZones=()=>!run&&zones&&c.athlete?openEntry(c,zones.id,'summary'):navigate(clientRoute(c)+'/metric/zones');
-    const runLine=run?.value!=null?['Беговой порог: '+number(run.value)+' уд/мин',run.origin,run.confidence].filter(Boolean).join(' · '):
-      run?.profile.trainingPeaks==='default_only'?'Индивидуальные зоны не настроены':'Беговой порог';
-    const zonePanel=append(button('',showZones,'athlete-zones-summary athlete-readout'),el('strong',run?runLine:'Зоны ЧСС'));
-    if(!run&&zones?.rows?.length)zonePanel.append(append(el('span',null,'athlete-zone-scale'),
+    const zonePanel=append(button('',showZones,'athlete-zones-summary athlete-readout'),el('strong','Пульсовые зоны'));
+    if(zones?.rows?.length)zonePanel.append(append(el('span',null,'athlete-zone-scale'),
       ...zones.rows.map(([name,min,max])=>append(el('span',null,'athlete-zone'),el('strong',name),el('span',zoneRange(name,min,max))))));
+    else zonePanel.append(text(run?.profile.trainingPeaks==='default_only'?'Индивидуальные зоны не настроены':'Границы зон пока не внесены.'));
     out.append(zonePanel,...logUI.summary(c));
     if(renderRestrictions)out.append(renderRestrictions(c));
     if(goals)out.append(goals);
@@ -135,11 +144,38 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       .map(entry=>entryRow(c,entry,'recovery')):[];
     return logUI.page(c,kind,observations);
   }
+  function pulseDetails(c,metric,context){
+    const {value,day,source,entry,sleepMinimum,recovery,candidate}=athletePulseReading(c,metric,context);
+    const run=metric==='lthr'?athleteRunProfile(c):null;
+    const evidence=entry&&c.athlete.sources[entry.sourceId];
+    const next=run?.taskId&&zoneTask?.(c.id,run.taskId);
+    const status=[run?.origin||ATHLETE_STATUSES[entry?.status],run?.confidence||decisionConfidence[entry?.confidence]]
+      .filter(Boolean).join(' · ');
+    const measured=run?.measurementDay;
+    const sourceDay=evidence?.day||day;
+    const sourceLabel=evidence?.label||source;
+    const sourceDate=validDate(sourceDay)&&sourceDay!==measured&&sourceDay!==run?.profile.checkedOn;
+    const sourceLine=[sourceLabel,sourceDate&&fullDate(sourceDay)].filter(Boolean).join(' · ');
+    const captions=[...new Set([run?.note,entry?.note,evidence?.note].filter(Boolean))];
+    const body=append(el('section',null,'panel stack'),el('h2',pulseHeadings[metric]),
+      value!=null?el('strong',metricValue(metric,value),'athlete-detail-value'):text(unavailablePulse[metric]),
+      status&&text(status),
+      validDate(measured)&&text('Дата исходного замера · '+fullDate(measured)),
+      sourceLine&&(value!=null||candidate!=null||entry)&&text('Источник · '+sourceLine),
+      run&&text('Сверка TrainingPeaks · '+fullDate(run.profile.checkedOn)),
+      run?.profile.trainingPeaks==='default_only'&&text('В TrainingPeaks указан только общий профиль Default HR.'),
+      sleepMinimum!=null&&text('Минимум ЧСС во сне · '+metricValue(metric,sleepMinimum)+'. Отдельного замера пульса покоя нет.'),
+      candidate!=null&&text('Предварительная оценка · '+metricValue(metric,candidate)+'. Требует проверки.'),
+      ...captions.map(note=>text(note)),
+      entry&&button('Открыть запись показателя',()=>openEntry(c,entry.id,metric),'subtle'),
+      recovery&&button('К журналу восстановления',()=>navigate(clientRoute(c)+'/recovery'),'subtle'),
+      metric==='lthr'&&button('Пульсовые зоны',()=>navigate(metricRoute(c,'zones')),'subtle'),
+      next&&button('К задаче · '+next.title,()=>navigate(clientRoute(c)+'/task/'+next.id),'subtle'));
+    return body;
+  }
   function metricPage(c,metric){
     const run=athleteRunProfile(c);
-    const legacy=c.athlete&&!run?null:c.training;
-    const value=legacy?legacyValue(c,metric):null;
-    const title=metric==='zones'?(run?'Пульсовые зоны':'Зоны ЧСС'):pulseNames[metric];
+    const title=metric==='zones'?'Пульсовые зоны':'Пульсовые показатели';
     const page=append(el('div',null,'stack-lg athlete-entry-page'),
       button('← К спортсмену',()=>navigate(summaryRoute(c)),'back subtle'),text(c.name),el('h1',title));
     if(metric==='zones'){
@@ -164,10 +200,10 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       else if(!run)page.append(text('Зоны пока не внесены'));
       if(next)page.append(button('К задаче · '+next.title,()=>navigate(clientRoute(c)+'/task/'+next.id),'subtle'));
     }else{
-      page.append(value==null?text(metric==='restHr'?'Отдельного замера пока нет':'Значение пока не внесено')
-        :el('strong',metricValue(metric,value),'athlete-detail-value'));
-      if(value!=null)for(const label of [validDate(legacy.date)&&fullDate(legacy.date),legacy.source,
-        metric==='lthr'&&legacy.status==='candidate'&&'Оценка теста · требует проверки'].filter(Boolean))page.append(text(label));
+      const metrics=summaryMetrics.map(([key])=>key);
+      const order=metric==='pulse'?metrics:[metric,...metrics.filter(key=>key!==metric)];
+      const context={today:localDate(),snapshot:garminData(c)};
+      page.append(...order.map(key=>pulseDetails(c,key,context)));
     }
     return append(page,button('Тренировочные данные',()=>navigate(clientRoute(c)+'/training'),'subtle'));
   }
@@ -178,7 +214,8 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     if(index<0){trail=[id];origin=null;}else trail=trail.slice(0,index+1);
     const source=c.athlete.sources[item.sourceId];
     const page=append(el('div',null,'stack-lg athlete-entry-page'),
-      button('← '+(trail.length>1?'Назад':item.kind==='observation'?'Восстановление':
+      button('← '+(trail.length>1?'Назад':Object.hasOwn(pulseHeadings,origin)?'К пульсовым показателям':
+        item.kind==='observation'?'Восстановление':
         origin==='summary'||Object.values(c.athlete.current).includes(item.id)&&item.metric!=='maxHr'?'К спортсмену':groupName(item)),()=>back(c,item),'back subtle'),
       text(c.name),el('h1',titleFor(item)),text(fullDate(item.day)));
     if(item.kind==='decision'){
@@ -204,7 +241,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     if(related.length)page.append(append(el('section',null,'stack athlete-related'),el('h2','Посмотреть также'),...related.map(ref=>entryRow(c,ref))));
     const full=append(el('div',null,'stack'),el('strong',item.title),text(ATHLETE_STATUSES[item.status]),item.note&&text(item.note),
       ...item.details.map(detail=>text(detail)),item.equipment?.basis&&text(item.equipment.basis),
-      item.confidence&&text('Уверенность: '+({unknown:'не оценена',low:'низкая',medium:'средняя',high:'высокая'}[item.confidence])),
+      item.confidence&&text(decisionConfidence[item.confidence]),
       item.workoutId&&text('Тренировка TrainingPeaks · '+item.workoutId),el('strong','Источник'),text(source.label+' · '+fullDate(source.day)),source.note&&text(source.note));
     page.append(section('Подробности',c.id+'-athlete-evidence-'+item.id,[full]));
     return page;

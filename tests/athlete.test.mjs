@@ -4,6 +4,7 @@ import * as C from '../src/core.js';
 import {setTraining} from '../src/client-details.js';
 import {applyAthleteImport} from '../src/athlete-import.js';
 import {athleteMetric,athleteRunProfile,athleteZones,mergeAthlete,validateAthlete} from '../src/athlete.js';
+import {athletePulseReading} from '../src/athlete-ui.js';
 import {createStore} from '../src/store.js';
 import {beginCloudSync,cloudData,receiveCloudData,trackCloudChanges,prepareCloudWrite} from '../src/cloud-state.js';
 
@@ -61,6 +62,25 @@ test('the running profile shows the current threshold and keeps Default HR separ
   assert.equal(athleteRunProfile(client).value,null);
   client.training={lthr:161,status:'working'};
   assert.equal(athleteRunProfile(client).value,161);
+});
+
+test('pulse details share the accepted readings and distinguish missing or provisional evidence',()=>{
+  const {payload}=fixture(), athlete=payload.athlete;
+  athlete.runProfile={trainingPeaks:'individual',checkedOn:'2026-11-30',decisionId:'accepted',
+    origin:'lab_plus_field',confidence:'high',measuredOn:'2026-11-01'};
+  const client={athlete};
+  assert.equal(athletePulseReading(client,'lthr').value,170);
+  assert.equal(athletePulseReading(client,'lt1').value,null);
+  assert.equal(athletePulseReading(client,'restHr').value,null);
+  assert.equal(athletePulseReading(client,'restHr').sleepMinimum,48);
+  const today='2026-11-30';
+  client.sportLog={recovery:{[today]:{restingHeartRate:52,source:'Дневник'}}};
+  assert.deepEqual(athletePulseReading(client,'restHr',{today}),{value:52,day:today,source:'Дневник',recovery:true});
+  const snapshot={measures:{restingHeartRate:{'2026-11-29':50,[today]:51}}};
+  assert.deepEqual(athletePulseReading(client,'restHr',{today,snapshot}),{value:51,day:today,source:'Garmin',recovery:true});
+  const candidate=athletePulseReading({training:{lthr:172,status:'candidate'}},'lthr');
+  assert.equal(candidate.value,null);
+  assert.equal(candidate.candidate,172);
 });
 
 test('identity mismatch, changed evidence and unsafe references fail without partial writes',()=>{
