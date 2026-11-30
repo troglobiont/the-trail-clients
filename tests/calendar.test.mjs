@@ -3,12 +3,24 @@ import assert from 'node:assert/strict';
 import {createClient, emptyState, linkCalendarTask} from '../src/core.js';
 import * as A from '../src/accounting.js';
 import {localDate} from '../src/model-utils.js';
-import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
+import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {athletePlanSessions,combineAthleteWeek} from '../src/training-calendar-ui.js';
 import {gymDraftStatus} from '../src/gym-week-ui.js';
 import {calendarEvent} from '../server/calendar-edge.js';
 import {OWNER_COACH,previewGroupScheduleVisible} from '../src/role-preview.js';
+
+test('direct booking distinguishes an ended, ongoing and future slot using Belgrade time',()=>{
+  const now=Date.parse('2026-11-30T09:30:00Z');
+  assert.equal(personalBookingTiming('2026-11-29','23:45',60,now),'ended');
+  assert.equal(personalBookingTiming('2026-11-30','09:30',60,now),'ended');
+  assert.equal(personalBookingTiming('2026-11-30','10:00',60,now),'ongoing');
+  assert.equal(personalBookingTiming('2026-11-30','11:30',60,now),'future');
+  assert.equal(personalBookingTiming('2026-10-25','02:30',60,now),'clock-change');
+  assert.equal(personalBookingTiming('2026-03-29','02:30',60,now),'clock-change');
+  assert.equal(personalBookingTiming('2026-03-29','01:45',60,Date.parse('2026-03-29T01:15:00Z')),'ongoing');
+  assert.equal(personalBookingTiming('2026-07-01','09:00',60,Date.parse('2026-07-01T08:00:00Z')),'ended');
+});
 
 test('the opt-in calendar feed keeps groups separate from clients and scopes group meetings to the assigned coach',()=>{
   const dateTime='2026-11-26T19:00:00+01:00';

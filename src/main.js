@@ -14,7 +14,7 @@ import {createCloudSync} from './cloud-sync.js';
 import {createClientDetailsUI} from './client-details-ui.js';
 import {birthdayGreeting,birthdayReminders,pingActivity,profileTelegramUsername,telegramLink,telegramReminders,GOAL_TYPES} from './client-details.js';
 import {cloudConfig} from './cloud-config.js';
-import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,TRAINING_KIND_LABELS} from './calendar-ui.js';
+import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
 import {athleteWeekStart,createTrainingCalendarUI} from './training-calendar-ui.js';
 import {todoPeriodEntries} from './todo-period.js';
@@ -1080,7 +1080,7 @@ function renderHistory(c) {
     'feature-created','feature-edited','feature-archived','feature-restored']);
   const coachEvents=new Set([...athleteEvents,'record-created','pause-contact-completed','contact','telegram-opened','telegram-linked','telegram-unlinked']);
   const related=Object.values(state().tasks).filter(task=>task.clientId===c.id);
-  const events=state().events.filter(e=>e.clientId===c.id&&!isGroupRecord(e)&&e.type!==COACH_CASH).slice().reverse()
+  const events=state().events.filter(e=>e.clientId===c.id&&!isGroupRecord(e)&&e.type!==COACH_CASH&&e.type!==PERSONAL_COMPLETION).slice().reverse()
     .filter(e=>{
       const task=state().tasks[e.entityId],record=state().records[e.entityId];
       if(e.type==='task-closed'&&task?.phase==='done'||e.type==='feature-archived'&&features.get(e.entityId)?.active===false)return false;

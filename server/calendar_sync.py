@@ -244,7 +244,14 @@ def calendar_book_personal(payload, request=None, *, now=None):
         starts, ends = session_times(payload, 15, 180)
     except ValueError as error:
         return {'error': str(error)}
-    if starts <= (now or datetime.now(BELGRADE)):
+    current = (now or datetime.now(BELGRADE)).timestamp()
+    if payload.get('completed') is True:
+        if ends.timestamp() > current:
+            return {'error': 'Подтвердить проведение можно после окончания тренировки.'}
+    elif starts.timestamp() <= current:
+        if 'completed' in payload:
+            return {'error': 'Подтверди, что тренировка состоялась.' if ends.timestamp() <= current
+                    else 'Добавить состоявшуюся тренировку можно после её окончания.'}
         return {'error': 'Выбери время в будущем.'}
     when = starts.astimezone(timezone.utc).isoformat()
     event_id = hashlib.sha256(f'{kind}-booking\n{booking_id}\n{client_id}\n{when}'.encode()).hexdigest()[:40]

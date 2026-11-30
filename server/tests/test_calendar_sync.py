@@ -66,6 +66,34 @@ class CalendarSyncTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['extendedProperties']['private'], {'trailClientId':slot['clientId']})
 
+    def test_retroactive_booking_requires_confirmation_and_an_ended_slot(self):
+        rows = []
+
+        def google(path='', params=None, body=None):
+            if body is not None:
+                rows.append({**body, 'etag': 'stored'})
+                return rows[-1]
+            return {'items': rows}
+
+        slot = {'bookingId':'retro-one','clientId':'outdoor-client','clientName':'Тестова Кристина',
+                'day':'2026-11-30','time':'09:00','minutes':60,'kind':'outside','location':'Улица'}
+        now = datetime.fromisoformat('2026-11-30T10:30:00+01:00')
+        with patch.dict(os.environ, {'TRAIL_GOOGLE_SERVICE_ACCOUNT':'test','TRAIL_GOOGLE_CALENDAR_ID':'test'}):
+            def book(**changes):
+                return calendar_book_personal({**slot, **changes}, request=google, now=now)
+
+            self.assertIn('Подтверди', book(completed=False)['error'])
+            self.assertIn('окончания', book(completed=True, time='10:00')['error'])
+            self.assertIn('окончания', book(completed=True, time='12:00')['error'])
+            self.assertEqual(rows, [])
+            first = book(completed=True)
+            self.assertEqual(first['status'], 'created')
+            self.assertEqual(first['event']['clientId'], slot['clientId'])
+            self.assertEqual(first['event']['start'], '2026-11-30T09:00:00+01:00')
+            self.assertEqual(book(completed=True)['status'], 'existing')
+        self.assertEqual(len(rows), 1)
+        self.assertNotIn('attendees', rows[0])
+
     def test_gym_week_copies_editable_future_slots_and_is_idempotent_even_after_a_move(self):
         def event(id, day, hour, location='Тестовый зал', summary='Персональная · Тестова Анна · Сергей', **extra):
             return {'id':id,'summary':summary,'start':{'dateTime':f'{day}T{hour:02d}:00:00+01:00'},
