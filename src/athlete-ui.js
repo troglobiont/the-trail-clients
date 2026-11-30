@@ -1,4 +1,4 @@
-import {athleteMetric,athleteZones,ATHLETE_METRICS,ATHLETE_STATUSES} from './athlete.js';
+import {athleteMetric,athleteRunProfile,athleteZones,ATHLETE_METRICS,ATHLETE_STATUSES} from './athlete.js';
 import {localDate,validDate} from './model-utils.js';
 import {latestGarminPulse} from './garmin-data.js';
 
@@ -33,7 +33,7 @@ function shortValue(entry){
   if(entry.kind==='snapshot'&&entry.metrics?.lthr!=null)return number(entry.metrics.lthr)+' уд/мин';
   return '';
 }
-export function createAthleteUI({ui,el,append,button,text,section,navigate,renderRestrictions,logUI,garminData}){
+export function createAthleteUI({ui,el,append,button,text,section,navigate,renderRestrictions,logUI,garminData,zoneTask}){
   let trail=[],origin=null;
   const clientRoute=c=>'#client/'+c.id;
   const summaryRoute=c=>ui.role==='athlete'?'#progress':clientRoute(c);
@@ -67,20 +67,22 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     return Number.isFinite(value)?value:null;
   }
   function storedZones(c){
-    return athleteZones(c)||(!c.athlete?c.zones:null);
+    return athleteZones(c)||(!c.athlete||c.athlete.runProfile?c.zones:null);
   }
   function summary(c,goals,trainingPlan){
     const out=el('div',null,'stack');
     if(trainingPlan)out.append(trainingPlan);
-    const metrics=el('div',null,'athlete-metrics');
+    const run=athleteRunProfile(c);
+    const metrics=el('div',null,run?'athlete-metrics with-run-profile':'athlete-metrics');
     const today=localDate(),measuredRest=c.sportLog?.recovery?.[today]?.restingHeartRate;
     const garminRest=latestGarminPulse(garminData(c),today);
     for(const [metric,label] of summaryMetrics){
+      if(run&&metric==='lthr')continue;
       const entry=athleteMetric(c,metric);
       const sleepMinimum=metric==='restHr'&&entry?.status==='temporary'&&fromSleep(c,entry);
       const sensorRest=metric==='restHr'&&garminRest&&(garminRest.day===today||measuredRest==null);
       const currentRest=metric==='restHr'&&(measuredRest!=null||sensorRest);
-      const fallback=c.athlete||metric==='lthr'&&c.training?.status==='candidate'?null:legacyValue(c,metric);
+      const fallback=c.athlete&&!run||metric==='lthr'&&c.training?.status==='candidate'?null:legacyValue(c,metric);
       const value=currentRest?(sensorRest?garminRest.value:measuredRest):sleepMinimum?null:entry?.value??fallback;
       const item=button('',()=>{
         if(currentRest)navigate(clientRoute(c)+'/recovery');
@@ -96,9 +98,11 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     }
     out.append(metrics);
     const zones=storedZones(c);
-    const showZones=()=>zones&&c.athlete?openEntry(c,zones.id,'summary'):navigate(clientRoute(c)+'/metric/zones');
-    const zonePanel=append(button('',showZones,'athlete-zones-summary athlete-readout'),el('strong','Зоны ЧСС'));
-    if(zones?.rows?.length)zonePanel.append(append(el('span',null,'athlete-zone-scale'),
+    const showZones=()=>!run&&zones&&c.athlete?openEntry(c,zones.id,'summary'):navigate(clientRoute(c)+'/metric/zones');
+    const runLine=run?.value!=null?['Беговой порог: '+number(run.value)+' уд/мин',run.origin,run.confidence].filter(Boolean).join(' · '):
+      run?.profile.trainingPeaks==='default_only'?'Индивидуальные зоны не настроены':'Беговой порог';
+    const zonePanel=append(button('',showZones,'athlete-zones-summary athlete-readout'),el('strong',run?runLine:'Зоны ЧСС'));
+    if(!run&&zones?.rows?.length)zonePanel.append(append(el('span',null,'athlete-zone-scale'),
       ...zones.rows.map(([name,min,max])=>append(el('span',null,'athlete-zone'),el('strong',name),el('span',zoneRange(name,min,max))))));
     out.append(zonePanel,...logUI.summary(c));
     if(renderRestrictions)out.append(renderRestrictions(c));
@@ -132,17 +136,33 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     return logUI.page(c,kind,observations);
   }
   function metricPage(c,metric){
-    const legacy=c.athlete?null:c.training;
+    const run=athleteRunProfile(c);
+    const legacy=c.athlete&&!run?null:c.training;
     const value=legacy?legacyValue(c,metric):null;
-    const title=metric==='zones'?'Зоны ЧСС':pulseNames[metric];
+    const title=metric==='zones'?(run?'Пульсовые зоны':'Зоны ЧСС'):pulseNames[metric];
     const page=append(el('div',null,'stack-lg athlete-entry-page'),
-      button('← К спортсмену',()=>navigate(clientRoute(c)),'back subtle'),text(c.name),el('h1',title));
+      button('← К спортсмену',()=>navigate(summaryRoute(c)),'back subtle'),text(c.name),el('h1',title));
     if(metric==='zones'){
       const zones=storedZones(c);
+      let next;
+      if(run){
+        const {profile,decision}=run;
+        const source=decision&&c.athlete.sources[decision.sourceId];
+        next=run.taskId&&zoneTask?.(c.id,run.taskId);
+        append(page,run.value!=null&&el('strong','Беговой порог: '+number(run.value)+' уд/мин','athlete-detail-value'),
+          (run.origin||run.confidence)&&text([run.origin,run.confidence].filter(Boolean).join(' · ')),
+          run.measurementDay&&text('Дата исходного замера · '+fullDate(run.measurementDay)),
+          !run.measurementDay&&source&&source.day!==profile.checkedOn&&text(source.label+' · '+fullDate(source.day)),
+          text('Сверка TrainingPeaks · '+fullDate(profile.checkedOn)),
+          profile.trainingPeaks==='default_only'&&text(run.value==null?'Индивидуальные зоны не настроены':'В TrainingPeaks указан только общий профиль Default HR.'),
+          run.note&&text(run.note),
+          !zones&&profile.trainingPeaks==='individual'&&text('Подтверждённые границы зон ещё не внесены.'));
+      }
       if(zones?.rows?.length)page.append(append(el('div',null,'athlete-zone-table'),
         ...zones.rows.map(([name,min,max])=>append(el('div',null,'detail-line'),text(name),el('strong',zoneRange(name,min,max)+' уд/мин')))),
-        ...[zones.lthr&&'LTHR для сохранённых зон · '+zones.lthr+' уд/мин',zones.status,zones.source].filter(Boolean).map(value=>text(value)));
-      else page.append(text('Зоны пока не внесены'));
+        ...(!run?[zones.lthr&&'LTHR для сохранённых зон · '+zones.lthr+' уд/мин',zones.status,zones.source].filter(Boolean).map(value=>text(value)):[]));
+      else if(!run)page.append(text('Зоны пока не внесены'));
+      if(next)page.append(button('К задаче · '+next.title,()=>navigate(clientRoute(c)+'/task/'+next.id),'subtle'));
     }else{
       page.append(value==null?text(metric==='restHr'?'Отдельного замера пока нет':'Значение пока не внесено')
         :el('strong',metricValue(metric,value),'athlete-detail-value'));

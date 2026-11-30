@@ -16,6 +16,14 @@ const key=v=>typeof v==='string'&&/^[-a-zA-Z0-9_]{1,180}$/.test(v)&&!['__proto__
 const short=(v,max=2000)=>typeof v==='string'&&v.length<=max;
 const map=v=>object(v)&&Object.keys(v).length<=2000&&Object.keys(v).every(key);
 const metrics=v=>object(v)&&Object.entries(v).every(([k,n])=>Object.hasOwn(ATHLETE_METRICS,k)&&Number.isFinite(n)&&n>=0&&n<=1e5);
+const runOrigins={
+  lab:'лаборатория',lab_plus_field:'лаборатория + полевая сверка',field_30min:'полевой тест 30′',
+  field_30min_plus_10k:'полевой тест 30′ + контроль на 10 км',field_30min_plus_history:'полевой тест 30′ + история',
+  field_plus_prior_test:'полевые тесты',empirical_plus_field:'рабочая оценка + полевая сверка',
+  provisional_history:'временный расчёт по истории',provisional_field_history:'временный расчёт',
+};
+const runConfidence={high:'высокая уверенность',medium:'средняя уверенность',low:'низкая уверенность',
+  low_medium:'низкая–средняя уверенность',historical_lab:'исторический тест · актуальность требует сверки'};
 export const sameAthleteValue=(a,b)=>{
   if(a===b)return true;if(!object(a)||!object(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>sameAthleteValue(x,b[i]));
   return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&sameAthleteValue(a[k],b[k]));
@@ -25,6 +33,18 @@ export function athleteMetric(client,metric){
   return entry?.kind==='decision'&&entry.metric===metric&&accepted.includes(entry.status)?entry:null;
 }
 export const athleteZones=client=>client.athlete?.entries[client.athlete.current.zones]||null;
+export function athleteRunProfile(client){
+  const profile=client.athlete?.runProfile;
+  if(!profile)return null;
+  const decision=athleteMetric(client,'lthr');
+  const context=profile.decisionId===(decision?.id??null);
+  const legacy=client.training;
+  const legacyValue=legacy?.status==='working'&&Number.isFinite(legacy.lthr)?legacy.lthr:null;
+  return {profile,decision,value:decision?.value??legacyValue,
+    origin:context?runOrigins[profile.origin]:null,confidence:context?runConfidence[profile.confidence]:null,
+    note:context?profile.note:null,measurementDay:context?profile.measuredOn:null,
+    taskId:context?profile.followupTaskId:null};
+}
 export function validateAthlete(athlete){
   if(!object(athlete)||athlete.schemaVersion!==1||!/^\d{1,16}$/.test(athlete.trainingPeaksId)||!map(athlete.sources)||!map(athlete.entries)||!object(athlete.current)
     ||athlete.goalId!=null&&!key(athlete.goalId)||!short(athlete.raceStatus||'',300)
@@ -59,6 +79,14 @@ export function validateAthlete(athlete){
     if(!e||metric==='zones'&&e.kind!=='zones'||metric!=='zones'&&(e.kind!=='decision'||e.metric!==metric||!accepted.includes(e.status)))
       throw Error('Рабочий показатель должен ссылаться на принятое решение');
   }
+  const run=athlete.runProfile;
+  if(run!==undefined&&(!object(run)||!['individual','default_only'].includes(run.trainingPeaks)||!validDate(run.checkedOn)
+    ||run.decisionId!==null&&(!key(run.decisionId)||athlete.entries[run.decisionId]?.kind!=='decision'
+      ||athlete.entries[run.decisionId]?.metric!=='lthr')
+    ||run.origin!=null&&!Object.hasOwn(runOrigins,run.origin)
+    ||run.confidence!=null&&!Object.hasOwn(runConfidence,run.confidence)
+    ||run.measuredOn!=null&&!validDate(run.measuredOn)||run.note!=null&&!short(run.note,600)
+    ||run.followupTaskId!=null&&!key(run.followupTaskId)))throw Error('Проверь сведения о беговом профиле');
   return athlete;
 }
 export function validateAthletes(state){

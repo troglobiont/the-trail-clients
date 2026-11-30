@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import {setTraining} from '../src/client-details.js';
 import {applyAthleteImport} from '../src/athlete-import.js';
-import {athleteMetric,athleteZones,mergeAthlete,validateAthlete} from '../src/athlete.js';
+import {athleteMetric,athleteRunProfile,athleteZones,mergeAthlete,validateAthlete} from '../src/athlete.js';
 import {createStore} from '../src/store.js';
 import {beginCloudSync,cloudData,receiveCloudData,trackCloudChanges,prepareCloudWrite} from '../src/cloud-state.js';
 
@@ -41,6 +41,26 @@ test('sport import separates measured results, accepted values and platform snap
   assert.deepEqual(state.records['record-test-90001'].athleteRefs,['test','accepted']);
   const once=structuredClone(state);assert.equal(applyAthleteImport(state,client.id,payload).changed,false);
   assert.deepEqual(state,once);assert.deepEqual(state.clients[other.id],before);assert.equal(state.accounting,undefined);
+});
+
+test('the running profile shows the current threshold and keeps Default HR separate',()=>{
+  const {payload}=fixture(),athlete=payload.athlete;
+  const source={trainingPeaks:'individual',checkedOn:'2026-11-30',decisionId:'accepted',
+    origin:'lab_plus_field',confidence:'high',measuredOn:'2026-11-01'};
+  athlete.runProfile=source;
+  validateAthlete(athlete);
+  const client={athlete};
+  assert.equal(athleteRunProfile(client).value,170);
+  assert.equal(athleteRunProfile(client).confidence,'высокая уверенность');
+  athlete.entries.newer={...athlete.entries.accepted,id:'newer',value:173};
+  athlete.current.lthr='newer';
+  assert.equal(athleteRunProfile(client).value,173);
+  assert.equal(athleteRunProfile(client).confidence,null);
+  delete athlete.current.lthr;
+  athlete.runProfile={trainingPeaks:'default_only',checkedOn:'2026-11-30',decisionId:null};
+  assert.equal(athleteRunProfile(client).value,null);
+  client.training={lthr:161,status:'working'};
+  assert.equal(athleteRunProfile(client).value,161);
 });
 
 test('identity mismatch, changed evidence and unsafe references fail without partial writes',()=>{

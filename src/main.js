@@ -136,6 +136,7 @@ const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,sele
   addCoach:()=>editClient(null,'Тренер')});
 const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData});
 const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,
+  zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},
   renderRestrictions:c=>renderFeatures(c,{embedded:true})});
 function modal(title,build,{saveLabel='Сохранить',saveClass='primary',cancelLabel='Отмена',onSaved}={}){
   dialog.textContent='';
@@ -1069,8 +1070,12 @@ function renderHistory(c) {
   const features=new Map(c.features.map(f=>[f.id,f]));
   const past=Object.values(state().tasks).filter(t=>t.clientId===c.id&&t.phase==='done'&&visibleTask(t));
   for(const t of past.sort((a,b)=>(b.closedAt||'').localeCompare(a.closedAt||''))){
-    history.append(append(el('li'),text('Выполнено'+(t.closedAt?' · '+formatDate(t.closedAt,true):'')),el('div',t.title),!athlete&&calendarUI.linked(t),
-      !athlete&&button('Вернуть в работу',async()=>{await commit(s=>C.completeTask(s,t.id,false));focusCard('task',t.id);},'subtle')));
+    const merged=t.mergedIntoTaskId&&state().tasks[t.mergedIntoTaskId];
+    const related=merged&&merged.clientId===c.id&&visibleTask(merged);
+    const label=t.mergedIntoTaskId?'Объединена':'Выполнено';
+    history.append(append(el('li'),text(label+(t.closedAt?' · '+formatDate(t.closedAt,true):'')),el('div',t.title),!athlete&&calendarUI.linked(t),
+      related&&button('К оставшейся задаче',()=>openClient(c.id,'task',merged.id),'subtle'),
+      !athlete&&!t.mergedIntoTaskId&&button('Вернуть в работу',async()=>{await commit(s=>C.completeTask(s,t.id,false));focusCard('task',t.id);},'subtle')));
   }
   for(const f of features.values())if(f.active===false) {
     history.append(append(el('li'),text('Прежняя особенность'),el('div',f.text,'feature-copy'),
@@ -1288,7 +1293,9 @@ function renderClient(clientId,targetType,targetId){
   telegram.id='telegram-client-panel';telegram.tabIndex=-1;
   const profile=section('О клиенте',c.id+'-profile',detailsUI.profile(c,{coach}));
   profile.id='profile-client-panel';profile.tabIndex=-1;
-  const training=section('Тренировочные данные',c.id+'-zones',[c.athlete&&athleteUI.details(c),...detailsUI.training(c,{showZones:!sport})]);
+  const training=section('Тренировочные данные',c.id+'-zones',[
+    c.athlete?.runProfile&&button('Пульсовые зоны',()=>navigate('#client/'+c.id+'/metric/zones'),'subtle'),
+    c.athlete&&athleteUI.details(c),...detailsUI.training(c,{showZones:!sport})]);
   training.id='training-client-panel';training.tabIndex=-1;training.classList.add('client-training');
   reference.append(telegram,profile,detailsUI.journal(c,{allowTask:visibleTask}),training);
   if(!sport)reference.append(goals);

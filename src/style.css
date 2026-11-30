@@ -350,6 +350,7 @@ input.account-month{width:auto;max-width:100%}
 .athlete-goal-entry>.fold-body{padding-top:0}
 .athlete-goals-fold>summary{min-height:42px}
 .athlete-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.athlete-metrics.with-run-profile{grid-template-columns:repeat(2,minmax(0,1fr))}
 button.athlete-metric{display:grid;align-content:start;gap:2px;text-align:left;padding:6px 0;color:var(--text);border:0;border-radius:0}
 .athlete-metric strong{font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}
 .athlete-metric .small:last-child{font-size:11px}
