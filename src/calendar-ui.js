@@ -434,19 +434,49 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     return response.event;
   }
 
-  function editEvent(event, onSaved) {
+  function editEvent(event, client, onSaved) {
     let updated;
     modal('Изменить тренировку',form=>{
       const date = input('date',localDate(new Date(event.start)));
       const time = input('time',clock.format(new Date(event.start)));
       const minutes = input('number',String(Math.round((Date.parse(event.end)-Date.parse(event.start))/60_000)));
-      const place = venues.picker({initial:event.location,personal:true});
+      const tariffField=el('div'),placeField=el('div');
+      const originalKind=calendarKind(event);
+      const availableKinds=()=>client&&validDate(date.value)
+        ? athleteScheduleKinds(state(),client.id,date.value).filter(kind=>kind!=='group') : [];
+      let tariff,place,placeKind;
+      const updatePlace=()=>{
+        const kind=tariff.value;
+        if(kind===placeKind)return;
+        placeKind=kind;
+        place=kind?venues.picker({kind,personal:true,initial:kind===originalKind?event.location:''}):null;
+        placeField.replaceChildren(...(place?[place.element]:[]));
+        placeField.hidden=!place;
+      };
+      const updateTariffs=()=>{
+        const kinds=availableKinds();
+        const options=kinds.map(kind=>[kind,TRAINING_KIND_LABELS[kind]]);
+        if(!kinds.includes(originalKind))options.unshift(['','Оставить текущее место']);
+        const selected=tariff?.value||originalKind;
+        tariff=inlineSelect(form.ownerDocument,options,kinds.includes(selected)?selected:originalKind,'Тариф');
+        tariff.element.addEventListener('change',updatePlace);
+        tariffField.replaceChildren(tariff.field);
+        updatePlace();
+      };
       date.required = time.required = minutes.required = true;
       minutes.min = '1'; minutes.max = '1440';
-      append(form,row(field('Дата',date),field('Время Белграда',time)),field('Длительность, мин',minutes),place.element);
+      append(form,row(field('Дата',date),field('Время Белграда',time)),field('Длительность, мин',minutes),tariffField,
+        !client&&text('Чтобы сменить тариф, сначала выбери клиента в карточке тренировки.'),placeField);
+      date.addEventListener('input',updateTariffs);
+      updateTariffs();
       return async()=>{
         if (!form.reportValidity()) throw Error('Проверь дату, время и длительность');
-        const location=await place.confirm();
+        const kind=tariff.value;
+        if(kind&&!availableKinds().includes(kind)){
+          updateTariffs();
+          throw Error('Тариф клиента изменился. Проверь варианты на выбранную дату.');
+        }
+        const location=kind?(await place.confirm()||TRAINING_KIND_LABELS[kind]):event.location||'';
         updated = await changeEvent(event,'edit',{day:date.value,time:time.value,minutes:Number(minutes.value),location});
       };
     },{onSaved:()=>{onSaved(updated);message('Тренировка обновлена в календаре');}});
@@ -576,7 +606,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
             &&button(client?'Уточнить клиента':'Выбрать клиента',pickClient,'subtle'),
           eventLink(event,'Открыть в Google Календаре'),
           !recorded && mode==='live' && event.canEdit && append(el('div',null,'row calendar-edit-actions'),
-            button('Изменить',()=>editEvent(event,updated=>display(updated,ids,mode)),'subtle'),
+            button('Изменить',()=>editEvent(event,client,updated=>display(updated,ids,mode)),'subtle'),
             button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger'))));
       if (!client) return;
       const actions = el('section',null,'stack calendar-actions');
