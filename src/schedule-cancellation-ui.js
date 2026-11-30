@@ -113,7 +113,7 @@ export function createScheduleCancellation({state,service,roleContext,el,append,
         await cancel(comment.value.trim());
         if(chosen.length)results=await retry(chosen);
       };
-    },{saveLabel:'Отменить тренировку',saveClass:'danger',cancelLabel:'Назад',onSaved:()=>{
+    },{saveLabel:'Отменить',saveClass:'danger',cancelLabel:'Назад',actionsClass:'calendar-action-row',onSaved:()=>{
       onCancelled();
       if(results)report(results,unavailable,body,retry);
       else message('Тренировка отменена');

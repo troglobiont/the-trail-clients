@@ -146,7 +146,7 @@ const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,inp
 const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,
   zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},
   renderRestrictions:c=>renderFeatures(c,{embedded:true})});
-function modal(title,build,{saveLabel='Сохранить',saveClass='primary',cancelLabel='Отмена',onSaved}={}){
+function modal(title,build,{saveLabel='Сохранить',saveClass='primary',cancelLabel='Отмена',actionsClass,onSaved}={}){
   dialog.textContent='';
   const form=el('form'),heading=el('h2',title),error=text('','form-error');
   heading.id='editor-title';error.setAttribute('role','alert');form.append(heading);
@@ -156,6 +156,7 @@ function modal(title,build,{saveLabel='Сохранить',saveClass='primary',c
   },saveClass);
   save=build(form,enabled=>{if(saveControl)saveControl.disabled=!enabled;error.textContent='';});
   const controls=row(button(cancelLabel,()=>dialog.close()),saveControl);
+  if(actionsClass)controls.classList.add(actionsClass);
   form.addEventListener('submit',e=>{e.preventDefault();if(saveControl&&!saveControl.disabled)saveControl.click();});
   append(form,error,controls);dialog.append(form);
   if(dialog.open)(form.querySelector('[autofocus]')||form.querySelector('select,input,button'))?.focus();

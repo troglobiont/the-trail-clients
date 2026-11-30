@@ -605,7 +605,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
           (!client||!started&&roleContext().role==='superadmin'&&!cancellationRecipients(s,event,selectedClients.get(event.id)).length)
             &&button(client?'Уточнить клиента':'Выбрать клиента',pickClient,'subtle'),
           eventLink(event,'Открыть в Google Календаре'),
-          !recorded && mode==='live' && event.canEdit && append(el('div',null,'row calendar-edit-actions'),
+          !recorded && mode==='live' && event.canEdit && append(el('div',null,'row calendar-action-row'),
             button('Изменить',()=>editEvent(event,client,updated=>display(updated,ids,mode)),'subtle'),
             button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger'))));
       if (!client) return;
