@@ -73,7 +73,10 @@ export function createScheduleCancellation({state,service,roleContext,el,append,
     };
 
     modal(group?'Отменить групповую тренировку':'Отменить тренировку',form=>{
-      const comment=el('textarea');comment.rows=2;comment.maxLength=300;
+      const includeComment=input('checkbox');
+      const comment=el('textarea',null,'cancellation-comment');comment.rows=2;comment.maxLength=300;
+      comment.setAttribute('aria-label','Комментарий к отмене');
+      const commentText=()=>includeComment.checked?comment.value.trim():'';
       const notify=input('checkbox');
       const label=group?'Уведомить участников в Telegram':clients.length?'Уведомить в Telegram · '+clients[0].name:'Уведомить в Telegram';
       notify.disabled=!available.length||!connected;
@@ -90,13 +93,14 @@ export function createScheduleCancellation({state,service,roleContext,el,append,
       const preview=text('','cancellation-preview muted small');
       const update=()=>{
         count.textContent='Получатели · '+choices.filter(({check})=>check.checked).length+' из '+clients.length;
+        comment.hidden=!includeComment.checked;
         audience.hidden=!notify.checked;
-        preview.textContent=cancellationText(event,day,time,comment.value);
+        preview.textContent=cancellationText(event,day,time,commentText());
       };
       audience.append(...[group&&append(statuses,count,list),preview].filter(Boolean));
       form.append(text([day,time,event.location].filter(Boolean).join(' · ')),
         text('Встреча будет убрана из расписания и Google Календаря.'),
-        field(group?'Комментарий к отмене':'Комментарий для уведомления',comment));
+        append(el('label',null,'checkbox'),includeComment,el('span','Комментарий к отмене')),comment);
       if(mayNotify){
         form.append(append(el('label',null,'checkbox'),notify,el('span',label)),audience);
         if(!notify.disabled)form.append(text('Сообщение отправится после подтверждения отмены.'));
@@ -104,13 +108,14 @@ export function createScheduleCancellation({state,service,roleContext,el,append,
           ? group?'Для этой встречи в календаре спортсменов не найдены участники.':'Уточни клиента в карточке тренировки.'
           :!available.length?'У получателей нет привязки к Telegram.':'Подключи Telegram в настройках.'));
       }
-      for(const control of [notify,comment,...choices.map(({check})=>check)])control.addEventListener('input',update);
+      for(const control of [notify,includeComment,comment,...choices.map(({check})=>check)])control.addEventListener('input',update);
       update();
       return async()=>{
         const chosen=notify.checked?choices.filter(({check})=>check.checked):[];
         if(notify.checked&&!chosen.length)throw Error('Выбери хотя бы одного получателя');
-        body=cancellationText(event,day,time,comment.value);
-        await cancel(comment.value.trim());
+        const note=commentText();
+        body=cancellationText(event,day,time,note);
+        await cancel(note);
         if(chosen.length)results=await retry(chosen);
       };
     },{saveLabel:'Отменить',saveClass:'danger',cancelLabel:'Назад',actionsClass:'calendar-action-row',onSaved:()=>{

@@ -271,6 +271,7 @@ progress{width:100%;height:12px;accent-color:var(--ink)}
 .recipient-option.selected{border-color:var(--success-text);background:var(--success)}
 .recipient-confirmation{color:var(--success-text);font-weight:600}
 .cancellation-preview{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;background:var(--soft);border-radius:10px}
+.cancellation-comment{min-height:0;resize:none}
 .cancellation-recipients{max-height:240px;overflow:auto}
 .cancellation-recipients .checkbox{font-size:14px}
 button.primary.recording{background:#b52f3e;color:#fff;border-color:#b52f3e;box-shadow:0 0 0 3px #b52f3e22;font-weight:650}

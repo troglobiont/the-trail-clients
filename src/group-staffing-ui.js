@@ -171,6 +171,7 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     ):row(editable&&assignableGroupCoach(actor)&&current?.id!==actor.id&&own?.coachId!==actor.id&&
       button('Запросить себе',()=>saveRequest('request',actor.id),'subtle'),
       editable&&button(own?'Изменить запрос':'Предложить замену',pickRequest,'subtle'));
+    actions.prepend(button('Протокол',()=>navigate('#todo/schedule/'+encodeURIComponent(event.id)),'subtle'));
     actions.classList.add('staffing-actions');
     return append(el('article',null,'panel staffing-card'),append(el('div',null,'staffing-card-heading'),
       el('h2',event.location||'Групповая тренировка'),text(formatDate(localDate(new Date(event.start)))+' · '+timeRange(event))),
@@ -178,7 +179,7 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
       append(el('div',null,'staffing-coach'),el('span','Ответственный · '+(current?.name||'Не назначен')),
         draft&&el('small',' (предварительно)')),
       own&&!admin&&text('Твой запрос · '+name(own.coachId)+' · На проверке'),
-      actions.children.length&&actions,
+      actions,
       admin&&requests.length>0&&section('Запросы · '+requests.length,'staffing-requests-'+event.id,requests.map(([requester,proposal])=>
         append(el('div',null,'stack'),text(`${name(requester)} предлагает: ${name(proposal.coachId)}`),
           editable&&row(assignableGroupCoach(state().clients[proposal.coachId])&&button('Утвердить',()=>

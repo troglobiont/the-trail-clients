@@ -1052,12 +1052,13 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
 
   function operationsPage() {
     const {entries,review,team} = monthFinance();
+    const pageSize = 6;
     const list = el('div',null,'account-history-list');
     const more = button('',()=>{
-      operationBatches.set(month+'/'+operationFilter,limit()+12);
+      operationBatches.set(month+'/'+operationFilter,limit()+pageSize);
       draw();
     },'subtle');
-    const limit = ()=>operationBatches.get(month+'/'+operationFilter)??12;
+    const limit = ()=>operationBatches.get(month+'/'+operationFilter)??pageSize;
     const filters = tariffButtons([['payment','Поступления'],['session','Занятия'],['expense','Расходы']],
       operationFilter,value=>{operationFilter=value===operationFilter?'all':value;draw();return operationFilter;},'Тип операции');
     filters.classList.add('account-filter-three');
@@ -1184,7 +1185,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       line('Закрыли месяц', 'По месячным тарифам',data.paid+' из '+data.clients.length),
       line('План по тарифам','',totals(data.expected)),
       line('Зачтено за месяц','Включая периоды, закрытые по сверке',totals(data.covered)),
-      line('Осталось получить','По выбранному месяцу',totals(data.remaining))),
+      line('Осталось получить','По выбранному месяцу',totals(data.remaining),()=>{
+        tab='payments';registerFilter='open';openScope='all';render();
+      })),
       append(el('div',null,'stack account-register'),...rows,...(!rows.length?[text('По этому фильтру записей нет')]:[])));
   }
 
@@ -1257,10 +1260,16 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       append(page, ...summary());
     } else if (tab === 'operations') append(page, ...operationsPage());
     else append(page,...paymentsPage());
-    if (tab === 'operations') page.append(summaryFold('Импорт учёта', 'account-import', [
-      state().ledger && text('Срез бухгалтерии от '+formatDate(state().ledger.asOf)+'. Для обновления загрузи свежий файл.'),
-      button('Импортировать файл учёта 2026', importLedger)
-    ]));
+    if (tab === 'operations') {
+      const ledger=state().ledger;
+      const checkedAt=Object.values(ledger?.comparison??{}).map(item=>item.checkedAt)
+        .sort((a,b)=>Date.parse(b)-Date.parse(a))[0];
+      page.append(summaryFold('Импорт учёта', 'account-import', [
+        ledger && text('Срез импортированных строк на '+formatDate(ledger.asOf)+'.'),
+        checkedAt && text('Последняя сверка итогов с таблицей · '+formatDate(checkedAt,true)),
+        button('Импортировать файл учёта 2026', importLedger)
+      ]));
+    }
     return page;
   }
 
