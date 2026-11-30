@@ -519,7 +519,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
           !athlete&&event.coachName&&(calendarGroupCoach(event,state())!==matched||entry&&expectedCoach?.id!==actual?.id)
             &&text('В Google Календаре · '+event.coachName),
           text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),
-          venues.link(event.location),!athlete&&eventLink(event,'Открыть в Google Календаре'),actions?.children?.length&&actions,
+          venues.link(event.location),actions?.children?.length&&actions,
           canManage&&mode==='live'&&event.canEdit&&Date.parse(event.start)>Date.now()&&
             button('Отменить тренировку',()=>cancelGroup(event,()=>navigate(back)),'subtle danger')),
           ...(athlete?[]:[groupProtocol(date)]));
@@ -575,9 +575,9 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
           (!client||!started&&roleContext().role==='superadmin'&&!cancellationRecipients(s,event,selectedClients.get(event.id)).length)
             &&button(client?'Уточнить клиента':'Выбрать клиента',pickClient,'subtle'),
           eventLink(event,'Открыть в Google Календаре'),
-          !recorded && mode==='live' && event.canEdit && row(
+          !recorded && mode==='live' && event.canEdit && append(el('div',null,'row calendar-edit-actions'),
             button('Изменить',()=>editEvent(event,updated=>display(updated,ids,mode)),'subtle'),
-            button('Отменить тренировку',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger'))));
+            button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger'))));
       if (!client) return;
       const actions = el('section',null,'stack calendar-actions');
       append(actions,tariff && append(el('div',null,'row between'),el('h2',tariffLabel(tariff)),

@@ -495,6 +495,8 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 @media(max-width:560px){.training-calendar-layout{grid-template-columns:minmax(0,1fr)}}
 .calendar-link{font-weight:600;overflow-wrap:anywhere}
 .calendar-detail .calendar-link{justify-self:start;padding-block:8px;font-size:13px;font-weight:500}
+.calendar-edit-actions{flex-wrap:nowrap}
+.calendar-edit-actions>button{min-width:0}
 .calendar-client{font-weight:650;font-size:18px;text-align:left;padding-inline:0;text-decoration:underline;text-underline-offset:3px}
 .calendar-actions .primary{justify-self:start}
 .task-tile-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%}
