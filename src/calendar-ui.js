@@ -166,7 +166,7 @@ export const CALENDAR_ARCHIVE_SECTION = 'calendar-past';
 export const CALENDAR_UPCOMING_SECTION = 'calendar-upcoming';
 
 export function createCalendarUI({state, service, readCalendar, writeGroupCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
-    navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol}) {
+    navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues}) {
   const dataSource = createCalendarData({read:readCalendar,saved:()=>state().settings.calendarCache,save:saveCalendar});
   const selectedClients = new Map();
   const aligning = new Set();
@@ -185,7 +185,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
       const kind=calendarKind(event);
       return {id:'calendar:'+event.id,calendarEventId:event.id,day,kind,start:event.start,
         title:kind==='group'?'Групповая тренировка':'Персональная · '+TRAINING_KIND_LABELS[kind],
-        subtitle:[timeRange(event),event.location].filter(Boolean).join(' · ')};
+        subtitle:[timeRange(event),event.location].filter(Boolean).join(' · '),mapUrl:venues.mapUrl(event.location)};
     });
     return {sessions, saved:data.mode==='saved'};
   }
@@ -283,7 +283,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         if(response?.error)throw Error(response.error);
         return response;
       };
-      openGymWeekDraft({el,append,text,button,row,field,input,modal,formatDate,
+      openGymWeekDraft({el,append,text,button,row,field,input,modal,formatDate,venuePicker:venues.picker,
         load:async from=>{
           const data=await gymWeek('preview',from);
           if(!Array.isArray(data?.source)||!Array.isArray(data.target))throw Error('Не удалось открыть черновик зала.');
@@ -319,7 +319,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         try{return await writeGroupCalendar(action);}
         finally{dataSource.invalidate();}
       },
-      eventKey:staffingKey,cancelTraining:cancelGroup});
+      eventKey:staffingKey,cancelTraining:cancelGroup,venues});
   }
 
   function pastSchedule(kind, context) {
@@ -440,13 +440,14 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
       const date = input('date',localDate(new Date(event.start)));
       const time = input('time',clock.format(new Date(event.start)));
       const minutes = input('number',String(Math.round((Date.parse(event.end)-Date.parse(event.start))/60_000)));
-      const location = input('text',event.location||'');
+      const place = venues.picker({initial:event.location,personal:true});
       date.required = time.required = minutes.required = true;
-      minutes.min = '1'; minutes.max = '1440'; location.maxLength = 180;
-      append(form,row(field('Дата',date),field('Время Белграда',time)),field('Длительность, мин',minutes),field('Место',location));
+      minutes.min = '1'; minutes.max = '1440';
+      append(form,row(field('Дата',date),field('Время Белграда',time)),field('Длительность, мин',minutes),place.element);
       return async()=>{
         if (!form.reportValidity()) throw Error('Проверь дату, время и длительность');
-        updated = await changeEvent(event,'edit',{day:date.value,time:time.value,minutes:Number(minutes.value),location:location.value});
+        const location=await place.confirm();
+        updated = await changeEvent(event,'edit',{day:date.value,time:time.value,minutes:Number(minutes.value),location});
       };
     },{onSaved:()=>{onSaved(updated);message('Тренировка обновлена в календаре');}});
   }
@@ -518,7 +519,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
           !athlete&&event.coachName&&(calendarGroupCoach(event,state())!==matched||entry&&expectedCoach?.id!==actual?.id)
             &&text('В Google Календаре · '+event.coachName),
           text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),
-          !athlete&&eventLink(event,'Открыть в Google Календаре'),actions?.children?.length&&actions,
+          venues.link(event.location),!athlete&&eventLink(event,'Открыть в Google Календаре'),actions?.children?.length&&actions,
           canManage&&mode==='live'&&event.canEdit&&Date.parse(event.start)>Date.now()&&
             button('Отменить тренировку',()=>cancelGroup(event,()=>navigate(back)),'subtle danger')),
           ...(athlete?[]:[groupProtocol(date)]));
@@ -537,7 +538,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
       if(restricted){
         content.replaceChildren(el('h1','Персональная тренировка'),append(el('section',null,'panel stack calendar-detail'),
           client&&(context.role==='coach'?button(client.name,()=>openClient(client.id),'calendar-client'):el('h2',client.name)),
-          text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),event.location&&el('p',event.location),
+          text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),event.location&&el('p',event.location),venues.link(event.location),
           (recorded||confirmed)&&el('span',recorded?'Проведена':'Состоялась','chip')));
         return;
       }
@@ -570,7 +571,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
             client ? button(client.name,()=>openClient(client.id),'calendar-client') : el('h2',calendarName(event)),
             (recorded||confirmed) && el('span',recorded?'Проведена':'Состоялась','chip')),
           text([date===localDate()?'Сегодня':null,formatDate(date),timeRange(event)].filter(Boolean).join(' · '),'calendar-time'),
-          event.location && el('p',event.location),
+          event.location && el('p',event.location),venues.link(event.location),
           (!client||!started&&roleContext().role==='superadmin'&&!cancellationRecipients(s,event,selectedClients.get(event.id)).length)
             &&button(client?'Уточнить клиента':'Выбрать клиента',pickClient,'subtle'),
           eventLink(event,'Открыть в Google Календаре'),
@@ -618,13 +619,13 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     modal('Добавить тренировку',(form,enable)=>{
       const doc=form.ownerDocument;
       const tariff=inlineSelect(doc,['gym','outside'].map(kind=>[kind,TRAINING_KIND_LABELS[kind]]),scheduleKind,'Тариф');
-      const day=input('date',localDate()),time=input('time'),minutes=input('number','60'),place=input('text');
-      minutes.min=15;minutes.max=180;place.maxLength=172;
+      const day=input('date',localDate()),time=input('time'),minutes=input('number','60'),placeField=el('div');
+      minutes.min=15;minutes.max=180;
       const clientField=el('div');
       const completion=input('checkbox'),hint=text('');
       hint.setAttribute('role','status');
       const confirmation=append(el('label',null,'checkbox'),completion,el('span','Тренировка состоялась'));
-      let picker, submitting=false;
+      let picker, place, submitting=false;
       const eligible=id=>validDate(day.value)&&athleteScheduleKinds(state(),id,day.value).includes(tariff.value);
       const timing=()=>personalBookingTiming(day.value,time.value,Number(minutes.value));
       const ready=when=>eligible(picker?.value)&&(when==='future'||when==='ended'&&completion.checked);
@@ -645,10 +646,13 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         clientField.replaceChildren(picker.field);
         refresh();
       };
-      const updatePlace=()=>{place.placeholder=tariff.value==='gym'?'Например, Mega Gym':'Например, парк Ушче';};
+      const updatePlace=()=>{
+        place=venues.picker({kind:tariff.value,personal:true});
+        placeField.replaceChildren(place.element);
+      };
       append(form,tariff.field,field('Дата',day),clientField,field('Время Белграда',time),
-        field('Длительность, мин',minutes),field('Место (необязательно)',place),hint,confirmation);
-      tariff.element.addEventListener('change',()=>{completion.checked=false;place.value='';updatePlace();updateClients();});
+        field('Длительность, мин',minutes),placeField,hint,confirmation);
+      tariff.element.addEventListener('change',()=>{completion.checked=false;updatePlace();updateClients();});
       day.addEventListener('input',()=>{completion.checked=false;updateClients(picker.value);});
       for(const control of [time,minutes])control.addEventListener('input',()=>{completion.checked=false;refresh();});
       completion.addEventListener('change',refresh);
@@ -659,12 +663,11 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         if(!ready(when)){refresh();throw Error('Проверь тариф клиента, дату, время и подтверждение.');}
         const completed=when==='ended';
         const client=state().clients[picker.value],kind=tariff.value;
-        const label=TRAINING_KIND_LABELS[kind],venue=place.value.trim();
-        const location=!venue?label:calendarPlace(venue)===label?venue:label+' · '+venue;
+        const slot={day:day.value,time:time.value,minutes:Number(minutes.value)};
         submitting=true;refresh();
         try{
-          saved=await service('/calendar/book-personal',{bookingId,kind,clientId:client.id,clientName:client.name,day:day.value,time:time.value,
-            minutes:Number(minutes.value),location,completed});
+          const location=await place.confirm()||TRAINING_KIND_LABELS[kind];
+          saved=await service('/calendar/book-personal',{bookingId,kind,clientId:client.id,clientName:client.name,...slot,location,completed});
           if(saved?.error)throw Error(saved.error);
           if(!saved?.event?.id||!['created','existing'].includes(saved.status))
             throw Error('Google Календарь не подтвердил встречу. Можно повторить.');
@@ -698,9 +701,9 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
       const choiceField = field('Тренировка', options);
       choiceField.hidden = true; liveForm.hidden = true;
       const today = localDate(), day = input('date', today), time = input('time');
-      const minutes = input('number', '60'), place = input('text', '', 'Место тренировки');
-      day.min = today; minutes.min = '15'; minutes.max = '180'; place.maxLength = 180;
-      append(liveForm, row(field('Дата',day), field('Время Белграда',time)), field('Длительность, мин',minutes), field('Место',place));
+      const minutes = input('number', '60'), place=venues.picker({personal:true});
+      day.min = today; minutes.min = '15'; minutes.max = '180';
+      append(liveForm, row(field('Дата',day), field('Время Белграда',time)), field('Длительность, мин',minutes),place.element);
       append(form, text(client.name,'task-title'), status, choiceField, liveForm);
       let choices = [], ready = false;
       const refresh = () => {
@@ -726,8 +729,9 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
       return async () => {
         let event = choices.find(item => item.id === options.value);
         if (options.value === 'new') {
+          const location=await place.confirm();
           const response = await service('/calendar/book', {taskId:task.id, clientId:client.id, clientName:client.name,
-            day:day.value, time:time.value, minutes:Number(minutes.value), location:place.value});
+            day:day.value, time:time.value, minutes:Number(minutes.value), location});
           if (response.error) throw Error(response.error);
           event = response.event;
           dataSource.invalidate();

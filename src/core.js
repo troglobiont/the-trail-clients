@@ -12,6 +12,7 @@ import {validateSportLog} from './sport-log.js';
 import {goalProposal} from './goal-record.js';
 import {validateStoredTrainingWeek} from './training-week.js';
 import {validateTrainingAssignments} from './training-assignment.js';
+import {TRAINING_VENUE,validateTrainingVenues} from './training-venues.js';
 export { TIMEZONE, id, localDate, validDate, addDays } from './model-utils.js';
 
 export const SCHEMA=1;
@@ -54,6 +55,7 @@ export function validateState(s){
   validateCoachAccounting(s);
   validateAthletes(s);
   validateSportProfiles(s);
+  validateTrainingVenues(s);
   if(s.settings.trainingWeek!==undefined)s.settings.trainingWeek=validateStoredTrainingWeek(s);
   if(s.settings.trainingAssignments!==undefined)s.settings.trainingAssignments=validateTrainingAssignments(s.settings.trainingAssignments);
   for(const client of Object.values(s.clients))if(client.sportLog!==undefined)validateSportLog(client.sportLog);
@@ -379,10 +381,12 @@ export function mergeState(current,incoming){
   const events=new Map(next.events.map(e=>[e.id,e]));
   for(const event of incoming.events){
     const previous=events.get(event.id);
+    const newerVenue=previous?.type===TRAINING_VENUE&&event.type===TRAINING_VENUE
+      &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
     const coachEntry=previous?.type===event.type&&
       (event.type===COACH_CASH||event.type===GROUP_STAFFING||isGroupRecord(event));
     const newer=coachEntry&&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
-    if(!previous||coachEntry&&event.type===COACH_CASH&&event.status==='approved'&&previous.status!=='approved'||
+    if(!previous||newerVenue||coachEntry&&event.type===COACH_CASH&&event.status==='approved'&&previous.status!=='approved'||
       newer&&previous.status!=='approved')events.set(event.id,clone(event));
   }
   next.events=[...events.values()].sort((a,b)=>a.at.localeCompare(b.at));

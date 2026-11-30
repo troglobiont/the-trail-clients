@@ -7,7 +7,7 @@ export const GROUP_STAFFING_ROUTE='#todo/schedule/group-staffing';
 const expectedEvent=({start,end,location,coachName})=>({start,end,location,coachName});
 
 export function createGroupStaffingUI({state,context,el,append,text,button,row,field,modal,section,
-  input,formatDate,timeRange,navigate,commit,message,loadWeek,writeCalendar,eventKey,initialWeek,onWeekChange,copiedWeeks,cancelTraining}){
+  input,formatDate,timeRange,navigate,commit,message,loadWeek,writeCalendar,eventKey,initialWeek,onWeekChange,copiedWeeks,cancelTraining,venues}){
   const today=localDate();
   const monday=addDays(today,-((new Date(today+'T12:00:00Z').getUTCDay()+6)%7));
   const viewer=context(),admin=viewer.role==='superadmin';
@@ -120,17 +120,18 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     const {event,current}=item;
     const startDay=localDate(new Date(event.start)),startTime=timeRange(event).split('–')[0].trim();
     modal(event.location||'Групповая тренировка',form=>{
-      const day=input('date',startDay),time=input('time',startTime),location=input('text',event.location);
-      day.min=today;day.required=time.required=location.required=true;location.maxLength=180;
+      const day=input('date',startDay),time=input('time',startTime),place=venues.picker({initial:event.location,required:true});
+      day.min=today;day.required=time.required=true;
       const coach=chooseCoach(form,current?.id,'Предварительно назначить');
-      form.append(row(field('Дата',day),field('Время Белграда',time)),field('Место',location),coach.field,
+      form.append(row(field('Дата',day),field('Время Белграда',time)),place.element,coach.field,
         button('Отменить тренировку',()=>cancelTraining(event,()=>void refresh(from)),'subtle danger'));
       return async()=>{
         if(!form.reportValidity())throw Error('Проверь дату, время и место');
+        const location=await place.confirm();
         const changeCoach=coach.value&&coach.value!==current?.id;
-        if(!changeCoach&&day.value===startDay&&time.value===startTime&&location.value.trim()===event.location)return;
+        if(!changeCoach&&day.value===startDay&&time.value===startTime&&location===event.location)return;
         const result=await write({action:'edit-group',id:event.id,expected:expectedEvent(event),day:day.value,time:time.value,
-          location:location.value.trim(),...(changeCoach&&{coachName:name(coach.value),status:'draft'})});
+          location,...(changeCoach&&{coachName:name(coach.value),status:'draft'})});
         if(changeCoach){
           const id=await eventKey(result.event);
           try{await commit(draft=>assignInApp(draft,id,item,'draft',coach.value),false);}
@@ -173,6 +174,7 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     actions.classList.add('staffing-actions');
     return append(el('article',null,'panel staffing-card'),append(el('div',null,'staffing-card-heading'),
       el('h2',event.location||'Групповая тренировка'),text(formatDate(localDate(new Date(event.start)))+' · '+timeRange(event))),
+      venues.link(event.location),
       append(el('div',null,'staffing-coach'),el('span','Ответственный · '+(current?.name||'Не назначен')),
         draft&&el('small',' (предварительно)')),
       own&&!admin&&text('Твой запрос · '+name(own.coachId)+' · На проверке'),

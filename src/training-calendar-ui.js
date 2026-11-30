@@ -1,6 +1,7 @@
 import {addDays,localDate,TIMEZONE} from './model-utils.js';
 import {normalizeSearch} from './core.js';
 import {athleteScheduleKinds} from './calendar-ui.js';
+import {mapsAnchor} from './training-venues-ui.js';
 import {
   applyTrainingAssignment,ASSIGNMENT_MAX_BYTES,compareTrainingSessions,parseTrainingAssignment,previewTrainingAssignment,trainingAssignmentFor
 } from './training-assignment.js';
@@ -61,7 +62,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       const sections=workouts.map(item=>{
         const description=describe(item);
         return append(el('section',null,'stack training-calendar-workout'),el('h2',item.title),
-          item.subtitle&&text(item.subtitle),description&&el('p',description,'training-calendar-description'));
+          item.subtitle&&text(item.subtitle),mapsAnchor(el,item.mapUrl),description&&el('p',description,'training-calendar-description'));
       });
       detail.replaceChildren(
         text(dateFormat.format(dateObject(day))+(day===today?' · Сегодня':'')),

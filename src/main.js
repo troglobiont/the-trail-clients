@@ -22,6 +22,7 @@ import {createPartnersUI} from './partners-ui.js';
 import {partnerTasks} from './partners.js';
 import {syncIndicatorState,cloudIcon,settingsWheel} from './sync-indicator.js';
 import {createAdminUI} from './admin-ui.js';
+import {createTrainingVenuesUI} from './training-venues-ui.js';
 import {COACH_CASH,isGroupRecord} from './coach-accounting.js';
 import {createCoachAccountingUI} from './coach-accounting-ui.js';
 import {GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
@@ -117,7 +118,9 @@ const trainingWeekUI=createTrainingWeekUI({state,el,append,text,button,row,secti
     if(!cloud||cloud.state().status==='disconnected')return null;
     return cloud.groupWeek(day);
   }});
-const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,row,field,input,select,text,section,modal,commit,formatDate,navigate,openClient,message,
+const trainingVenuesUI=createTrainingVenuesUI({state,el,append,button,row,field,input,text,modal,commit,message,
+  canManage:()=>ui.role==='superadmin'});
+const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,row,field,input,select,text,section,modal,commit,formatDate,navigate,openClient,message,venues:trainingVenuesUI,
   readCalendar:async(from,to)=>{
     await cloudReady;
     if(!cloud)throw Error('Подключи облачную синхронизацию для расписания');
@@ -138,7 +141,7 @@ const coachAccountingUI=createCoachAccountingUI({state,
   el,append,text,button,row,field,input,select,modal,commit,message,formatDate,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'})});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
-  tariffsPanel:accountingUI.tariffsPanel,addCoach:()=>editClient(null,'Тренер')});
+  tariffsPanel:accountingUI.tariffsPanel,venuesPanel:trainingVenuesUI.panel,addCoach:()=>editClient(null,'Тренер')});
 const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData});
 const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,
   zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},

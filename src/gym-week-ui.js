@@ -27,7 +27,7 @@ export function gymDraftStatus(item, target, from, isGym, now=new Date()){
   return null;
 }
 
-export function openGymWeekDraft({el,append,text,button,row,field,input,modal,formatDate,load,publish,resolve,eligible,isGym,onPublished}){
+export function openGymWeekDraft({el,append,text,button,row,field,input,modal,formatDate,load,publish,resolve,eligible,isGym,venuePicker,onPublished}){
   const today=localDate();
   const monday=addDays(today,-((new Date(today+'T12:00Z').getUTCDay()+6)%7));
   let result;
@@ -40,9 +40,12 @@ export function openGymWeekDraft({el,append,text,button,row,field,input,modal,fo
     });
     append(form,controls,status,list);
     const range=start=>formatDate(start)+' — '+formatDate(addDays(start,6));
+    function location(entry){
+      try{return entry.place.read().location;}catch{return '';}
+    }
     function payload(entry){
       return {...entry.source,day:entry.day.value,time:entry.time.value,minutes:Number(entry.minutes.value),
-        location:entry.place.value.trim(),allowSameDay:entry.sameDay.checked};
+        location:location(entry),allowSameDay:entry.sameDay.checked};
     }
     function validate(){
       const selected=current?.entries.filter(entry=>!entry.finished&&entry.check.checked)??[];
@@ -72,18 +75,22 @@ export function openGymWeekDraft({el,append,text,button,row,field,input,modal,fo
         sourceTitle:event.title,clientId:client.id,clientName:client.name};
       const check=input('checkbox'),date=input('date',day),time=input('time',clock.format(new Date(event.start)));
       const length=Math.round((Date.parse(event.end)-Date.parse(event.start))/60000);
-      const duration=input('number',String(length)),place=input('text',event.location),sameDay=input('checkbox');
-      date.min=from;date.max=addDays(from,6);duration.min='1';duration.max='1440';place.maxLength=180;
+      const duration=input('number',String(length)),sameDay=input('checkbox');
+      date.min=from;date.max=addDays(from,6);duration.min='1';duration.max='1440';
       const info=text('','warning-text small');
       const title=el('span',client.name),caption=el('summary');
       const sameDayField=append(el('label',null,'checkbox'),sameDay,el('span','Оставить вторую встречу в этот день'));
+      const place=venuePicker({initial:event.location,kind:'gym',personal:true,required:true,onChange:()=>{
+        entry.remoteIssue=null;
+        updateCaption();validate();
+      }});
       const edit=append(el('details',null,'fold'),caption,append(el('div',null,'fold-body stack'),
-        row(field('Дата',date),field('Время Белграда',time)),row(field('Длительность, мин',duration),field('Место',place)),sameDayField));
+        row(field('Дата',date),field('Время Белграда',time)),field('Длительность, мин',duration),place.element,sameDayField));
       const node=append(el('article',null,'panel stack gym-week-card'),append(el('label',null,'checkbox'),check,title),info,edit);
       const entry={source,node,check,day:date,time,minutes:duration,place,sameDay,sameDayField,info,finished:false};
-      const updateCaption=()=>{caption.textContent=[validDate(date.value)&&formatDate(date.value),time.value,place.value].filter(Boolean).join(' · ');};
+      const updateCaption=()=>{caption.textContent=[validDate(date.value)&&formatDate(date.value),time.value,location(entry)].filter(Boolean).join(' · ');};
       updateCaption();
-      for(const control of [date,time,duration,place,check,sameDay])control.addEventListener('input',()=>{
+      for(const control of [date,time,duration,check,sameDay])control.addEventListener('input',()=>{
         if(control===date)sameDay.checked=false;
         entry.remoteIssue=null;
         updateCaption();validate();
@@ -130,7 +137,7 @@ export function openGymWeekDraft({el,append,text,button,row,field,input,modal,fo
       const fields=list.querySelectorAll('input:not(:disabled)');
       fields.forEach(control=>{control.disabled=true;});
       try{
-        const rows=selected.map(payload);
+        const rows=await Promise.all(selected.map(async entry=>({...payload(entry),location:await entry.place.confirm()})));
         const response=await publish(from,rows);
         for(const {sourceId,status:code} of response.results){
           const entry=selected.find(item=>item.source.sourceId===sourceId);
