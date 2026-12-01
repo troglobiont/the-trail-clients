@@ -126,7 +126,7 @@ const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,ro
     if(!cloud)throw Error('Подключи облачную синхронизацию для расписания');
     return cloud.calendar({from,to,includeGroups:true});
   },
-  writeGroupCalendar:async action=>{
+  writeCalendar:async action=>{
     await cloudReady;
     if(!cloud)throw Error('Подключи облачную синхронизацию для расписания');
     return cloud.calendar(action);

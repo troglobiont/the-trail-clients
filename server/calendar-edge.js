@@ -70,6 +70,8 @@ export function calendarEvent(raw,calendar,includeGroups=false) {
     canEdit:Boolean(raw.etag&&!raw.recurrence),url};
   return {id:raw.id,title,start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location||'',
     clientId:raw.extendedProperties?.private?.trailClientId || null,
+    ...(raw.extendedProperties?.private?.trailGymCopySource&&{copySource:raw.extendedProperties.private.trailGymCopySource}),
+    ...(raw.extendedProperties?.private?.trailGymCopyWeek&&{copyWeek:raw.extendedProperties.private.trailGymCopyWeek}),
     canEdit:Boolean(raw.etag && !raw.recurrence),canAlign:!Boolean(raw.attendees?.length || raw.recurringEventId || raw.recurrence),
     url};
 }
@@ -77,6 +79,194 @@ export function calendarEvent(raw,calendar,includeGroups=false) {
 const slot=({start,location})=>localStamp(start)+'|'+location.trim().toLowerCase().replace(/\s+/gu,' ');
 const label=value=>typeof value==='string'&&/^[^·\r\n]{1,180}$/u.test(value)&&Boolean(value.trim());
 const eventId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,300}$/u.test(value);
+const clientKey=value=>eventId(value)&&value.length<=180;
+const validLocation=value=>typeof value==='string'&&value.trim().length<=180&&!/[\r\n]/u.test(value);
+const gymPlace=value=>!/^улица\s*·/iu.test(value)&&/\bgym\b|teretana|(^|\s)зал(\s|$)|fitness|фитнес/iu.test(value);
+const outdoorPlace=value=>!gymPlace(value)&&/кал[еи]мегдан|kalemegdan|улица|outdoor|\bpark\b|парк|ада циганлия|ada ciganlija/iu.test(value);
+const personalTitle=name=>'Персональная · '+name.trim()+' · Сергей';
+const normalizedName=title=>title.split('·')[1]?.trim().toLowerCase().replaceAll('ё','е').split(/\s+/u).sort().join(' ');
+const sameClient=(event,clientId,title)=>event.kind!=='group'&&(event.clientId?event.clientId===clientId:
+  Boolean(normalizedName(event.title))&&normalizedName(event.title)===normalizedName(title));
+const sameSlot=(event,timing,location)=>Date.parse(event.start)===Date.parse(timing.start.dateTime)
+  &&Date.parse(event.end)===Date.parse(timing.end.dateTime)&&event.location===location;
+const overlaps=(event,timing)=>Date.parse(event.start)<Date.parse(timing.end.dateTime)&&Date.parse(event.end)>Date.parse(timing.start.dateTime);
+const sergeyEvents=events=>events.filter(event=>event.kind!=='group'||/(^|[^\p{L}])сергей([^\p{L}]|$)/iu.test(event.coachName));
+const missing=response=>[404,410].includes(response.status);
+const stale=response=>missing(response)||response.status===412;
+const updates={sendUpdates:'none'};
+const personalActions=['align-personal','edit-personal','cancel-personal','book-personal','book-task','preview-gym-week','publish-gym-week'];
+
+async function stableId(key,length=40){
+  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(key)));
+  return Array.from(bytes.slice(0,length/2),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
+function personalTimes({day,time,minutes},minimum=1,maximum=1440){
+  try{calendarRange({from:day,to:dayShift(day,1)});}
+  catch{throw changeError(400,'Проверь дату тренировки');}
+  if(typeof time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/u.test(time))throw changeError(400,'Проверь время тренировки');
+  if(!Number.isInteger(minutes)||minutes<minimum||minutes>maximum)throw changeError(400,'Проверь длительность тренировки');
+  return timedFields(day,time+':00',minutes*60000);
+}
+
+function personalBody(id,clientName,location,timing,properties){
+  return {id,summary:personalTitle(clientName),location,description:'Тип: персональная тренировка. Тренер: Сергей.',colorId:'10',
+    ...timing,extendedProperties:{private:properties}};
+}
+
+function requireCalendarWrite(response){
+  if(response.status===403)throw changeError(403,'У календаря клуба пока нет разрешения на изменение событий');
+  if(!response.ok)throw Error('Calendar write failed');
+}
+
+async function changePersonal({input,calendarId,google}){
+  const {action,eventId:id}=input;
+  if(!eventId(id))throw changeError(400,'Проверь тренировку');
+  const align=action==='align-personal',cancel=action==='cancel-personal';
+  if(align&&(!clientKey(input.clientId)||!label(input.clientName)||typeof input.expectedTitle!=='string'))
+    throw changeError(400,'Проверь клиента и тренировку');
+  const path='/'+id;
+  const response=await google(path,{fields});
+  const conflict=()=>changeError(409,'Тренировка изменилась в Google Календаре. Обнови расписание.');
+  if(missing(response)){
+    if(cancel)return {status:'cancelled'};
+    if(align)return {status:'skipped'};
+    throw conflict();
+  }
+  if(!response.ok)throw Error('Calendar read failed');
+  const raw=await response.json(),event=calendarEvent(raw,calendarId);
+  if(cancel&&raw.status==='cancelled')return {status:'cancelled'};
+  let body;
+  if(align){
+    const title=personalTitle(input.clientName);
+    if(event?.title===title&&event.clientId===input.clientId)return {status:'unchanged'};
+    if(!event?.canAlign||!raw.etag||event.title!==input.expectedTitle||event.clientId&&event.clientId!==input.clientId)
+      return {status:'skipped'};
+    body={summary:title,extendedProperties:{private:{...raw.extendedProperties?.private,trailClientId:input.clientId}}};
+  }else{
+    if(!event?.canEdit)throw changeError(400,'Открой тренировку в Google Календаре, чтобы изменить её.');
+    if(!cancel){
+      if(!validLocation(input.location))throw changeError(400,'Проверь место тренировки');
+      body={...personalTimes(input),location:input.location.trim()};
+      if(sameSlot(event,body,body.location))return {event};
+    }
+    if(!['start','end'].every(key=>Date.parse(event[key])===Date.parse(input.expected?.[key]))
+        ||event.location!==input.expected?.location)throw conflict();
+  }
+  const changed=await google(path,{...updates,...(!cancel&&!align&&{fields})},
+    {method:cancel?'DELETE':'PATCH',body,etag:raw.etag,write:true});
+  if(cancel&&missing(changed))return {status:'cancelled'};
+  if(align&&stale(changed))return {status:'skipped'};
+  if(stale(changed))throw conflict();
+  requireCalendarWrite(changed);
+  if(cancel)return {status:'cancelled'};
+  if(align)return {status:'changed'};
+  const saved=calendarEvent(await changed.json(),calendarId);
+  if(!saved)throw conflict();
+  return {event:saved};
+}
+
+async function bookPersonal({input,calendarId,google,listEvents,now}){
+  const {action,clientId,clientName,bookingId,taskId,kind,completed}=input;
+  const task=action==='book-task';
+  const matchesPlace=kind==='gym'?gymPlace:kind==='outside'?outdoorPlace:null;
+  if(!clientKey(clientId)||!clientKey(task?taskId:bookingId)||!label(clientName)||!validLocation(input.location)
+      ||(!task&&!matchesPlace?.(input.location.trim())))throw changeError(400,'Проверь клиента и место тренировки.');
+  const location=input.location.trim();
+  const timing=personalTimes(input,15,180),start=Date.parse(timing.start.dateTime),end=Date.parse(timing.end.dateTime),current=now();
+  if(!task){
+    if(completed===true&&end>current)throw changeError(400,'Подтвердить проведение можно после окончания тренировки.');
+    if(completed!==true&&start<=current)throw changeError(400,end<=current?'Подтверди, что тренировка состоялась.':
+      'Добавить состоявшуюся тренировку можно после её окончания.');
+  }
+  // Match IDs written by the previous calendar service, including its UTC suffix.
+  const when=timing.start.dateTime.replace('.000Z','+00:00');
+  const id=task?await stableId(clientId+':'+taskId,32):await stableId(`${kind}-booking\n${bookingId}\n${clientId}\n${when}`);
+  const body=personalBody(id,clientName,location,timing,{trailClientId:clientId,...(task&&{trailTaskId:taskId})});
+  const receipt=(event,status)=>{
+    const linked=task?event?.clientId===clientId:event&&sameClient(event,clientId,body.summary);
+    if(linked&&sameSlot(event,timing,location))return {event,...(!task&&{status})};
+    throw changeError(409,task?'Для задачи уже есть тренировка с другим временем. Проверь календарь.':
+      'На это время у Сергея уже есть занятие. Выбери другой час или измени существующую встречу.');
+  };
+  if(!task){
+    const occupied=sergeyEvents(await listEvents({timeMin:timing.start.dateTime,timeMax:timing.end.dateTime},true))
+      .find(event=>overlaps(event,timing));
+    if(occupied)return receipt(occupied,'existing');
+  }
+  const response=await google('',{...updates,fields},{method:'POST',body,write:true});
+  if(response.status===409){
+    const existing=await google('/'+id,{fields});
+    const raw=existing.ok?await existing.json():null;
+    if(!task&&(missing(existing)||raw?.status==='cancelled'))
+      throw changeError(409,'Этот слот ранее отменён. Выбери другое время или восстанови встречу в календаре.');
+    if(!existing.ok)throw Error('Calendar read failed');
+    return receipt(calendarEvent(raw,calendarId),'existing');
+  }
+  requireCalendarWrite(response);
+  return receipt(calendarEvent(await response.json(),calendarId),'created');
+}
+
+async function copyGymWeek({input,calendarId,list,google,now}){
+  const {from,rows}=input,preview=input.action==='preview-gym-week';
+  const today=localStamp(now()).slice(0,10);
+  const monday=dayShift(today,-((new Date(today).getUTCDay()+6)%7));
+  if(from!==monday&&from!==dayShift(monday,7))throw changeError(400,'Выбери эту или следующую неделю.');
+  if(!preview){
+    if(!Array.isArray(rows)||!rows.length||rows.length>80||rows.some(item=>!eventId(item?.sourceId)||!clientKey(item.clientId)
+        ||!label(item.clientName)||!['sourceStart','sourceEnd','sourceLocation','sourceTitle'].every(key=>typeof item[key]==='string')
+        ||(item.allowSameDay!==undefined&&typeof item.allowSameDay!=='boolean')))
+      throw changeError(400,'Проверь список тренировок и клиентов.');
+    if(new Set(rows.map(item=>item.sourceId)).size!==rows.length)throw changeError(400,'Исходная тренировка повторяется.');
+  }
+  const previous=dayShift(from,-7),next=dayShift(from,7);
+  const [previousEvents,targetEvents]=await Promise.all([list(previous,from,false),list(from,next,true)]);
+  const source=previousEvents.filter(event=>gymPlace(event.location)&&localStamp(event.start).slice(0,10)>=previous);
+  const target=sergeyEvents(targetEvents);
+  if(preview)return {source,target};
+  const sources=new Map(source.map(event=>[event.id,event]));
+  const last=Date.parse(midnight(next));
+  const results=[];
+  for(const item of rows){
+    const sourceEvent=sources.get(item.sourceId);
+    let status='source-changed';
+    if(sourceEvent&&(!sourceEvent.clientId||sourceEvent.clientId===item.clientId)&&sourceEvent.title===item.sourceTitle
+        &&sameSlot(sourceEvent,{start:{dateTime:item.sourceStart},end:{dateTime:item.sourceEnd}},item.sourceLocation)){
+      status=await copyGymSlot({item,from,next,last,target,calendarId,google,now});
+    }
+    results.push({sourceId:item.sourceId,status});
+  }
+  return {results};
+}
+
+async function copyGymSlot({item,from,next,last,target,calendarId,google,now}){
+  let timing;
+  try{timing=personalTimes(item);}catch{return 'invalid-slot';}
+  const start=Date.parse(timing.start.dateTime);
+  if(item.day<from||item.day>=next||start<=now()||Date.parse(timing.end.dateTime)>last||!validLocation(item.location)
+      ||!gymPlace(item.location.trim()))return 'invalid-slot';
+  const title=personalTitle(item.clientName);
+  const isCopy=event=>event.copySource===item.sourceId&&event.copyWeek===from;
+  const clientMeetings=target.filter(event=>sameClient(event,item.clientId,title)&&gymPlace(event.location));
+  if(target.some(isCopy)||clientMeetings.some(event=>Date.parse(event.start)===start))return 'existing';
+  if(target.some(event=>overlaps(event,timing)))return 'overlap';
+  if(!item.allowSameDay&&clientMeetings.some(event=>localStamp(event.start).slice(0,10)===item.day))return 'same-day';
+  const id=await stableId(`gym-week\n${calendarId}\n${from}\n${item.sourceId}`);
+  const body=personalBody(id,item.clientName,item.location.trim(),timing,
+    {trailClientId:item.clientId,trailGymCopySource:item.sourceId,trailGymCopyWeek:from});
+  try{
+    const response=await google('',{...updates,fields:'id'},{method:'POST',body,write:true});
+    if(response.ok){target.push(calendarEvent(body,calendarId));return 'created';}
+    if(response.status!==409)return 'failed';
+    const existing=await google('/'+id,{fields});
+    if(existing.status===410)return 'existing';
+    if(!existing.ok)return 'failed';
+    const raw=await existing.json(),event=calendarEvent(raw,calendarId);
+    if(raw.status==='cancelled')return 'existing';
+    if(event&&isCopy(event)){target.push(event);return 'existing';}
+    return 'failed';
+  }catch{return 'failed';}
+}
 
 async function copyGroupWeek({input,calendarId,list,google,now}){
   const {from,coaches=[]}=input;
@@ -234,13 +424,15 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
       if (await access.json()!==true) return reply(403,{error:'Нет доступа к расписанию The.Trail'});
       let input;
       try {
-        if (Number(request.headers.get('Content-Length'))>32000) throw Error();
+        if (Number(request.headers.get('Content-Length'))>96000) throw Error();
         const body = await request.text();
-        if (encoder.encode(body).length>32000) throw Error();
+        const length=encoder.encode(body).length;
+        if (length>96000) throw Error();
         input=JSON.parse(body);
         if(!input||typeof input!=='object'||Array.isArray(input))throw Error();
+        if(input.action!=='publish-gym-week'&&length>32000)throw Error();
         if(input.action===undefined)calendarRange(input);
-        else if(!['copy-group-week','move-group','edit-group','cancel-group','assign-group'].includes(input.action))throw Error();
+        else if(!['copy-group-week','move-group','edit-group','cancel-group','assign-group',...personalActions].includes(input.action))throw Error();
       } catch { return reply(400,{error:'Проверь даты расписания'}); }
       const settings = env('TRAIL_GOOGLE_CALENDAR');
       if (!settings) return reply(503,{error:'Облачное расписание ещё не подключено'});
@@ -253,8 +445,8 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
         if(response.status===401)tokens.delete(write);
         return response;
       }
-      async function list(from,to,includeGroups){
-        const range=calendarRange({from,to}),events=[];
+      async function listEvents(range,includeGroups){
+        const events=[];
         let page;
         for(let count=0;count<20;count++){
           const response=await google('',{...range,singleEvents:'true',orderBy:'startTime',maxResults:'250',
@@ -267,8 +459,13 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
         }
         throw Error('Слишком много событий в выбранном периоде');
       }
-      if(input.action==='copy-group-week')return reply(200,await copyGroupWeek({input,calendarId,list,google,now}));
-      if(input.action)return reply(200,await editGroupEvent({input,calendarId,google,now}));
+      const list=(from,to,includeGroups)=>listEvents(calendarRange({from,to}),includeGroups);
+      const context={input,calendarId,list,listEvents,google,now};
+      if(input.action==='copy-group-week')return reply(200,await copyGroupWeek(context));
+      if(input.action==='preview-gym-week'||input.action==='publish-gym-week')return reply(200,await copyGymWeek(context));
+      if(input.action==='book-personal'||input.action==='book-task')return reply(200,await bookPersonal(context));
+      if(personalActions.includes(input.action))return reply(200,await changePersonal(context));
+      if(input.action)return reply(200,await editGroupEvent(context));
       const events=await list(input.from,input.to,input.includeGroups===true);
       return reply(200,{mode:'live',source:'cloud',asOf:new Date(now()).toISOString(),events});
     } catch(error) {

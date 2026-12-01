@@ -165,7 +165,7 @@ export const CALENDAR_ARCHIVE_ROUTE = '#todo/schedule/past';
 export const CALENDAR_ARCHIVE_SECTION = 'calendar-past';
 export const CALENDAR_UPCOMING_SECTION = 'calendar-upcoming';
 
-export function createCalendarUI({state, service, readCalendar, writeGroupCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
+export function createCalendarUI({state, service, readCalendar, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
     navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues}) {
   const dataSource = createCalendarData({read:readCalendar,saved:()=>state().settings.calendarCache,save:saveCalendar});
   const selectedClients = new Map();
@@ -222,8 +222,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     if (event.title===title && event.clientId===client.id) return;
     aligning.add(event.id);
     try {
-      const response = await service('/calendar/align',{eventId:event.id,clientId:client.id,clientName:client.name,expectedTitle:event.title});
-      if (response.error) throw Error(response.error);
+      const response = await writeCalendar({action:'align-personal',eventId:event.id,clientId:client.id,clientName:client.name,expectedTitle:event.title});
       if (response.status==='changed' || response.status==='unchanged') {
         event.title = title;
         event.clientId = client.id;
@@ -279,9 +278,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     const copyGym=kind==='gym'&&context.role==='superadmin'&&button('Как на прошлой неделе',()=>{
       const gymWeek=async(action,from,rows)=>{
         if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
-        const response=await service('/calendar/gym-week',{action,from,rows});
-        if(response?.error)throw Error(response.error);
-        return response;
+        return writeCalendar({action:action==='publish'?'publish-gym-week':'preview-gym-week',from,rows});
       };
       openGymWeekDraft({el,append,text,button,row,field,input,modal,formatDate,venuePicker:venues.picker,
         load:async from=>{
@@ -316,7 +313,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     return createGroupStaffingUI({state,context:roleContext,el,append,text,button,row,field,input,modal,section,formatDate,timeRange,
       navigate,commit,message,loadWeek:dataSource.loadWeek,initialWeek:staffingWeek,copiedWeeks:copiedGroupWeeks,onWeekChange:day=>{staffingWeek=day;},
       writeCalendar:async action=>{
-        try{return await writeGroupCalendar(action);}
+        try{return await writeCalendar(action);}
         finally{dataSource.invalidate();}
       },
       eventKey:staffingKey,cancelTraining:cancelGroup,venues});
@@ -411,8 +408,8 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
 
   async function changeEvent(event, action, changes) {
     const {start,end,location} = event;
-    const response = await service('/calendar/change',{eventId:event.id,action,expected:{start,end,location:location||''},...changes});
-    if (response.error) throw Error(response.error);
+    const response = await writeCalendar({eventId:event.id,action:action==='edit'?'edit-personal':'cancel-personal',
+      expected:{start,end,location:location||''},...changes});
     if (action==='edit' && response.event?.id!==event.id || action==='cancel' && response.status!=='cancelled') {
       throw Error('Не удалось сохранить изменения в календаре');
     }
@@ -490,7 +487,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
     cancelTraining(event,async comment=>{
       if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
       const id=await staffingKey(event),{start,end,location}=event;
-      const result=await writeGroupCalendar({action:'cancel-group',id:event.id,expected:{start,end,location}});
+      const result=await writeCalendar({action:'cancel-group',id:event.id,expected:{start,end,location}});
       if(!result?.cancelled)throw Error('Google Календарь не подтвердил отмену');
       dataSource.invalidate();
       await commit(s=>saveGroupCancellation(s,id,event,comment,roleContext()),false);
@@ -697,8 +694,7 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         submitting=true;refresh();
         try{
           const location=await place.confirm()||TRAINING_KIND_LABELS[kind];
-          saved=await service('/calendar/book-personal',{bookingId,kind,clientId:client.id,clientName:client.name,...slot,location,completed});
-          if(saved?.error)throw Error(saved.error);
+          saved=await writeCalendar({action:'book-personal',bookingId,kind,clientId:client.id,clientName:client.name,...slot,location,completed});
           if(!saved?.event?.id||!['created','existing'].includes(saved.status))
             throw Error('Google Календарь не подтвердил встречу. Можно повторить.');
           if(completed){
@@ -760,9 +756,8 @@ export function createCalendarUI({state, service, readCalendar, writeGroupCalend
         let event = choices.find(item => item.id === options.value);
         if (options.value === 'new') {
           const location=await place.confirm();
-          const response = await service('/calendar/book', {taskId:task.id, clientId:client.id, clientName:client.name,
+          const response = await writeCalendar({action:'book-task',taskId:task.id, clientId:client.id, clientName:client.name,
             day:day.value, time:time.value, minutes:Number(minutes.value), location});
-          if (response.error) throw Error(response.error);
           event = response.event;
           dataSource.invalidate();
         }

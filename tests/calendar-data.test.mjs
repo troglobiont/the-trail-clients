@@ -143,19 +143,14 @@ test('cloud endpoint signs a read-only Google assertion, paginates and never nee
   assert.equal(calls.filter(url=>url.includes('oauth2')).length,1);
 });
 
-test('copy, move and cancel use the club calendar and do not recreate processed meetings',async()=>{
+async function writableCalendar(records,today){
   const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
   const pkcs8=Buffer.from(await crypto.subtle.exportKey('pkcs8',keys.privateKey)).toString('base64');
   const config=JSON.stringify({calendarId:'test-calendar',account:{client_email:'test@example.test',private_key:'-----BEGIN PRIVATE KEY-----\n'+pkcs8+'\n-----END PRIVATE KEY-----'}});
-  const group=(id,summary,day,time)=>({id,summary,start:{dateTime:day+'T'+time+':00+01:00'},
-    end:{dateTime:day+'T'+time+':00+00:00'},location:'Парк',etag:'tag-'+id});
-  const source=group('source-a','Группа · Парк · Сергей','2027-03-27','17:30');
-  const blocked=group('source-b','Группа · Парк · Сергей','2027-03-26','17:30');
-  const existing=group('manual','Группа · Парк · Алексей','2027-04-02','16:30');
-  const rows=new Map([[source.id,source],[blocked.id,blocked],[existing.id,existing]]);
+  const rows=new Map(records.map(record=>[record.id,record]));
   const log=[];
   const handler=createCalendarHandler({env:name=>name==='TRAIL_GOOGLE_CALENDAR'?config:'https://cloud.example.test',
-    now:()=>Date.parse('2027-03-27T20:00:00Z'),fetch:async(address,options)=>{
+    now:()=>Date.parse(today),fetch:async(address,options)=>{
       const url=new URL(address),{method,headers}=options;
       if(url.pathname.endsWith('/trail_calendar_access'))return new Response('true');
       if(url.hostname==='oauth2.googleapis.com'){
@@ -167,7 +162,7 @@ test('copy, move and cancel use the club calendar and do not recreate processed 
       const id=url.pathname.split('/events/')[1];
       if(method==='GET'&&!id){
         const from=Date.parse(url.searchParams.get('timeMin')),to=Date.parse(url.searchParams.get('timeMax'));
-        return Response.json({items:[...rows.values()].filter(r=>r.status!=='cancelled'&&Date.parse(r.start.dateTime)>=from&&Date.parse(r.start.dateTime)<to)});
+        return Response.json({items:[...rows.values()].filter(r=>r.status!=='cancelled'&&Date.parse(r.end.dateTime)>from&&Date.parse(r.start.dateTime)<to)});
       }
       if(method==='GET')return rows.has(id)?Response.json(rows.get(id)):new Response('{}',{status:404});
       assert.equal(headers.Authorization,'Bearer writer');
@@ -177,8 +172,8 @@ test('copy, move and cancel use the club calendar and do not recreate processed 
       if(method==='POST'){
         if(rows.has(body.id))return new Response('{}',{status:409});
         assert.equal(body.attendees,undefined);
-        rows.set(body.id,{...body,etag:'created'});
-        return Response.json({id:body.id});
+        const saved={...body,etag:'created'};rows.set(body.id,saved);
+        return Response.json(url.searchParams.get('fields')==='id'?{id:body.id}:saved);
       }
       assert.equal(headers['If-Match'],rows.get(id).etag);
       if(method==='PATCH'){
@@ -188,6 +183,16 @@ test('copy, move and cancel use the club calendar and do not recreate processed 
       return new Response(null,{status:204});
     }});
   const send=body=>handler(new Request('https://cloud.example.test',{method:'POST',headers:{Authorization:'Bearer session'},body:JSON.stringify(body)}));
+  return {send,rows,log};
+}
+
+test('copy, move and cancel use the club calendar and do not recreate processed meetings',async()=>{
+  const group=(id,summary,day,time)=>({id,summary,start:{dateTime:day+'T'+time+':00+01:00'},
+    end:{dateTime:day+'T'+time+':00+00:00'},location:'Парк',etag:'tag-'+id});
+  const source=group('source-a','Группа · Парк · Сергей','2027-03-27','17:30');
+  const blocked=group('source-b','Группа · Парк · Сергей','2027-03-26','17:30');
+  const existing=group('manual','Группа · Парк · Алексей','2027-04-02','16:30');
+  const {send,rows,log}=await writableCalendar([source,blocked,existing],'2027-03-27T20:00:00Z');
   const copy={action:'copy-group-week',from:'2027-03-29',coaches:[{id:source.id,coachName:'Алексей Тестов',status:'draft'}]};
   assert.deepEqual(await (await send(copy)).json(),{created:1,skipped:1,failed:0,sourceCount:2});
   const id=log[0][1],newEvent=rows.get(id);
@@ -227,4 +232,54 @@ test('copy, move and cancel use the club calendar and do not recreate processed 
   assert.deepEqual(await (await send(copy)).json(),{created:0,skipped:2,failed:0,sourceCount:2});
   assert.equal(rows.get(id).status,'cancelled');
   assert.deepEqual(rows.get(existing.id),existing);
+});
+
+test('cloud personal bookings keep the legacy ID, preserve the client, and reject a stale edit',async()=>{
+  const {send,rows,log}=await writableCalendar([],'2026-12-01T08:00:00Z');
+  const slot={day:'2026-12-01',time:'11:00',minutes:60,location:'Зал · Mega Gym'};
+  const book={action:'book-personal',bookingId:'try-1',clientId:'client-1',clientName:'Тестовый Клиент',kind:'gym',...slot};
+  assert.equal((await send({...book,completed:true})).status,400);
+  assert.equal((await send({...book,time:'07:00'})).status,400);
+  const {event,status}=await (await send(book)).json();
+  assert.equal(status,'created');
+  assert.equal(event.id,'545c767480d583083fceb17395e0f6006b7f83f0');
+  assert.equal(event.clientId,'client-1');
+  assert.equal((await (await send(book)).json()).status,'existing');
+  assert.equal((await send({...book,clientId:'client-2'})).status,409);
+  assert.equal(log.length,1);
+  const {start,end,location}=event,expected={start,end,location};
+  const edit={...slot,action:'edit-personal',eventId:event.id,expected,time:'12:00',location:'Улица · Парк'};
+  assert.equal((await send({...edit,expected:{...expected,location:'Другое место'}})).status,409);
+  const {event:moved}=await (await send(edit)).json();
+  assert.equal(moved.clientId,event.clientId);
+  assert.equal(moved.start,'2026-12-01T11:00:00.000Z');
+  assert.equal(moved.location,edit.location);
+  const cancel={action:'cancel-personal',eventId:event.id,expected:{start:moved.start,end:moved.end,location:moved.location}};
+  assert.deepEqual(await (await send(cancel)).json(),{status:'cancelled'});
+  assert.deepEqual(await (await send(cancel)).json(),{status:'cancelled'});
+  assert.equal(rows.get(event.id).status,'cancelled');
+  assert.equal((await send({...book,time:'07:00',completed:true})).status,200);
+});
+
+test('cloud gym copies link to their original and cannot change its client or repeat a processed copy',async()=>{
+  const raw={id:'original',summary:'Персональная · Клиент · Сергей',location:'Mega Gym',etag:'old',
+    start:{dateTime:'2026-11-25T08:00:00+01:00'},end:{dateTime:'2026-11-25T09:00:00+01:00'}};
+  const {send,rows,log}=await writableCalendar([raw],'2026-12-01T08:00:00Z');
+  const align={action:'align-personal',eventId:raw.id,clientId:'client-1',clientName:'Тестовый Клиент',expectedTitle:raw.summary};
+  assert.deepEqual(await (await send(align)).json(),{status:'changed'});
+  assert.deepEqual(await (await send({...align,clientId:'wrong',expectedTitle:rows.get(raw.id).summary})).json(),{status:'skipped'});
+  const from='2026-11-30';
+  const {source,target}=await (await send({action:'preview-gym-week',from})).json();
+  assert.equal(target.length,0);
+  assert.equal(source[0].clientId,'client-1');
+  const {id:sourceId,start:sourceStart,end:sourceEnd,location:sourceLocation,title:sourceTitle}=source[0];
+  const row={sourceId,sourceStart,sourceEnd,sourceLocation,sourceTitle,clientId:'client-1',clientName:'Тестовый Клиент',
+    day:'2026-12-02',time:'08:00',minutes:60,location:'Зал · Mega Gym'};
+  const publish={action:'publish-gym-week',from,rows:[row]};
+  assert.deepEqual(await (await send({...publish,rows:[{...row,clientId:'wrong'}]})).json(),{results:[{sourceId,status:'source-changed'}]});
+  assert.deepEqual(await (await send(publish)).json(),{results:[{sourceId,status:'created'}]});
+  assert.deepEqual(await (await send(publish)).json(),{results:[{sourceId,status:'existing'}]});
+  const copy=rows.get(log[1][1]);
+  assert.deepEqual(copy.extendedProperties.private,{trailClientId:'client-1',trailGymCopySource:sourceId,trailGymCopyWeek:from});
+  assert.equal(log.length,2);
 });
