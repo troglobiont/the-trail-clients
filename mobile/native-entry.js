@@ -4,7 +4,7 @@ import {Filesystem,Directory,Encoding} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
 import {CapacitorUpdater} from '@capgo/capacitor-updater';
 import {APP_ID,readPublicRelease} from '../src/updates.js';
-import {activateNativeUpdate,downloadNativeUpdate} from './update-bridge.js';
+import {activateNativeUpdate,downloadDirectUpdate,downloadNativeUpdate} from './update-bridge.js';
 const Device=registerPlugin('TrailDevice');
 const native=Capacitor.isNativePlatform();
 const updateVersionKey='trail-update-version';
@@ -43,7 +43,8 @@ window.TrailNative={
   async openMicrophoneSettings(){return Device.openMicrophoneSettings();},
   async readRelease(){return readPublicRelease(options=>CapacitorHttp.get(options));},
   async downloadUpdate(manifest,onProgress){
-    const url=manifest.direct?manifest.bundle.url:(await Device.resolveAsset({assetId:manifest.assetId})).url;
+    if(manifest.direct)return downloadDirectUpdate(CapacitorUpdater,manifest,onProgress);
+    const {url}=await Device.resolveAsset({assetId:manifest.assetId});
     return downloadNativeUpdate(CapacitorUpdater,manifest,url,onProgress);
   },
   async applyUpdate(bundle){

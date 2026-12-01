@@ -32,6 +32,7 @@ export function classifyUpdateError(error,step){
   if(/checksum/i.test(text))return 'checksum';
   if(/timed? ?out|timeout/i.test(text))return 'timeout';
   if(/ssl|certificate|handshake/i.test(text))return 'tls';
+  if(step==='download'&&/^Failed to download from:/i.test(text))return 'archive-download';
   return 'network';
 }
 export function compareVersions(a,b){const parts=v=>{if(typeof v!=='string'||!/^\d+\.\d+\.\d+$/.test(v))throw Error('manifest');return v.split('.').map(Number);};const x=parts(a),y=parts(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return Math.sign(x[i]-y[i]);return 0;}

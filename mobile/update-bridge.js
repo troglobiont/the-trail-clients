@@ -1,3 +1,5 @@
+import { classifyUpdateError } from '../src/updates.js';
+
 function within(promise, milliseconds, error) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => {
@@ -37,6 +39,18 @@ export async function downloadNativeUpdate(plugin, manifest, url, progress, time
     listening = false;
     // Applying a bundle destroys this page. Listener cleanup must not delay that transition.
     void subscription.then(listener => listener.remove()).catch(() => {});
+  }
+}
+
+export async function downloadDirectUpdate(plugin, manifest, progress) {
+  try {
+    return await downloadNativeUpdate(plugin,manifest,manifest.bundle.url,progress);
+  } catch (error) {
+    if (!['archive-download','forbidden'].includes(classifyUpdateError(error,'download'))) throw error;
+    // A new GitHub request gets a fresh signed CDN redirect for the same verified archive.
+    const retryUrl=new URL(manifest.bundle.url);
+    retryUrl.searchParams.set('retry',String(Date.now()));
+    return downloadNativeUpdate(plugin,manifest,retryUrl.href,progress);
   }
 }
 

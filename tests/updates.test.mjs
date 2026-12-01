@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compareVersions,validateManifest,createUpdater,APP_ID,classifyUpdateError,readPublicRelease} from '../src/updates.js';
-import {activateNativeUpdate,downloadNativeUpdate} from '../mobile/update-bridge.js';
+import {activateNativeUpdate,downloadDirectUpdate,downloadNativeUpdate} from '../mobile/update-bridge.js';
 const manifest={schemaVersion:1,appId:APP_ID,version:'0.1.1',minNativeVersion:'0.1.0',nativeRuntime:1,bundle:{url:'https://github.com/troglobiont/the-trail-clients/releases/download/v0.1.1/THE-TRAIL-Clients-update.zip',sha256:'a'.repeat(64)}};
 function fixture(overrides={}){const calls=[];const bridge={native:true,async readRelease(){return {manifest:JSON.stringify(manifest),assetId:123,tag:'v0.1.1'};},async info(){return {nativeVersion:'0.1.0',runtime:1};},async downloadUpdate(m,progress){calls.push('download');progress(70);return {id:'bundle-1',version:m.version,checksum:m.bundle.sha256};},async applyUpdate(){calls.push('apply');},...overrides};const updater=createUpdater({version:'0.1.0',bridge,flush:async()=>{calls.push('save');}});return {updater,calls};}
 test('versions compare numerically; foreign ID and URL rejected',()=>{assert.equal(compareVersions('0.10.0','0.9.0'),1);assert.throws(()=>validateManifest({...manifest,appId:'other'}));assert.throws(()=>validateManifest({...manifest,bundle:{...manifest.bundle,url:'https://evil.test/update.zip'}}));});
@@ -41,6 +41,41 @@ test('public update rejects unrelated origins, malformed manifests and missing r
 });
 
 const bundle={id:'verified-bundle',version:manifest.version,checksum:manifest.bundle.sha256,status:'pending'};
+
+test('the Android download failure requests a fresh redirect for the same archive',async()=>{
+  const downloads=[];
+  const androidError=Error('Failed to download from: '+manifest.bundle.url);
+  assert.equal(classifyUpdateError(androidError,'download'),'archive-download');
+  const plugin={
+    async list(){return {bundles:[]};},
+    async addListener(){return {remove(){}};},
+    async download(options){
+      downloads.push(options);
+      if(downloads.length===1)throw androidError;
+      return bundle;
+    }
+  };
+  assert.equal(await downloadDirectUpdate(plugin,manifest,()=>{}),bundle);
+  assert.equal(downloads.length,2);
+  assert.deepEqual(downloads[0],{version:manifest.version,url:manifest.bundle.url,checksum:manifest.bundle.sha256});
+  assert.equal(downloads[1].version,downloads[0].version);
+  assert.equal(downloads[1].checksum,downloads[0].checksum);
+  const retry=new URL(downloads[1].url);
+  assert.match(retry.searchParams.get('retry'),/^\d+$/u);
+  retry.search='';
+  assert.equal(retry.href,manifest.bundle.url);
+});
+
+test('a checksum mismatch is rejected without retry',async()=>{
+  let downloaded=0;
+  const plugin={
+    async list(){return {bundles:[]};},
+    async addListener(){return {remove(){}};},
+    async download(){downloaded++;return {...bundle,checksum:'b'.repeat(64)};}
+  };
+  await assert.rejects(downloadDirectUpdate(plugin,manifest,()=>{}),/checksum/);
+  assert.equal(downloaded,1);
+});
 
 test('a verified download event can finish even when the Android download call and listener cleanup never return',async()=>{
   const progress=[];
