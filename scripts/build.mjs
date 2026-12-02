@@ -10,6 +10,7 @@ const index=await readFile(path.join(root,'index.html'),'utf8');
 await writeFile(path.join(dist,'index.html'),index.replace(/\.\/(native\.js|app\.js|style\.css|icon\.png)(?=")/g,`./$1?v=${version}`));
 await cp(path.join(root,'mobile/android/app/src/main/res/drawable-nodpi/trail_logo.png'),path.join(dist,'icon.png'));
 await cp(path.join(root,'src/style.css'),path.join(dist,'style.css'));
+await cp(path.join(root,'src/assets/partners'),path.join(dist,'partners'),{recursive:true});
 await build({entryPoints:[path.join(root,'src/main.js')],outfile:path.join(dist,'app.js'),bundle:true,format:'iife',target:['chrome90'],minify:true,define:{__APP_VERSION__:JSON.stringify(version)}});
 await build({entryPoints:[path.join(root,'mobile/native-entry.js')],outfile:path.join(dist,'native.js'),bundle:true,format:'iife',target:['chrome90'],minify:true});
 await writeFile(path.join(dist,'build-info.json'),JSON.stringify({appId:'io.github.troglobiont.trailclients',version,nativeRuntime:1})+'\n');

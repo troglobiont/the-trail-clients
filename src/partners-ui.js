@@ -11,6 +11,20 @@ const price=term=>term.price==null?'':amount(term.price)+(term.currency?' '+term
 const displayStatus=partner=>['terms_agreed','owner_confirmed'].includes(partner.relationshipStatus)
   ?'' : PARTNER_STATUSES[partner.relationshipStatus];
 
+const presentations=new Map([
+  ['partner-vernermed',{cover:'vernermed',about:'Клиника спортивной медицины на Дорчоле. На нагрузочном тесте измеряют VO₂max и определяют тренировочные пороги.',
+    address:'Jevrejska 24, Белград',links:[
+      ['Подробнее о тесте','https://vernermed.com/ergospirometrija-maksimalni-test-opterecenjem-na-pokretnoj-traci-sa-pracenjem-direktne-razmene-gasova/'],
+      ['Запись в клинику','https://vernermed.com/zakazite-pregled/']
+    ]}],
+  ['partner-garmin-navishop',{cover:'garmin',about:'Беговые GPS-часы и датчики для тренировок на шоссе и трейле. Сравнить модели можно в каталоге Garmin, посмотреть цены — в NaviShop.',
+    links:[['Беговые часы Garmin','https://garmin.rs/product/category/trcanje'],['Магазин NaviShop','https://navishop.rs/']]}],
+  ['partner-salomon',{cover:'salomon',about:'Кроссовки для трейла и шоссе, одежда и экипировка Salomon. В сербском каталоге Beosport можно посмотреть модели для разных покрытий.',
+    links:[['Каталог Salomon в Beosport','https://rs.beosport.com/salomon']]}],
+  ['partner-recovery-point',{cover:'recovery',about:'Массажная студия в Белграде. В меню студии есть спортивный, классический и расслабляющий массаж.',
+    address:'Golsvordijeva 37, Белград',links:[['Студия на карте','https://yandex.com/maps/org/recovery_point/244062064341/']]}]
+]);
+
 export function createPartnersUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,message,openList=()=>navigate('#partners')}) {
   const link=(label,value)=>{
     const url=partnerURL(value);if(!url)return text(label);
@@ -110,40 +124,80 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
       button('Изменить',()=>editTask(task.partnerId,task),'subtle')));
   }
 
+  function cover(partner,presentation,detail=false){
+    const art=el('span',null,'partner-cover');
+    art.setAttribute('aria-hidden','true');
+    if(presentation){
+      art.dataset.cover=presentation.cover;
+      const img=el('img',null);
+      img.src='./partners/'+presentation.cover+'.jpg';
+      img.alt='';
+      img.decoding='async';
+      img.loading=detail?'eager':'lazy';
+      img.addEventListener('error',()=>img.remove(),{once:true});
+      art.append(img);
+    }else{
+      const initials=partner.name.split(/\s+/u).slice(0,2).map(part=>[...part][0]).join('').toUpperCase();
+      art.append(el('span',initials,'partner-initials'));
+    }
+    return art;
+  }
+
   function page({embedded=false,readOnly=false}={}) {
     const page=el('div',null,'stack-lg');
     const partners=partnerList(state()).filter(p=>!readOnly||!p.archivedAt);
-    const list=append(el('div',null,'partner-list'),...partners.map(p=>{
-      const discounts=p.benefits.filter(term=>term.discountPercent!=null).map(term=>
-        (term.condition?term.condition+' · ':'')+amount(term.discountPercent)+'%').join(' / ');
-      const status=displayStatus(p);
-      return append(button('',()=>navigate('#partners/'+p.id),'partner-tile'),
-        el('strong',p.name),text(p.category),discounts&&text(discounts),status&&text(status));
-    }));
-    if(!partners.length)list.append(text('Партнёров пока нет.'));
+    const list=el('div',null,'partner-list');
+    for(const p of partners){
+      const discounts=[...new Set(p.benefits.filter(term=>term.discountPercent!=null)
+        .map(term=>'−'+amount(term.discountPercent)+'%'))].join(' / ');
+      const badge=p.archivedAt?'В архиве':p.relationshipStatus==='paused'?displayStatus(p):discounts||displayStatus(p);
+      const arrow=el('span','›','partner-chevron');arrow.setAttribute('aria-hidden','true');
+      const tile=append(button('',()=>navigate('#partners/'+p.id),'partner-tile'),cover(p,presentations.get(p.id)),
+        append(el('span',null,'partner-tile-info'),el('strong',p.name),el('span',p.category,'partner-category'),
+          badge&&el('span',badge,'partner-tile-benefit')),arrow);
+      list.append(tile);
+    }
     return append(page,(!embedded||!readOnly)&&append(el('div',null,'page-title'),!embedded&&el('h1','Партнёры'),
-      !readOnly&&button('+ Добавить',()=>editPartner(),'subtle')),list);
+      !readOnly&&button('+ Добавить',()=>editPartner(),'subtle')),partners.length?list:text('Партнёров пока нет.'));
   }
 
   function card(partnerId,taskId=null,{readOnly=false}={}) {
     const p=state().partners?.[partnerId];
     if(!p||readOnly&&p.archivedAt)return append(el('div',null,'stack'),button('← К партнёрам',openList,'back subtle'),text('Карточка не найдена. Проверь синхронизацию.'));
-    const page=append(el('div',null,'stack-lg'),button('← К партнёрам',openList,'back subtle'),
-      append(el('div',null,'page-title'),el('h1',p.name),!readOnly&&button('Изменить',()=>editPartner(p.id),'subtle')),
-      text([p.category,displayStatus(p)].filter(Boolean).join(' · ')));
-    const terms=append(el('section',null,'stack'),append(el('div',null,'row between'),el('h2','Условия для участников'),
+    const presentation=presentations.get(p.id),status=displayStatus(p);
+    const page=append(el('div',null,'stack-lg partner-page'),
+      append(el('div',null,'row between'),button('← К партнёрам',openList,'back subtle'),
+        !readOnly&&button('Изменить',()=>editPartner(p.id),'subtle')),
+      append(el('header',null,'partner-hero'),cover(p,presentation,true),
+        append(el('div',null,'partner-hero-title'),el('span',p.category,'partner-hero-category'),el('h1',p.name))));
+    if(presentation?.about)page.append(el('p',presentation.about,'partner-about'));
+    const terms=append(el('section',null,'partner-benefits stack'),append(el('div',null,'row between'),el('h2','Для участников THE.TRAIL'),
       !readOnly&&button('+ Условие',()=>editTerm(p),'subtle')));
-    for(const term of p.benefits)append(terms,append(el('div',null,'panel stack'),
-      append(el('div',null,'row between'),el('strong',term.condition||term.description||term.service||p.category),
-        term.discountPercent!=null&&el('span','−'+amount(term.discountPercent)+'%','chip emphasis')),
-      term.service&&term.service!==term.condition&&text(term.service),
-      term.price!=null&&row(el('strong',price(term),'money-amount'),term.priceBasis?.startsWith('Расчёт')&&el('span','Расчёт','chip')),
-      !readOnly&&term.priceBasis&&section('Основание цены',p.id+'-'+term.id+'-basis',[text(term.priceBasis)]),
-      term.discountPercent==null&&term.price==null&&text('Скидка и цена пока не указаны.'),!readOnly&&confirmation(p,term),
-      !readOnly&&button('Изменить условие',()=>editTerm(p,term),'subtle')));
-    if(!p.benefits.length)terms.append(text('Условия пока не указаны.'));
+    if(status)terms.append(text(status));
+    for(const term of p.benefits){
+      const title=term.condition||term.description||term.service||p.category;
+      const discount=term.discountPercent!=null?'−'+amount(term.discountPercent)+'%':'';
+      append(terms,append(el('div',null,'partner-term stack'),
+        append(el('div',null,'partner-term-heading'),el('strong',title),discount&&el('span',discount,'partner-discount')),
+        term.service&&term.service!==title&&text(term.service),
+        term.price!=null&&row(el('strong',price(term),'money-amount'),term.priceBasis?.startsWith('Расчёт')&&el('span','Расчёт','chip')),
+        !readOnly&&term.priceBasis&&section('Основание цены',p.id+'-'+term.id+'-basis',[text(term.priceBasis)]),
+        !readOnly&&confirmation(p,term),
+        !readOnly&&button('Изменить условие',()=>editTerm(p,term),'subtle')));
+    }
+    if(!p.benefits.length&&!status)terms.append(text('Условия пока не указаны.'));
     page.append(terms);
-    if(readOnly)return append(page,p.website&&link('Сайт партнёра',p.website));
+    const links=new Map((presentation?.links||[]).map(([label,url])=>[partnerURL(url),label]));
+    const website=partnerURL(p.website);
+    if(website&&!links.has(website))links.set(website,'Сайт партнёра');
+    if(links.size||presentation?.address)page.append(append(el('section',null,'partner-links stack'),el('h2','Сайт и контакты'),
+      presentation?.address&&text(presentation.address),
+      ...[...links].filter(([url])=>url).map(([url,label])=>{
+        const a=link(label,url),arrow=el('span','↗');arrow.setAttribute('aria-hidden','true');
+        a.classList.add('partner-resource');
+        return append(a,arrow);
+      })));
+    if(readOnly)return page;
 
     const contacts=p.contacts.map((contact,index)=>append(el('div',null,'stack'),contact.name&&el('strong',contact.name),
       contact.email&&contactLink(contact.email,'mailto:',contact.email),contact.phone&&contactLink(contact.phone,'tel:',contact.phone.replace(/[^+\d]/gu,'')),

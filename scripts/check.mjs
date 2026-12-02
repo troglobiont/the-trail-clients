@@ -11,5 +11,8 @@ for(const required of ['index.html','app.js','style.css','native.js','build-info
 const manifest=await readFile(path.join(root,'mobile/android/app/src/main/AndroidManifest.xml'),'utf8');
 if(!manifest.includes('android:allowBackup="false"'))throw Error('Cloud backups must not silently export client data');
 for(const permission of ['RECORD_AUDIO','MODIFY_AUDIO_SETTINGS'])if(!manifest.includes('android.permission.'+permission))throw Error('WebView audio permission missing: '+permission);
-for(const name of files){if(!['index.html','app.js','style.css','native.js','build-info.json','icon.png'].includes(name))throw Error('Unexpected distributable file: '+name);if(!/\.(js|html|css|json)$/.test(name))continue;const contents=await readFile(path.join(root,'dist',name),'utf8');for(const forbidden of ['sk-proj-','ghp_','github_pat_'])if(contents.includes(forbidden))throw Error('Private data or credential in bundle: '+name);}
+for(const name of files){if(!['index.html','app.js','style.css','native.js','build-info.json','icon.png','partners'].includes(name))throw Error('Unexpected distributable file: '+name);if(!/\.(js|html|css|json)$/.test(name))continue;const contents=await readFile(path.join(root,'dist',name),'utf8');for(const forbidden of ['sk-proj-','ghp_','github_pat_'])if(contents.includes(forbidden))throw Error('Private data or credential in bundle: '+name);}
+const partnerAssets=await readdir(path.join(root,'dist','partners'));
+const expectedCovers=['garmin.jpg','recovery.jpg','salomon.jpg','vernermed.jpg'];
+if(partnerAssets.length!==expectedCovers.length||expectedCovers.some(name=>!partnerAssets.includes(name)))throw Error('Partner artwork missing or unexpected');
 console.log('Native configuration and distributable content checks passed.');
