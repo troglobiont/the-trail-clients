@@ -176,8 +176,11 @@ test('updated club calendar retains existing goal links and groups Mont-Blanc di
   Object.assign(goal,{type:'race',raceStage:'selected',raceId:selected.id,distance:'55 км'});
   const calendar=raceCatalog(state,{includeRecommended:true});
   const montBlanc=calendar.find(r=>r.id==='race-club-2027-utmb-mont-blanc');
+  assert.equal(montBlanc.endDate,'2027-08-28');
   assert.ok(montBlanc.aliases.includes(selected.id));
   assert.equal(raceParticipants(state,montBlanc)[0].id,goal.id);
+  assert.ok(montBlanc.distances.includes('60 км'));
+  assert.equal(raceCatalog(state).find(r=>r.id===selected.id).date,'2027-08-28');
   assert.equal(montBlanc.recommended,false);
   assert.deepEqual(raceCategory(montBlanc),{region:'abroad',discipline:'Трейл',significant:true});
   const avala=calendar.find(r=>r.name==='Avala Trail');

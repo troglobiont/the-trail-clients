@@ -261,6 +261,25 @@ test('cloud personal bookings keep the legacy ID, preserve the client, and rejec
   assert.equal((await send({...book,time:'07:00',completed:true})).status,200);
 });
 
+test('cloud saves a time-only move on the same day for an existing gym session',async()=>{
+  const raw={id:'gym-existing',summary:'Персональная · Тестовый Клиент · Сергей',location:'Зал · Mega Gym',
+    start:{dateTime:'2026-12-02T15:30:00+01:00'},end:{dateTime:'2026-12-02T16:30:00+01:00'},etag:'tag-old',
+    extendedProperties:{private:{trailClientId:'test-client'}}};
+  const {send,log}=await writableCalendar([raw],'2026-12-02T09:00:00Z');
+  const edit={action:'edit-personal',eventId:raw.id,day:'2026-12-02',time:'15:00',minutes:60,location:raw.location,
+    expected:{start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location}};
+  const response=await send(edit);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-02');
+  const {event}=await response.json();
+  assert.equal(event.id,raw.id);
+  assert.equal(event.start,'2026-12-02T14:00:00.000Z');
+  assert.equal(event.end,'2026-12-02T15:00:00.000Z');
+  assert.equal(event.location,raw.location);
+  assert.equal(event.clientId,'test-client');
+  assert.deepEqual(log,[['PATCH',raw.id]]);
+});
+
 test('cloud gym copies link to their original and cannot change its client or repeat a processed copy',async()=>{
   const raw={id:'original',summary:'Персональная · Клиент · Сергей',location:'Mega Gym',etag:'old',
     start:{dateTime:'2026-11-25T08:00:00+01:00'},end:{dateTime:'2026-11-25T09:00:00+01:00'}};

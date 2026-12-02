@@ -2,6 +2,7 @@
 // Google credentials stay in server secrets; callers use their existing app login.
 const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type',
   'Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store','Content-Type':'application/json'};
+const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-02'};
 const fields = 'id,summary,start,end,location,status,colorId,description,extendedProperties,recurringEventId,recurrence,attendees(self),etag';
 const encoder = new TextEncoder();
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/u,'');
@@ -384,7 +385,7 @@ async function editGroupEvent({input,calendarId,google,now}){
 
 export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
   const tokens=new Map(),renewals=new Map();
-  const reply = (status,value) => new Response(JSON.stringify(value),{status,headers:cors});
+  const reply = (status,value) => new Response(JSON.stringify(value),{status,headers:responseHeaders});
   const send = (url,options={}) => request(url,{...options,signal:AbortSignal.timeout(15000)});
   async function googleToken(account,write) {
     const token=tokens.get(write);
@@ -411,7 +412,7 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
     return renewing;
   }
   return async request => {
-    if (request.method==='OPTIONS') return new Response(null,{status:204,headers:cors});
+    if (request.method==='OPTIONS') return new Response(null,{status:204,headers:responseHeaders});
     if (request.method!=='POST') return reply(405,{error:'Нужен POST-запрос'});
     const authorization = request.headers.get('Authorization');
     if (!/^Bearer [\w.-]+$/u.test(authorization||'')) return reply(401,{error:'Войди в аккаунт приложения'});
@@ -431,9 +432,13 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
         input=JSON.parse(body);
         if(!input||typeof input!=='object'||Array.isArray(input))throw Error();
         if(input.action!=='publish-gym-week'&&length>32000)throw Error();
-        if(input.action===undefined)calendarRange(input);
-        else if(!['copy-group-week','move-group','edit-group','cancel-group','assign-group',...personalActions].includes(input.action))throw Error();
-      } catch { return reply(400,{error:'Проверь даты расписания'}); }
+      } catch { return reply(400,{error:'Не удалось прочитать запрос расписания'}); }
+      if(input.action===undefined){
+        try{calendarRange(input);}
+        catch(error){return reply(400,{error:error.message});}
+      }else if(!['copy-group-week','move-group','edit-group','cancel-group','assign-group',...personalActions].includes(input.action)){
+        return reply(400,{error:'Эта операция расписания недоступна'});
+      }
       const settings = env('TRAIL_GOOGLE_CALENDAR');
       if (!settings) return reply(503,{error:'Облачное расписание ещё не подключено'});
       const {account,calendarId} = JSON.parse(settings);

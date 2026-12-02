@@ -1,0 +1,53 @@
+{
+  "Chianti Marathon Trail 2027": {
+    "2027-03-19": {
+      "place": "Кастеллина-ин-Кьянти, Италия",
+      "region": "abroad",
+      "distances": ["46 км"],
+      "url": "https://chianti.utmb.world/races/CMT",
+      "note": "Старт в 09:00."
+    }
+  },
+  "131st Boston Marathon presented by Bank of America": {
+    "2027-04-19": {
+      "place": "Бостон, США",
+      "region": "abroad",
+      "distances": ["42,2 км"],
+      "url": "https://www.baa.org/news/2027-boston-marathon-presented-by-bank-of-america-registration-update/",
+      "note": "Обычная регистрация для бегунов с квалификацией завершена."
+    }
+  },
+  "Trail des Coteaux": {
+    "2027-04-24": {
+      "place": "Малосен, Франция",
+      "distances": ["26 км"],
+      "url": "https://ventoux.utmb.world/fr/races/GRV20K",
+      "note": "Grand Raid Ventoux by UTMB. Старт в 08:30."
+    }
+  },
+  "Trail 50km Andorra": {
+    "2027-06-12": {
+      "place": "Ордино, Андорра",
+      "region": "abroad",
+      "distances": ["50 км"],
+      "url": "https://andorra.utmb.world/races/Trail-50k",
+      "note": "Trail 100 Andorra by UTMB. Старт в 07:30. Общая регистрация закрыта."
+    }
+  },
+  "OCC 2027": {
+    "2027-08-27": {
+      "date": "2027-08-28",
+      "distances": ["60 км"],
+      "url": "https://montblanc.utmb.world/fr/races/OCC"
+    }
+  },
+  "UTMB Nice 2027": {
+    "2027-09-25": {
+      "date": "2027-09",
+      "place": "Ницца, Франция",
+      "dateStatus": "Ориентир",
+      "url": "https://nice.utmb.world/",
+      "note": "Дата выпуска 2027 ещё не подтверждена организатором."
+    }
+  }
+}

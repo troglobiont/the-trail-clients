@@ -1,4 +1,5 @@
 import clubCalendar from './data/club-races-2027.json' with { type: 'json' };
+import existingRaceDetails from './data/existing-race-details-2027.json' with { type: 'json' };
 import { addDays, localDate, validDate } from './model-utils.js';
 
 export const GOAL_TYPES = { race:'Старт', regularity:'Активность и привычки', fitness:'Здоровье и физическая форма', community:'Клуб и совместные тренировки', other:'Другое' };
@@ -167,7 +168,10 @@ export function raceCatalog(state,{ includeRecommended=false }={}) {
   const races = new Map(includeRecommended ? clubRaces.map(race=>[race.id,race]) : []);
   for (const event of state.events) {
     if (event.type !== 'race-defined' || !event.race) continue;
-    const race = event.race;
+    const recorded = event.race;
+    const details = existingRaceDetails[recorded.name]?.[recorded.date];
+    const race = details ? {...recorded,...details,
+      distances:[...new Set([...(details.distances||[]),...(recorded.distances||[])])]} : recorded;
     const club = includeRecommended && clubRaces.find(r=>r.id===race.id||sameClubEdition(r,race));
     if (club) {
       const entry = races.get(club.id);
