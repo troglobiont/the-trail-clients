@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import {setTraining} from '../src/client-details.js';
 import {applyAthleteImport} from '../src/athlete-import.js';
-import {athleteMetric,athleteRunProfile,athleteZones,mergeAthlete,validateAthlete} from '../src/athlete.js';
+import {athleteMetric,athleteRunProfile,athleteZones,mergeAthlete,saveAthleteLt1,validateAthlete} from '../src/athlete.js';
 import {athletePulseReading} from '../src/athlete-ui.js';
 import {createStore} from '../src/store.js';
 import {beginCloudSync,cloudData,receiveCloudData,trackCloudChanges,prepareCloudWrite} from '../src/cloud-state.js';
@@ -81,6 +81,22 @@ test('pulse details share the accepted readings and distinguish missing or provi
   const candidate=athletePulseReading({training:{lthr:172,status:'candidate'}},'lthr');
   assert.equal(candidate.value,null);
   assert.equal(candidate.candidate,172);
+});
+
+test('coach-entered LT1 retains its source and prior decision without rewriting LT2 or zones',()=>{
+  const {payload}=fixture(),client={athlete:payload.athlete};
+  const first={value:141,day:'2026-11-03',source:'Ступенчатый замер',status:'historical',expected:null};
+  const options={today:'2026-12-03'};
+  saveAthleteLt1(client,first,options);
+  const measured=athleteMetric(client,'lt1');
+  assert.equal(athletePulseReading(client,'lt1').value,141);
+  assert.equal(client.athlete.sources[measured.sourceId].label,first.source);
+  assert.equal(athleteMetric(client,'lthr').value,170);
+  assert.equal(athleteZones(client).rows[3][1],170);
+  assert.throws(()=>saveAthleteLt1(client,{...first,value:145},options),/уже изменился/u);
+  saveAthleteLt1(client,{...first,expected:measured.id,value:143,status:'working'},options);
+  assert.equal(athleteMetric(client,'lt1').previousId,measured.id);
+  assert.deepEqual(client.athlete.entries[measured.id],measured);
 });
 
 test('identity mismatch, changed evidence and unsafe references fail without partial writes',()=>{

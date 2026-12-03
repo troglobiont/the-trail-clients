@@ -143,7 +143,7 @@ const coachAccountingUI=createCoachAccountingUI({state,
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
   tariffsPanel:accountingUI.tariffsPanel,venuesPanel:trainingVenuesUI.panel,addCoach:()=>editClient(null,'Тренер')});
 const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData});
-const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,
+const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,modal,input,select,field,commit,
   zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},
   renderRestrictions:c=>renderFeatures(c,{embedded:true})});
 function modal(title,build,{saveLabel='Сохранить',saveClass='primary',cancelLabel='Отмена',actionsClass,onSaved}={}){
@@ -338,7 +338,7 @@ function garminData(client){
 }
 function garminRouteClient(hash=location.hash){
   if(hash.startsWith('#client/'))return state().clients[hash.split('/')[1]];
-  if(isAthlete(ui.role)&&['#profile','#admin'].includes(hash))return ownAthlete();
+  if(isAthlete(ui.role)&&['#profile','#admin','#progress'].includes(hash))return ownAthlete();
   return null;
 }
 function refreshGarmin(client,manual=false){

@@ -7,8 +7,14 @@ const CACHE_KEY = 'trail-nbs-rates-v1';
 const CHECK_INTERVAL = 60 * 60 * 1000;
 
 export function receiptGoal(settings, month) {
-  const goal = settings?.monthlyReceiptGoals?.[month];
+  const record = settings?.monthlyReceiptGoals?.[month];
+  const goal = typeof record==='number' ? record : record?.amount;
   return Number.isSafeInteger(goal) && goal>0 ? goal : DEFAULT_RECEIPT_GOAL;
+}
+
+export function receiptProjection(previous, growth) {
+  if (!Number.isFinite(previous) || previous<=0 || !Number.isFinite(growth) || growth<-100 || growth>1000) return null;
+  return Math.round(previous*(1+growth/100)/100)*100;
 }
 
 function validRate(rate, currency, today) {

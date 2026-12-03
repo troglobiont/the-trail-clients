@@ -1,4 +1,4 @@
-import {athleteMetric,athleteRunProfile,athleteZones,ATHLETE_METRICS,ATHLETE_STATUSES} from './athlete.js';
+import {athleteMetric,athleteRunProfile,athleteZones,saveAthleteLt1,ATHLETE_METRICS,ATHLETE_STATUSES} from './athlete.js';
 import {localDate,validDate} from './model-utils.js';
 import {latestGarminPulse} from './garmin-data.js';
 
@@ -59,7 +59,7 @@ export function athletePulseReading(c,metric,{today=localDate(),snapshot}={}){
     day:legacy?.date,source:legacy?.source,candidate};
 }
 
-export function createAthleteUI({ui,el,append,button,text,section,navigate,renderRestrictions,logUI,garminData,zoneTask}){
+export function createAthleteUI({ui,el,append,button,text,section,navigate,renderRestrictions,logUI,garminData,zoneTask,modal,input,select,field,commit}){
   let trail=[],origin=null;
   const clientRoute=c=>'#client/'+c.id;
   const summaryRoute=c=>ui.role==='athlete'?'#progress':clientRoute(c);
@@ -144,6 +144,21 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       .map(entry=>entryRow(c,entry,'recovery')):[];
     return logUI.page(c,kind,observations);
   }
+  function editLt1(c){
+    const previous=athleteMetric(c,'lt1');
+    modal('Аэробный порог LT1',form=>{
+      const pulse=input('number',previous?.value??'');
+      pulse.min=30;pulse.max=250;pulse.step=1;
+      const day=input('date');day.max=localDate();
+      const status=select([['historical','Подтверждённый замер'],['working','Рабочая оценка']],'historical');
+      const source=input('text','','Например, ступенчатый тест');source.maxLength=300;
+      const note=el('textarea');note.rows=2;note.maxLength=600;
+      append(form,text(c.name),field('LT1, уд/мин',pulse),field('Дата замера или оценки',day),field('Статус',status),
+        field('Источник',source),field('Комментарий',note));
+      return ()=>commit(s=>saveAthleteLt1(s.clients[c.id],{value:pulse.valueAsNumber,day:day.value,source:source.value,
+        status:status.value,note:note.value.trim(),expected:previous?.id??null}));
+    });
+  }
   function pulseDetails(c,metric,context){
     const {value,day,source,entry,sleepMinimum,recovery,candidate}=athletePulseReading(c,metric,context);
     const run=metric==='lthr'?athleteRunProfile(c):null;
@@ -168,7 +183,8 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       candidate!=null&&text('Предварительная оценка · '+metricValue(metric,candidate)+'. Требует проверки.'),
       ...captions.map(note=>text(note)),
       entry&&button('Открыть запись показателя',()=>openEntry(c,entry.id,metric),'subtle'),
-      recovery&&button('К журналу восстановления',()=>navigate(clientRoute(c)+'/recovery'),'subtle'),
+      metric==='lt1'&&ui.role==='superadmin'&&c.athlete&&button('Внести LT1',()=>editLt1(c),'subtle'),
+      (metric==='restHr'||recovery)&&button('К журналу восстановления',()=>navigate(clientRoute(c)+'/recovery'),'subtle'),
       metric==='lthr'&&button('Пульсовые зоны',()=>navigate(metricRoute(c,'zones')),'subtle'),
       next&&button('К задаче · '+next.title,()=>navigate(clientRoute(c)+'/task/'+next.id),'subtle'));
     return body;

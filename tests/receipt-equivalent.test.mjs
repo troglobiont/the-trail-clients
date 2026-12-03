@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createReceiptRates,DEFAULT_RECEIPT_GOAL,receiptEquivalent,receiptGoal} from '../src/receipt-equivalent.js';
+import {createReceiptRates,DEFAULT_RECEIPT_GOAL,receiptEquivalent,receiptGoal,receiptProjection} from '../src/receipt-equivalent.js';
 
 test('receipt equivalent converts the currencies, rounds the total once and tracks the monthly goal',()=>{
   const amounts={RSD:45000000,RUB:600000,EUR:8000};
@@ -14,6 +14,10 @@ test('receipt equivalent converts the currencies, rounds the total once and trac
     {total:0,used:[],remaining:DEFAULT_RECEIPT_GOAL,percent:0});
   assert.equal(receiptGoal({monthlyReceiptGoals:{'2026-12':45000000}},'2026-12'),45000000);
   assert.equal(receiptGoal({monthlyReceiptGoals:{'2026-12':45000000}},'2027-01'),DEFAULT_RECEIPT_GOAL);
+  assert.equal(receiptGoal({monthlyReceiptGoals:{'2026-12':{amount:49000000,growth:8,note:'Ориентир'}}},'2026-12'),49000000);
+  assert.equal(receiptProjection(45000000,10),49500000);
+  assert.equal(receiptProjection(45000000,-10),40500000);
+  assert.equal(receiptProjection(undefined,10),null);
 });
 
 test('rates are fetched per currency, coalesce concurrent requests and retain the last publication offline',async()=>{

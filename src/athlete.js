@@ -1,4 +1,4 @@
-import {validDate} from './model-utils.js';
+import {id,localDate,validDate} from './model-utils.js';
 
 export const ATHLETE_METRICS={
   lthr:['LTHR / ПАНО','уд/мин'],lt1:['LT1 / АэП','уд/мин'],restHr:['Пульс покоя','уд/мин'],maxHr:['Настройка Max HR','уд/мин'],
@@ -33,6 +33,24 @@ export function athleteMetric(client,metric){
   return entry?.kind==='decision'&&entry.metric===metric&&accepted.includes(entry.status)?entry:null;
 }
 export const athleteZones=client=>client.athlete?.entries[client.athlete.current.zones]||null;
+
+export function saveAthleteLt1(client,{value,day,source,status,note='',expected},{today=localDate()}={}){
+  if(!client?.athlete||client.mergedInto)throw Error('Спортивная карточка не найдена');
+  if(!Number.isInteger(value)||value<30||value>250||!validDate(day)||day>today
+    ||typeof source!=='string'||!source.trim()||source.length>300||!['working','historical'].includes(status))
+    throw Error('Укажи ЧСС, дату, статус и источник LT1');
+  const previous=client.athlete.current.lt1??null;
+  if(previous!==expected)throw Error('LT1 уже изменился. Открой карточку заново');
+  const reference=id('lt1-source'),decision=id('lt1-decision');
+  return mergeAthlete(client,{
+    ...client.athlete,
+    sources:{...client.athlete.sources,[reference]:{id:reference,label:source.trim(),day}},
+    entries:{...client.athlete.entries,[decision]:{id:decision,title:'Аэробный порог',kind:'decision',metric:'lt1',value,day,status,
+      sourceId:reference,references:previous?[previous]:[],details:[],note,...(previous&&{previousId:previous})}},
+    current:{...client.athlete.current,lt1:decision}
+  },{expectedCurrent:{lt1:previous}});
+}
+
 export function athleteRunProfile(client){
   const profile=client.athlete?.runProfile;
   if(!profile)return null;
