@@ -32,6 +32,24 @@ test('one reimbursement covers several expenses and leaves a partial balance in 
   assert.deepEqual(A.reimbursementsByClient(state,client.id,date).outstanding,{RSD:60000,EUR:500});
 });
 
+test('correcting an expense keeps the received transfer and recalculates the client balance',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01'),date='2026-12-03';
+  const expense=A.saveReimbursement(state,{clientId:client.id,date,currency:'RSD',amount:15000,note:'Вода'},date);
+  const receipt=A.saveReimbursementReceipt(state,{clientId:client.id,date,currency:'RSD',amount:5000},date);
+  const values={date:'2026-12-02',currency:'RSD',amount:10000,note:'Вода в зале'};
+  const corrected=A.correctReimbursement(state,expense,values,date);
+  assert.equal(corrected.id,expense.id);
+  assert.equal(corrected.at,expense.at);
+  assert.deepEqual(A.reimbursementsByClient(state,client.id,date).outstanding,{RSD:5000});
+  assert.deepEqual(state.events.find(item=>item.id===receipt.id),receipt);
+  assert.throws(()=>A.correctReimbursement(state,expense,values,date),/изменился/u);
+  A.correctReimbursement(state,corrected,{...values,amount:4000},date);
+  const person=A.reimbursementsByClient(state,client.id,date).people.get(client.id);
+  assert.deepEqual(person.outstanding,{});
+  assert.deepEqual(person.unallocated,{RSD:1000});
+  assert.equal(person.open[0].settledOn,date);
+});
+
 test('open monthly payments bring October and November debt forward alongside the December bill',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-10-01');
   const service=enrollment(state,client,{startsOn:'2026-10-01',day:20});

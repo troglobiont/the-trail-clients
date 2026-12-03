@@ -253,6 +253,17 @@ export function saveReimbursement(state, {clientId,date,currency,amount,note}, t
     clientId,date,currency,amount,note:typeof note==='string'?note.trim():note,status:'open',statusOn:today});
 }
 
+export function correctReimbursement(state, expected, {date,currency,amount,note}, today=localDate()) {
+  const index=state.events.findIndex(item=>item.type===REIMBURSEMENT&&item.id===expected.id);
+  const entry=state.events[index];
+  if(!entry||['clientId','date','currency','amount','note','status','statusOn','updatedAt'].some(key=>entry[key]!==expected[key]))
+    throw Error('Расход изменился. Открой запись заново');
+  if(date>today||state.clients[entry.clientId]?.mergedInto)throw Error('Проверь клиента и дату расхода');
+  if(date>entry.statusOn&&entry.status==='paid')throw Error('Дата расхода позже даты возмещения');
+  return writeAccountEvent(state,{...entry,date,currency,amount,note:typeof note==='string'?note.trim():note,
+    statusOn:date>entry.statusOn?date:entry.statusOn,updatedAt:new Date().toISOString()},index);
+}
+
 export function setReimbursementStatus(state, reimbursementId, status, expectedStatus, date=localDate()) {
   const index = state.events.findIndex(entry=>entry.id===reimbursementId && entry.type===REIMBURSEMENT);
   const entry = state.events[index];
@@ -298,6 +309,7 @@ export function reimbursementsByClient(state, clientId, through=localDate()) {
         const applied=Math.min(item.remaining,amount);
         item.remaining-=applied;
         amount-=applied;
+        if(applied&&!item.remaining)item.settledOn=entry.date;
         if(!amount)break;
       }
       if(amount)addTotal(person.unallocated,entry.currency,amount);

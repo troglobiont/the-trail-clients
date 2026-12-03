@@ -1,7 +1,7 @@
 import {localDate,validDate} from './model-utils.js';
 import {dayLoad,hasDeviceReading,powerTss,recoveryIndex,RECOVERY_FIELDS,saveSportDay,sessionLoad,trainingLoad,TRAINING_TYPES} from './sport-log.js';
 import {garminRecovery} from './garmin-data.js';
-import {parseTrainingPeaksLoad,saveTrainingPeaksLoad,trainingPeaksLoad} from './trainingpeaks-load.js';
+import {trainingPeaksLoad} from './trainingpeaks-load.js';
 
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
 export const summaryNumber=value=>value==null?'—':formatNumber.format(value);
@@ -16,7 +16,7 @@ const garminDuration=seconds=>{
   return minutes>=60?Math.floor(minutes/60)+' ч '+minutes%60+' мин':minutes+' мин';
 };
 
-export function createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData,canImportLoad}){
+export function createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData}){
   const line=(label,value)=>append(el('div',null,'detail-line'),text(label),el('strong',value));
   const sep=(label,value)=>append(el('span',null,'athlete-load-metric'),el('span',label,'muted small'),el('strong',value));
   function loadValues(log){
@@ -155,7 +155,7 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
       imported&&text('Полнота зависит от записанных тренировок, датчиков и настроек TSS спортсмена.'),
       Object.keys(log).length>0&&text('Журнал Session-RPE · ручной ввод'),
       snapshot&&text('Список занятий Garmin Connect · обновлён '+formatDate(snapshot.asOf,true)),
-      canImportLoad?.()&&button('Импортировать Workout Summary CSV',()=>importLoad(c),'subtle')
+      !imported&&!snapshot&&!Object.keys(log).length&&text('Данные о нагрузке ещё не загружены.')
     ]);
     const about=section('Как считается нагрузка',c.id+'-load-method',[
       imported&&text('Для TrainingPeaks складываем фактические TSS за день. Дни без записей внутри периода приняты за отдых. День с выполненной тренировкой без TSS прерывает расчёт. После последней даты выгрузки расчёт не продлевается.'),
@@ -172,29 +172,6 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
       history.length&&section('История нагрузки',c.id+'-load-history',history),
       sources,about
     ];
-  }
-  function importLoad(c){
-    modal('Импорт TSS из TrainingPeaks',(form,enable)=>{
-      const file=input('file');file.accept='.csv,text/csv';
-      const info=text('Выбери выгрузку Workout Summary для указанного спортсмена.');
-      let data;
-      enable(false);
-      file.addEventListener('change',async()=>{
-        const chosen=file.files[0];
-        data=undefined;enable(false);
-        if(!chosen)return;
-        try{
-          if(chosen.size>4*1024*1024)throw Error('CSV слишком большой');
-          const prepared=parseTrainingPeaksLoad(await chosen.text());
-          if(file.files[0]!==chosen)return;
-          data=prepared;
-          info.textContent=formatDate(data.from)+' — '+formatDate(data.through)+' · выполнено '+data.completed;
-          enable(true);
-        }catch(error){if(file.files[0]===chosen)info.textContent=error.message;}
-      });
-      append(form,text(c.name),field('Файл Workout Summary',file),info);
-      return ()=>commit(state=>saveTrainingPeaksLoad(state.clients[c.id],data));
-    },{saveLabel:'Сохранить TSS'});
   }
   function recoveryRows(record,reference={}){
     return [

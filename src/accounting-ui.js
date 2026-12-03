@@ -528,18 +528,18 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:null});
   }
 
-  function addReimbursement(clientId) {
-    modal('Расход за клиента', form => {
-      const date = dateInput(), amount = moneyInput();
-      const currency = inlineSelect(form.ownerDocument,currencyOptions,'RSD','Валюта');
-      const [noteField,note] = memo('За что');
+  function addReimbursement(clientId, existing) {
+    modal(existing?'Изменить расход':'Расход за клиента', form => {
+      const date = dateInput(existing?.date), amount = moneyInput(existing?.amount);
+      const currency = inlineSelect(form.ownerDocument,currencyOptions,existing?.currency??'RSD','Валюта');
+      const [noteField,note] = memo('За что',existing?.note);
       note.placeholder = 'Например, вода';
       append(form,text(clientName(clientId),'account-form-client'),field('Дата расхода',date),
         append(el('div',null,'account-fields'),field('Сумма',amount),currency.field),noteField);
       return async () => {
-        await commit(s=>A.saveReimbursement(s,{clientId,date:recordedDate(date),amount:A.amountMinor(amount.value),
-          currency:currency.value,note:note.value}));
-        message('Расход записан к возмещению');
+        const values={date:recordedDate(date),amount:A.amountMinor(amount.value),currency:currency.value,note:note.value};
+        await commit(s=>existing?A.correctReimbursement(s,existing,values):A.saveReimbursement(s,{clientId,...values}));
+        message(existing?'Расход изменён':'Расход записан к возмещению');
       };
     });
   }
@@ -552,7 +552,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       append(form,text(clientName(entry.clientId)),
         line(entry.note,formatDate(entry.date),A.money(entry.amount,entry.currency)),status.field,
         field('Дата изменения статуса',day),
-        text(A.REIMBURSEMENT_STATUSES[entry.status]+' · '+formatDate(entry.statusOn)));
+        text(A.REIMBURSEMENT_STATUSES[entry.status]+' · '+formatDate(entry.statusOn)),
+        button('Изменить расход',()=>addReimbursement(entry.clientId,entry),'subtle'));
       return async () => {
         if (status.value === entry.status) return;
         await commit(s=>A.setReimbursementStatus(s,entry.id,status.value,entry.status,recordedDate(day)));
@@ -611,17 +612,20 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const entries = person.open.filter(item=>item.remaining>0);
       const past = person.entries.filter(entry=>(entry.status==='paid'||entry.status==='void')&&(!period||entry.statusOn.slice(0,7)===period));
       const receipts = person.receipts.filter(entry=>!period||entry.date.slice(0,7)===period);
+      const settled = person.open.filter(item=>item.settledOn&&(!period||item.settledOn.slice(0,7)===period));
       if (entries.length) {
-        const children = [...entries.map(({entry,remaining})=>line(entry.note,
+        const list = append(el('div',null,'account-history-list'),...entries.map(({entry,remaining})=>line(entry.note,
           [formatDate(entry.date),remaining<entry.amount&&'Остаток из '+A.money(entry.amount,entry.currency)].filter(Boolean).join(' · '),
-          A.money(remaining,entry.currency))),
-          button('Возместить',()=>receiveReimbursement(id,person),'subtle')];
+          A.money(remaining,entry.currency),()=>addReimbursement(id,entry))));
+        const children = [list,button('Возместить',()=>receiveReimbursement(id,person),'subtle')];
         open.push(clientId ? append(el('div',null,'stack'),...children)
           : summaryFold(clientName(id)+' · '+totals(person.outstanding),'account-reimbursement-'+id,children));
       }
-      if (receipts.length||past.length) {
+      if (receipts.length||past.length||settled.length) {
         const children=[...receipts.map(reimbursementReceiptLine),...past.map(entryLine)];
-        if(Object.keys(person.unallocated).length)children.push(text('Сумма без расхода · '+totals(person.unallocated)));
+        if(settled.length)children.push(summaryFold('Возмещённые расходы','account-reimbursement-settled-'+id,
+          settled.map(({entry})=>line(entry.note,formatDate(entry.date),A.money(entry.amount,entry.currency),()=>addReimbursement(id,entry)))));
+        if(Object.keys(person.unallocated).length)children.push(text('Получено сверх расходов · '+totals(person.unallocated)));
         closed.push(clientId?append(el('div',null,'stack'),...children)
           :summaryFold(clientName(id),'account-reimbursement-past-'+id,children));
       }
