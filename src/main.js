@@ -1,6 +1,6 @@
 import * as C from './core.js';
 import { assistantKind, mentionsCompletedSession, suggestAssistantClients } from './assistant.js';
-import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentStatuses, clientServices, matchingTariffClients, serviceBalance, tariffLabel } from './accounting.js';
+import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentStatuses, clientServices, isAccountEvent, matchingTariffClients, serviceBalance, tariffLabel } from './accounting.js';
 import {createStore,browserAdapter} from './store.js';
 import {createUpdater} from './updates.js';
 import {currentServiceOrigin,parseConnection} from './connection.js';
@@ -866,14 +866,16 @@ function renderTodo(filter='all'){
   append(page,append(el('div',null,'page-title'),el('h1','ToDo'),ui.role==='superadmin'&&assistant));
   const filters=el('div',null,'row catalog-quick todo-filters');
   filters.setAttribute('role','group');filters.setAttribute('aria-label','Фильтры ToDo');
-  for(const [value,label] of [['all','Все'],['payments','Оплата'],['birthdays','ДР'],['schedule','Расписание']]){
+  for(const [value,label] of [['all','Все'],['payments','Оплата'],['birthdays','ДР'],['schedule','Расписание'],['reimbursements','Возмещения']]){
     if(coach&&value==='payments')continue;
+    if(value==='reimbursements'&&!hasFinance(ui.role))continue;
     const b=button(label,()=>navigate(value==='all'?'#todo':'#todo/'+value));
     if(value==='birthdays')b.setAttribute('aria-label','ДР · Дни рождения');
     b.setAttribute('aria-pressed',String(filter===value));filters.append(b);
   }
   const filterPanel=append(el('div',null,'todo-filter-panel'),filters);
   page.append(filterPanel);
+  if(filter==='reimbursements'&&hasFinance(ui.role))return append(page,accountingUI.reimbursementsPanel({manage:true}));
   if(filter==='schedule'){
     const kinds=person?athleteScheduleKinds(state(),person.id,today):canReadGroupWeek()?['group','gym','outside']:[];
     const selected=person?ui.athleteScheduleKinds.get(person.id):ui.scheduleKind;
@@ -1094,7 +1096,7 @@ function renderHistory(c) {
     'feature-created','feature-edited','feature-archived','feature-restored']);
   const coachEvents=new Set([...athleteEvents,'record-created','pause-contact-completed','contact','telegram-opened','telegram-linked','telegram-unlinked']);
   const related=Object.values(state().tasks).filter(task=>task.clientId===c.id);
-  const events=state().events.filter(e=>e.clientId===c.id&&!isGroupRecord(e)&&e.type!==COACH_CASH&&e.type!==PERSONAL_COMPLETION).slice().reverse()
+  const events=state().events.filter(e=>e.clientId===c.id&&!isAccountEvent(e)&&!isGroupRecord(e)&&e.type!==COACH_CASH&&e.type!==PERSONAL_COMPLETION).slice().reverse()
     .filter(e=>{
       const task=state().tasks[e.entityId],record=state().records[e.entityId];
       if(e.type==='task-closed'&&task?.phase==='done'||e.type==='feature-archived'&&features.get(e.entityId)?.active===false)return false;
@@ -2014,6 +2016,7 @@ function render(){
     }
   }else if(birthdayRoute(hash))root.append(renderTodo('birthdays'));
   else if(hash==='#todo/payments')root.append(renderTodo('payments'));
+  else if(hash==='#todo/reimbursements')root.append(renderTodo('reimbursements'));
   else if(hash===scheduleRoute)root.append(renderTodo('schedule'));
   else if(hash===GROUP_STAFFING_ROUTE)root.append(calendarUI.groupSchedule());
   else if(weekRoute)root.append(trainingWeekUI.page(hash,{canImport:ui.role==='superadmin'}));

@@ -220,6 +220,8 @@ button.feature-add{background:var(--soft);border-color:var(--line);font-size:14p
 .segmented{display:flex;gap:6px;flex-wrap:wrap}
 .segmented button{font-size:14px;padding:8px 12px;color:var(--muted)}
 .segmented button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600}
+.account-main-tabs{gap:4px}
+.account-main-tabs button{font-size:13px;padding-inline:clamp(6px,2vw,12px)}
 .compose{border-top:1px solid var(--line);padding-top:20px;display:grid;gap:12px;scroll-margin-top:20px}
 .compose h2{font-size:18px}
 .compose button[type=submit]{width:100%}

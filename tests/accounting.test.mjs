@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as A from '../src/accounting.js';
 import { createClient, createTask, editClient, emptyState, exportState, mergeState, parseImport } from '../src/core.js';
 import { createStore } from '../src/store.js';
-import { beginCloudSync } from '../src/cloud-state.js';
+import { beginCloudSync, cloudData, receiveCloudData } from '../src/cloud-state.js';
 
 function enrollment(state, client, overrides = {}) {
   return A.saveService(state, {
@@ -17,6 +17,65 @@ function payment(state, date, currency, amount, allocations) {
 }
 
 const credit = (service, month, part, credited = part) => ({ serviceId: service.id, month, part, credit: credited });
+
+test('monthly offsets and write-offs close only the chosen amount and keep receipts and the new due day independent',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const service=enrollment(state,client,{startsOn:'2026-11-01',day:13});
+  const date='2026-12-03';
+  payment(state,'2026-12-01','RSD',800000,[credit(service,'2026-12',800000)]);
+  const offset=A.saveDebtAdjustment(state,{serviceId:service.id,month:'2026-11',method:'offset',amount:750000,note:'Покупки для клуба'},date);
+  assert.equal(A.monthlyCharge(state,service,'2026-11',date).remaining,50000);
+  assert.throws(()=>A.saveDebtAdjustment(state,{serviceId:service.id,month:'2026-11',method:'waive',amount:50000,
+    note:'Остаток',expectedRemaining:800000},date),/изменился/u);
+  A.saveDebtAdjustment(state,{serviceId:service.id,month:'2026-11',method:'waive',amount:50000,note:'Остаток'},date);
+  A.movePaymentDay(state,service.id,'2026-12',1,'from');
+  const adjustedService=A.accounting(state).services[service.id];
+  assert.equal(A.monthlyCharge(state,adjustedService,'2026-11',date).adjusted,800000);
+  assert.equal(A.monthlyCharge(state,adjustedService,'2026-11','2026-11-30').remaining,800000);
+  const current=A.currentPaymentStatuses(state,date,client.id).get(service.id);
+  assert.equal(current.previous,undefined);
+  assert.equal(current.nextDue,'2027-01-01');
+  assert.deepEqual(A.combinedSummary(state,'2026-11').receipts,{});
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{RSD:800000});
+  assert.equal(A.clientHistoryByTariff(state,A.clientAccountHistory(state,client.id,date),client.id)
+    .get('belgrade').filter(item=>item.type==='debt-adjustment').length,2);
+  A.voidDebtAdjustment(state,offset.id);
+  assert.equal(A.monthlyCharge(state,adjustedService,'2026-11',date).remaining,750000);
+});
+
+test('personal write-off is bound to the selected unpaid visit and retains real payments',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const service=enrollment(state,client,{...A.tariffTerms('personal-gym'),startsOn:'2026-11-01',
+    day:null,reminder:false,rate:400000});
+  const visit = date=>A.saveOperation(state,{kind:'session',serviceId:service.id,date,currency:'RSD',
+    amount:400000,place:'Зал',note:''});
+  const first=visit('2026-11-26'),second=visit('2026-11-27');
+  payment(state,'2026-11-26','RSD',150000,[credit(service,null,150000)]);
+  A.saveDebtAdjustment(state,{serviceId:service.id,sessionId:first.id,method:'waive',amount:250000,note:'По договорённости'},'2026-11-28');
+  assert.deepEqual(A.personalReceivables(state,'2026-11-28',client.id)[0].unpaid,[{session:second,remaining:400000}]);
+  assert.deepEqual(A.combinedSummary(state,'2026-11').receipts,{RSD:150000});
+  assert.equal(A.combinedSummary(state,'2026-11').count,2);
+});
+
+test('reimbursements survive backup and cloud sync, retain currencies and stay out of club accounts',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const date='2026-12-02';
+  const add=(currency,amount,note)=>A.saveReimbursement(state,{clientId:client.id,date,currency,amount,note},date);
+  const water=add('RSD',10000,'Вода');
+  add('EUR',500,'Разовый вход');
+  A.setReimbursementStatus(state,water.id,'billed','open',date);
+  assert.deepEqual(A.reimbursementsByClient(state).outstanding,{RSD:10000,EUR:500});
+  A.setReimbursementStatus(state,water.id,'paid','billed',date);
+  assert.throws(()=>A.setReimbursementStatus(state,water.id,'void','open',date),/изменилась/u);
+  assert.deepEqual(A.reimbursementsByClient(state).outstanding,{EUR:500});
+  assert.deepEqual(A.accountingMonth(state,'2026-12'),A.accountingMonth(emptyState(),'2026-12'));
+  const restored=parseImport(exportState(state));
+  assert.deepEqual(restored.events,state.events);
+  const remote=emptyState();
+  beginCloudSync(remote,'7f7e2233-4444-4333-9ccc-eeeeee666666');
+  assert.deepEqual(receiveCloudData(remote,{revision:1,data:cloudData(restored)}),[]);
+  assert.deepEqual(A.reimbursementsByClient(remote,client.id).outstanding,{EUR:500});
+});
 
 test('gym and outdoor appointments are distinct tariffs and cannot overlap an equivalent assignment',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');

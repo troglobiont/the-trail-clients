@@ -36,6 +36,11 @@ const validReminder = days => Number.isInteger(days) && days >= 0 && days <= 30;
 const validPaymentDay = day => Number.isInteger(day) && day >= 1 && day <= 31;
 const validMonth = value => typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) && validDate(value + '-01');
 const objectMap = value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length <= 50000;
+export const DEBT_ADJUSTMENT = 'account-debt-adjustment';
+export const REIMBURSEMENT = 'account-reimbursement';
+export const DEBT_METHODS = { waive:'Списано', offset:'Зачтено' };
+export const REIMBURSEMENT_STATUSES = { open:'К возмещению', billed:'Предъявлено', paid:'Возмещено', void:'Отменено' };
+export const isAccountEvent = entry => entry?.type === DEBT_ADJUSTMENT || entry?.type === REIMBURSEMENT;
 
 function validServicePauses(pauses) {
   return Array.isArray(pauses) && pauses.every((pause,i) => pause && validDate(pause.from) &&
@@ -102,11 +107,12 @@ export function saveService(state, values, serviceId = id('service')) {
   if (!validKey(serviceId) || state.clients[service.clientId].role !== 'Клиент') throw Error('Услуги доступны в карточке клиента');
   if (before) {
     const history = Object.values(book.operations).filter(o => linked(o, serviceId));
-    if (history.length && (servicePackage(before) !== servicePackage(service)
+    const hasAdjustments = state.events.some(entry=>entry.type===DEBT_ADJUSTMENT && entry.serviceId===serviceId);
+    if ((history.length || hasAdjustments) && (servicePackage(before) !== servicePackage(service)
       || ['kind', 'clientId', 'currency', 'block', 'place'].some(key => before[key] !== service[key]))) {
       throw Error('У услуги есть операции. Для нового вида, места, раздела или валюты добавь отдельную услугу');
     }
-    if (history.length && before.kind !== 'personal' && ['startsOn', 'rate', 'day'].some(key => before[key] !== service[key])) {
+    if ((history.length || hasAdjustments) && before.kind !== 'personal' && ['startsOn', 'rate', 'day'].some(key => before[key] !== service[key])) {
       throw Error('Для новых условий заверши текущую услугу и добавь новую с нужной даты');
     }
   }
@@ -162,6 +168,12 @@ function checkOperation(book, operation) {
 }
 
 export function validateAccounting(state) {
+  const ids = new Set();
+  for (const entry of state.events.filter(isAccountEvent)) {
+    checkAccountEvent(state,entry);
+    if (ids.has(entry.id)) throw Error('Запись учёта продублирована');
+    ids.add(entry.id);
+  }
   if (state.accounting === undefined) return;
   const book = state.accounting;
   if (!book || !objectMap(book.services) || !objectMap(book.operations) || !objectMap(book.reminders)) throw Error('Некорректные данные учёта');
@@ -177,6 +189,89 @@ export function validateAccounting(state) {
     checkOperation(book, operation);
   }
 }
+
+function checkAccountEvent(state, entry) {
+  const client = has(state.clients,entry.clientId) && state.clients[entry.clientId];
+  if (client?.role !== 'Клиент' || !validKey(entry.id) || !validMoney(entry.amount)
+      || !CURRENCIES.includes(entry.currency) || !validDate(entry.date) || !validNote(entry.note) || !entry.note.trim()
+      || typeof entry.at !== 'string' || !Number.isFinite(Date.parse(entry.at))
+      || typeof entry.updatedAt !== 'string' || !Number.isFinite(Date.parse(entry.updatedAt))) {
+    throw Error('Проверь клиента, сумму, дату и описание');
+  }
+  if (entry.type === REIMBURSEMENT) {
+    if (!has(REIMBURSEMENT_STATUSES,entry.status) || !validDate(entry.statusOn) || entry.statusOn < entry.date) throw Error('Проверь статус возмещения');
+    return;
+  }
+  const book = accounting(state);
+  const service = has(book.services,entry.serviceId) && book.services[entry.serviceId];
+  const session = has(book.operations,entry.sessionId) && book.operations[entry.sessionId];
+  if (!service || service.clientId !== entry.clientId || service.currency !== entry.currency
+      || !has(DEBT_METHODS,entry.method) || typeof entry.voided !== 'boolean'
+      || (service.kind === 'personal'
+        ? entry.month !== null || session?.kind !== 'session' || session.serviceId !== service.id
+        : entry.sessionId !== null || !validMonth(entry.month))) throw Error('Выбери начисление для корректировки');
+}
+
+function writeAccountEvent(state, entry, index = -1) {
+  checkAccountEvent(state,entry);
+  if (index < 0) state.events.push(entry);
+  else state.events[index] = entry;
+  return entry;
+}
+
+export function saveDebtAdjustment(state, {serviceId,month=null,sessionId=null,method,amount,note,expectedRemaining}, date=localDate()) {
+  const service = accounting(state).services[serviceId];
+  if (!service || state.clients[service.clientId]?.mergedInto) throw Error('Начисление не найдено');
+  const at = new Date().toISOString();
+  const entry = {id:id('debt-adjustment'),type:DEBT_ADJUSTMENT,at,updatedAt:at,date,clientId:service.clientId,
+    serviceId,month,sessionId,method,amount,currency:service.currency,note:typeof note==='string'?note.trim():note,voided:false};
+  checkAccountEvent(state,entry);
+  const remaining = sessionId ? personalVisitSettlements(state,service.clientId,date).get(sessionId)?.remaining
+    : monthlyCharge(state,service,month,date)?.remaining;
+  if (expectedRemaining !== undefined && expectedRemaining !== remaining) throw Error('Остаток изменился. Открой начисление заново');
+  if (!remaining || amount > remaining) throw Error('Сумма корректировки превышает открытый остаток');
+  return writeAccountEvent(state,entry);
+}
+
+export function voidDebtAdjustment(state, adjustmentId) {
+  const index = state.events.findIndex(entry=>entry.id===adjustmentId && entry.type===DEBT_ADJUSTMENT);
+  if (index < 0) throw Error('Корректировка не найдена');
+  const entry = state.events[index];
+  return writeAccountEvent(state,{...entry,voided:true,updatedAt:new Date().toISOString()},index);
+}
+
+export function saveReimbursement(state, {clientId,date,currency,amount,note}, today=localDate()) {
+  if (date > today || state.clients[clientId]?.mergedInto) throw Error('Выбери клиента и дату фактического расхода');
+  const at = new Date().toISOString();
+  return writeAccountEvent(state,{id:id('reimbursement'),type:REIMBURSEMENT,at,updatedAt:at,
+    clientId,date,currency,amount,note:typeof note==='string'?note.trim():note,status:'open',statusOn:today});
+}
+
+export function setReimbursementStatus(state, reimbursementId, status, expectedStatus, date=localDate()) {
+  const index = state.events.findIndex(entry=>entry.id===reimbursementId && entry.type===REIMBURSEMENT);
+  const entry = state.events[index];
+  if (!entry || entry.status !== expectedStatus) throw Error('Запись изменилась. Открой её заново');
+  if (date < entry.date) throw Error('Проверь дату возмещения');
+  return writeAccountEvent(state,{...entry,status,statusOn:date,updatedAt:new Date().toISOString()},index);
+}
+
+export function reimbursementsByClient(state, clientId) {
+  const people = new Map();
+  const entries = state.events.filter(entry=>entry.type===REIMBURSEMENT && (!clientId || entry.clientId===clientId))
+    .sort((a,b)=>b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
+  const outstanding = {};
+  for (const entry of entries) {
+    if (!people.has(entry.clientId)) people.set(entry.clientId,{entries:[],outstanding:{}});
+    const person = people.get(entry.clientId);
+    person.entries.push(entry);
+    if (entry.status !== 'open' && entry.status !== 'billed') continue;
+    addTotal(person.outstanding,entry.currency,entry.amount);
+    addTotal(outstanding,entry.currency,entry.amount);
+  }
+  return {people,outstanding};
+}
+
+const activeDebtAdjustments = (state,date) => state.events.filter(entry=>entry.type===DEBT_ADJUSTMENT && !entry.voided && entry.date<=date);
 
 function prepareOperation(state, values, operationId) {
   const book = accounting(state);
@@ -206,6 +301,15 @@ export function saveOperation(state, values, operationId = id('operation')) {
   if (operation.kind === 'payment' && prior) {
     const source = prior.sourceReceipt ?? linkedReceiptForCorrection(state,book,prior,operation);
     if (source) operation.sourceReceipt = source;
+  }
+  if (operation.kind === 'payment' && state.events.some(entry=>entry.type===DEBT_ADJUSTMENT && !entry.voided && entry.month)) {
+    const credits = monthlyCredits(state,localDate(),operationId);
+    for (const {serviceId,month,credit} of operation.allocations) {
+      const applied = month && credits.get(`${serviceId}/${month}`);
+      if (applied?.adjusted && credit > Math.max(0,book.services[serviceId].rate-applied.amount-applied.adjusted)) {
+        throw Error('По этому месяцу есть корректировка долга. Проверь остаток перед записью оплаты');
+      }
+    }
   }
   writable(state).operations[operationId] = operation;
   return operation;
@@ -605,7 +709,7 @@ export function availablePersonalAdvance(state,service,day=localDate(),place=ser
 function personalSettlements(state, through, clientId) {
   const accounts = new Map(),pools=new Map(),days=new Map();
   const onDay=day=>{
-    if(!days.has(day))days.set(day,{accounts:new Set(),visits:[]});
+    if(!days.has(day))days.set(day,{accounts:new Set(),visits:[],adjustments:[]});
     return days.get(day);
   };
   const addCredit=(account,date,amount,receipt)=>{
@@ -638,6 +742,10 @@ function personalSettlements(state, through, clientId) {
       const account=accounts.get(allocation.serviceId);
       if(account)addCredit(account,operation.date,allocation.credit,operation);
     }
+  }
+  for (const entry of activeDebtAdjustments(state,through)) {
+    const visit = accounts.get(entry.serviceId)?.visits.get(entry.sessionId);
+    if (visit) onDay(entry.date).adjustments.push({visit,entry});
   }
   const apply = (visit, credit, shared=false) => {
     const amount = Math.min(visit.remaining,credit.remaining);
@@ -680,6 +788,11 @@ function personalSettlements(state, through, clientId) {
         if(!visit.remaining)break;
         apply(visit,credit,true);
       }
+    }
+    for (const {visit,entry} of day.adjustments.sort((a,b)=>a.entry.at.localeCompare(b.entry.at)||a.entry.id.localeCompare(b.entry.id))) {
+      const adjusted = Math.min(visit.remaining,entry.amount);
+      visit.remaining -= adjusted;
+      visit.adjusted = (visit.adjusted ?? 0) + adjusted;
     }
   }
   return accounts;
@@ -960,6 +1073,12 @@ function monthlyCredits(state, today, replacedId) {
       }
     }
   }
+  for (const entry of activeDebtAdjustments(state,today)) {
+    if (!entry.month) continue;
+    const key = `${entry.serviceId}/${entry.month}`;
+    const previous = credits.get(key);
+    credits.set(key,{...previous,amount:previous?.amount ?? 0,adjusted:(previous?.adjusted ?? 0)+entry.amount});
+  }
   return credits;
 }
 
@@ -969,12 +1088,14 @@ function chargeFor(credits, service, month, { settle = false, recordCovered = fa
   if (month < service.startsOn.slice(0, 7) || (service.endsOn && due > service.endsOn) || servicePause(service,due)) return null;
   const payment = credits.get(`${service.id}/${month}`);
   const covered = Boolean(service.coveredThrough && month <= service.coveredThrough);
-  const received = (payment?.amount ?? 0) >= service.rate;
+  const cash = payment?.amount ?? 0;
+  const received = cash >= service.rate;
   if ((!recordCovered && covered) || received) {
     return { due, remaining:0, lastPaidOn:payment?.lastPaidOn, coverageOnly:!received };
   }
   if (!settle && service.billingFrom && month < service.billingFrom) return null;
-  return { due, remaining:service.rate - (payment?.amount ?? 0), lastPaidOn:payment?.lastPaidOn };
+  const adjusted = Math.min(service.rate - cash,payment?.adjusted ?? 0);
+  return { due, remaining:service.rate - cash - adjusted, lastPaidOn:payment?.lastPaidOn, ...(adjusted && {adjusted}) };
 }
 
 export function monthlyCharge(state, service, month, today = localDate()) {
@@ -986,7 +1107,7 @@ export function monthlyPaymentRegister(state, month, today = localDate(), tariff
   const people = new Map();
   const movements = new Map();
   const priority = {paid:1, upcoming:2, due:3, overdue:4};
-  const expected = {}, covered = {}, remaining = {};
+  const expected = {}, covered = {}, remaining = {}, adjustments = {};
   for (const service of Object.values(accounting(state).services)) {
     const client = state.clients[service.clientId];
     if (service.kind === 'personal' || client?.role !== 'Клиент' || client.mergedInto
@@ -1007,9 +1128,10 @@ export function monthlyPaymentRegister(state, month, today = localDate(), tariff
     addTotal(expected,service.currency,service.rate);
     if (charge.remaining) addTotal(remaining,service.currency,charge.remaining);
     if (charge.remaining < service.rate) addTotal(covered,service.currency,service.rate-charge.remaining);
+    if (charge.adjusted) addTotal(adjustments,service.currency,charge.adjusted);
   }
   const clients = [...people.values()].sort((a,b)=>a.client.name.localeCompare(b.client.name,'ru'));
-  return {clients,expected,covered,remaining,paid:clients.filter(person=>person.status==='paid').length};
+  return {clients,expected,covered,remaining,adjustments,paid:clients.filter(person=>person.status==='paid').length};
 }
 
 export function paidServicePeriodEnd(state, service, date = localDate(), today = localDate()) {
@@ -1060,6 +1182,10 @@ export function clientAccountHistory(state, clientId, today = localDate()) {
   const correctedReceipts = reconciledReceipts(book);
   const recorded = operations(state,{clientId,includeVoided:true});
   const history = recorded.map(operation => ({ type:'operation', date:operation.date, operation }));
+  for (const entry of state.events) {
+    if (entry.type === DEBT_ADJUSTMENT && entry.clientId === clientId)
+      history.push({type:'debt-adjustment',date:entry.date,entry});
+  }
   const nativeReceipts = new Map();
   for (const operation of recorded) {
     if (operation.kind !== 'payment' || operation.voided) continue;
@@ -1106,6 +1232,7 @@ export function filterClientAccountHistory(state, history, clientId, tariff = 'a
   const isPersonal = tariff === 'personal-gym' || tariff === 'personal-outside';
   return history.flatMap(item => {
     if (item.type === 'coverage') return matches(item.service) ? [item] : [];
+    if (item.type === 'debt-adjustment') return matches(services[item.entry.serviceId]) ? [item] : [];
     if (item.type === 'operation') {
       const operation = item.operation;
       if (operation.kind === 'session') return matches(services[operation.serviceId]) ? [item] : [];

@@ -89,6 +89,7 @@ export function previewRoute(hash,{role,athleteId}){
   if(role!=='coach'&&hash==='#admin/my-account')return '#admin';
   if(role!=='superadmin'&&hash.startsWith('#admin/team/'))return '#admin';
   if(hash==='#admin/tariffs'&&!hasFinance(role))return '#admin';
+  if(hash==='#todo/reimbursements'&&!hasFinance(role))return '#todo';
   if(role==='accountant'&&hash==='#races')return '#todo';
   if(role==='coach'&&(hash==='#account'||hash==='#todo/payments'))return '#todo';
   if(hash.startsWith('#calendar/')&&role==='coach')return '#calendar';

@@ -1,5 +1,5 @@
 import { addDays, id, localDate, validDate } from './model-utils.js';
-import { activeService, clientServices, mergeAccounting, saveTariffPause, validateAccounting } from './accounting.js';
+import { activeService, clientServices, isAccountEvent, mergeAccounting, saveTariffPause, validateAccounting } from './accounting.js';
 import { nameKey, validateStoredLedger } from './ledger-import.js';
 import { validateCloudState } from './cloud-state.js';
 import { raceById, raceCatalog, raceDefinition, raceGoal, sameRace, setProfile, setTraining } from './client-details.js';
@@ -383,10 +383,12 @@ export function mergeState(current,incoming){
     const previous=events.get(event.id);
     const newerVenue=previous?.type===TRAINING_VENUE&&event.type===TRAINING_VENUE
       &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
+    const newerAccountEntry=previous?.type===event.type&&isAccountEvent(event)
+      &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
     const coachEntry=previous?.type===event.type&&
       (event.type===COACH_CASH||event.type===GROUP_STAFFING||isGroupRecord(event));
     const newer=coachEntry&&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
-    if(!previous||newerVenue||coachEntry&&event.type===COACH_CASH&&event.status==='approved'&&previous.status!=='approved'||
+    if(!previous||newerVenue||newerAccountEntry||coachEntry&&event.type===COACH_CASH&&event.status==='approved'&&previous.status!=='approved'||
       newer&&previous.status!=='approved')events.set(event.id,clone(event));
   }
   next.events=[...events.values()].sort((a,b)=>a.at.localeCompare(b.at));
