@@ -3,6 +3,7 @@ import { addDays, localDate } from './model-utils.js';
 import { changeImportedPayment, editableImportedPayment, importedPaymentOriginal, ledgerRows } from './ledger-import.js';
 import { teamMonthFinance } from './team.js';
 import { inlineSelect } from './inline-select.js';
+import { createReceiptRates, receiptEquivalent, receiptGoal } from './receipt-equivalent.js';
 
 const today = () => localDate();
 const currencyOptions = A.CURRENCIES.map(c => [c, ({ RSD: 'RSD · динары', RUB: 'RUB · рубли', EUR: 'EUR · евро', USD: 'USD · доллары' })[c]]);
@@ -28,6 +29,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   let includeOtherTariffs = false;
   const operationBatches = new Map();
   const historyFilters = new Map();
+  const rates = createReceiptRates({storage:globalThis.localStorage});
   const book = () => A.accounting(state());
   const findService = id => book().services[id];
   const serviceTitle = A.tariffLabel;
@@ -39,6 +41,50 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const rsd = 'RSD' in amounts && append(el('span',null,'account-currency-line'),unit('RSD'),extra.length&&' ·');
     const rest = extra.length&&append(el('span',null,'account-currency-line'),...extra.flatMap((c,i)=>i?[' · ',unit(c)]:[unit(c)]));
     return append(el('h2',null,'account-total'),rsd,rest,!(rsd||rest)&&'—');
+  }
+
+  function editReceiptGoal(period, goal) {
+    modal('Цель поступлений',form=>{
+      const amount = moneyInput(goal);
+      append(form,text(monthLabel(period)),field('Цель за месяц, RSD',amount));
+      return ()=>commit(snapshot=>{
+        (snapshot.settings.monthlyReceiptGoals??={})[period] = A.amountMinor(amount.value);
+      });
+    });
+  }
+
+  function receiptPanel(amounts) {
+    const period = month;
+    const goal = receiptGoal(state().settings,period);
+    const panel = el('div',null,'panel stack account-receipt-target');
+    const rateFormat = new Intl.NumberFormat('ru-RS',{maximumFractionDigits:4});
+    const draw = (quotes, loading=false) => {
+      const result = receiptEquivalent(amounts,quotes,goal);
+      const {total,used=[],percent,remaining,missing} = result;
+      const quoteDays = [...new Set(used.map(rate=>rate.date))];
+      const quoteLabels = used.map(rate=>rate.base+' '+rateFormat.format(rate.rate)+
+        (quoteDays.length>1?' ('+formatDate(rate.date)+')':''));
+      const caption = quoteLabels.length && [
+        quoteDays.length===1?'Курс на '+formatDate(quoteDays[0]):'Курсы',
+        quoteLabels.join(' · '),'НБС'
+      ].join(' · ');
+      const bar = total!=null && el('progress',null,'receipt-progress');
+      if (bar) {
+        bar.max = 100;
+        bar.value = Math.min(100,percent);
+        bar.setAttribute('aria-label','Выполнение месячной цели');
+      }
+      panel.replaceChildren(text('Получено за месяц'),
+        total!=null ? el('h2',(used.length?'≈ ':'')+A.money(total,'RSD'),'account-total') : totalDisplay(amounts),
+        ...(caption?[text(caption,'receipt-quote small')]:[]),
+        ...(missing?[text(loading?'Загружаю курс для пересчёта':'Курс недоступен · '+missing.join(', '),'receipt-quote small')]:[]),
+        append(el('div',null,'row between receipt-goal'),button('Цель '+A.money(goal,'RSD'),()=>editReceiptGoal(period,goal),'subtle'),
+          total!=null&&el('strong',percent+'%')),
+        ...(bar?[bar,text(remaining>0?'Осталось до цели '+A.money(remaining,'RSD'):'Цель достигнута')]:[]));
+    };
+    draw(rates.read(),true);
+    void rates.refresh(amounts).then(quotes=>{if(panel.isConnected)draw(quotes);});
+    return panel;
   }
 
   function line(title, detail = '', value = '', action) {
@@ -1211,7 +1257,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
 
   function summary() {
     const {summary,team,entries} = monthFinance();
-    const metrics = append(el('div', null, 'panel stack'), text('Получено за месяц'), totalDisplay(summary.receipts));
+    const metrics = canManageTeam() ? receiptPanel(summary.receipts)
+      : append(el('div', null, 'panel stack'), text('Получено за месяц'), totalDisplay(summary.receipts));
     const byDirection = group('Источники поступлений', ...Object.entries(statementLabels).map(([key,label])=>line(label,'',totals(summary.blocks[key]||{}))));
     const lastDay = addDays(A.nextMonth(month)+'-01',-1);
     const balances = A.personalBalances(state(),lastDay);

@@ -222,6 +222,15 @@ button.feature-add{background:var(--soft);border-color:var(--line);font-size:14p
 .segmented button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600}
 .account-main-tabs{gap:4px}
 .account-main-tabs button{font-size:13px;padding-inline:clamp(6px,2vw,12px)}
+.account-receipt-target{gap:8px}
+.account-receipt-target .account-total{margin:0}
+.receipt-quote{font-size:11px;color:var(--muted)}
+.receipt-goal button{padding:5px 0;min-height:32px;font-size:13px}
+.receipt-goal strong{font-variant-numeric:tabular-nums;font-size:13px}
+.receipt-progress{width:100%;height:7px;appearance:none;border:0;border-radius:10px;overflow:hidden;background:var(--soft);color:var(--ink)}
+.receipt-progress::-webkit-progress-bar{background:var(--soft)}
+.receipt-progress::-webkit-progress-value{background:var(--ink);border-radius:10px}
+.receipt-progress::-moz-progress-bar{background:var(--ink);border-radius:10px}
 .compose{border-top:1px solid var(--line);padding-top:20px;display:grid;gap:12px;scroll-margin-top:20px}
 .compose h2{font-size:18px}
 .compose button[type=submit]{width:100%}
