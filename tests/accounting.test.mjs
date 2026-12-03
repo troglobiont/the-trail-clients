@@ -18,6 +18,31 @@ function payment(state, date, currency, amount, allocations) {
 
 const credit = (service, month, part, credited = part) => ({ serviceId: service.id, month, part, credit: credited });
 
+test('one reimbursement covers several expenses and leaves a partial balance in its own currency',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const date='2026-12-03';
+  for(const [amount,note,currency] of [[50000,'Вход','RSD'],[10000,'Вода','RSD'],[500,'Ключ','EUR']])
+    A.saveReimbursement(state,{clientId:client.id,date,currency,amount,note},date);
+  const receipt=A.saveReimbursementReceipt(state,{clientId:client.id,date,currency:'RSD',amount:50000,expected:60000},date);
+  assert.deepEqual(A.reimbursementsByClient(state,client.id,date).outstanding,{RSD:10000,EUR:500});
+  assert.throws(()=>A.saveReimbursementReceipt(state,{clientId:client.id,date,currency:'RSD',amount:50000,expected:60000},date),/изменились/u);
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{});
+  assert.equal(parseImport(exportState(state)).events.find(event=>event.id===receipt.id).amount,50000);
+  A.voidReimbursementReceipt(state,receipt.id);
+  assert.deepEqual(A.reimbursementsByClient(state,client.id,date).outstanding,{RSD:60000,EUR:500});
+});
+
+test('open monthly payments bring October and November debt forward alongside the December bill',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-10-01');
+  const service=enrollment(state,client,{startsOn:'2026-10-01',day:20});
+  const data=A.openMonthlyPayments(state,'2026-12','2026-12-03');
+  assert.deepEqual(data[0].prior.map(({month,charge})=>[month,charge.remaining]),[['2026-10',800000],['2026-11',800000]]);
+  assert.deepEqual(data[0].charges.map(({month,status})=>[month,status]),[['2026-12','upcoming']]);
+  payment(state,'2026-12-03','RSD',800000,[credit(service,'2026-12',800000)]);
+  assert.equal(A.openMonthlyPayments(state,'2026-12','2026-12-03')[0].prior.length,2);
+  assert.equal(A.openMonthlyPayments(state,'2026-12','2026-12-03')[0].charges.length,0);
+});
+
 test('monthly offsets and write-offs close only the chosen amount and keep receipts and the new due day independent',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
   const service=enrollment(state,client,{startsOn:'2026-11-01',day:13});

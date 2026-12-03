@@ -142,7 +142,8 @@ const coachAccountingUI=createCoachAccountingUI({state,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'})});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
   tariffsPanel:accountingUI.tariffsPanel,venuesPanel:trainingVenuesUI.panel,addCoach:()=>editClient(null,'Тренер')});
-const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData});
+const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData,
+  canImportLoad:()=>ui.role==='superadmin'});
 const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,modal,input,select,field,commit,
   zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},
   renderRestrictions:c=>renderFeatures(c,{embedded:true})});

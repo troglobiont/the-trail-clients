@@ -1,6 +1,7 @@
 import {localDate,validDate} from './model-utils.js';
 import {dayLoad,hasDeviceReading,powerTss,recoveryIndex,RECOVERY_FIELDS,saveSportDay,sessionLoad,trainingLoad,TRAINING_TYPES} from './sport-log.js';
 import {garminRecovery} from './garmin-data.js';
+import {parseTrainingPeaksLoad,saveTrainingPeaksLoad,trainingPeaksLoad} from './trainingpeaks-load.js';
 
 const formatNumber=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
 export const summaryNumber=value=>value==null?'—':formatNumber.format(value);
@@ -15,7 +16,7 @@ const garminDuration=seconds=>{
   return minutes>=60?Math.floor(minutes/60)+' ч '+minutes%60+' мин':minutes+' мин';
 };
 
-export function createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData}){
+export function createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData,canImportLoad}){
   const line=(label,value)=>append(el('div',null,'detail-line'),text(label),el('strong',value));
   const sep=(label,value)=>append(el('span',null,'athlete-load-metric'),el('span',label,'muted small'),el('strong',value));
   function loadValues(log){
@@ -23,10 +24,10 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
       ...loadMetrics.map(([label,code,key])=>sep(label+' · '+code,key==='tsb'?balance(log[key]):summaryNumber(log[key]))));
   }
   function summary(c){
-    const load=trainingLoad(c.sportLog?.load);
+    const load=trainingPeaksLoad(c.trainingPeaksLoad)??trainingLoad(c.sportLog?.load);
     const snapshot=garminData(c),recovery=recoveryIndex(garminRecovery(snapshot,c.sportLog?.recovery));
     const loadPanel=append(button('',()=>navigate(dailyRoute(c,'load')),'athlete-readout athlete-load-summary'),
-      el('strong',titles.load),loadValues(load),snapshot?.activities.length&&text('Garmin · последняя '+formatDate(snapshot.activities[0].day)));
+      el('strong',titles.load),loadValues(load),c.trainingPeaksLoad&&text('TrainingPeaks · TSS'+(load.through?' · по '+formatDate(load.through):'')));
     const recoveryPanel=append(button('',()=>navigate(dailyRoute(c,'recovery')),'athlete-readout athlete-recovery-summary'),
       el('strong',titles.recovery),el('span',recovery.value==null?'—':recovery.value+'/100','athlete-recovery-value'));
     return [loadPanel,recoveryPanel];
@@ -132,11 +133,11 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
     draw();
     return section('Тренировки Garmin · '+snapshot.activities.length,c.id+'-garmin-activities',
       [snapshot.activities.length?list:text('В этом периоде Garmin не передал тренировок.'),more,
-        text('Нагрузка ATL и CTL рассчитывается после записи усилия в журнал нагрузки.')]);
+        text('Длительность из Garmin можно использовать при записи усилия в журнал Session-RPE.')]);
   }
 
   function loadPage(c){
-    const log=c.sportLog?.load||{},load=trainingLoad(log);
+    const log=c.sportLog?.load||{},manual=trainingLoad(log),imported=c.trainingPeaksLoad,load=trainingPeaksLoad(imported)??manual;
     const snapshot=garminData(c);
     const history=Object.keys(log).sort().reverse().slice(0,14).map(day=>{
       const entry=log[day],total=entry.sessions.length?summaryNumber(dayLoad(entry))+' усл. ед.':'Отдых';
@@ -147,19 +148,53 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
       });
       return section(formatDate(day)+' · '+total,c.id+'-load-'+day,[...sessions,button('Изменить',()=>editDay(c,'load',day),'subtle')]);
     });
+    const sources=section('Источник данных',c.id+'-load-source',[
+      imported&&text('TrainingPeaks · Workout Summary · импорт '+formatDate(imported.importedOn)),
+      imported&&text(formatDate(imported.from)+' — '+formatDate(imported.through)+' · выполнено '+imported.completed),
+      imported&&text('Без TSS · '+Object.values(imported.days).reduce((total,day)=>total+day.missing,0)),
+      imported&&text('Полнота зависит от записанных тренировок, датчиков и настроек TSS спортсмена.'),
+      Object.keys(log).length>0&&text('Журнал Session-RPE · ручной ввод'),
+      snapshot&&text('Список занятий Garmin Connect · обновлён '+formatDate(snapshot.asOf,true)),
+      canImportLoad?.()&&button('Импортировать Workout Summary CSV',()=>importLoad(c),'subtle')
+    ]);
     const about=section('Как считается нагрузка',c.id+'-load-method',[
+      imported&&text('Для TrainingPeaks складываем фактические TSS за день. Дни без записей внутри периода приняты за отдых. День с выполненной тренировкой без TSS прерывает расчёт. После последней даты выгрузки расчёт не продлевается.'),
       text('Session-RPE = длительность в минутах × субъективное усилие от 0 до 10. Оценки тренировок за день складываются.'),
       text('ATL и CTL используют вчерашнее значение + (нагрузка за день − вчерашнее значение) / 7 или / 42. Начальное значение — среднее за первые 7 или 42 дня. TSB на сегодня — вчерашний CTL минус вчерашний ATL.'),
       text('Отдых записывается как 0. Пропущенный день прерывает расчёт. Для велотренировки можно отдельно указать NP и FTP. TSS по мощности = 100 × часы × (NP / FTP)².')
     ]);
     return [
-      append(el('div',null,'panel stack'),loadValues(load),text('Session-RPE · усл. ед.'),line('Сегодня',summaryNumber(load.today)),
+      append(el('div',null,'panel stack'),loadValues(load),text(imported?'TrainingPeaks · TSS':'Session-RPE · усл. ед.'),line('Сегодня',summaryNumber(load.today)),
         text(load.through?'Данные по '+formatDate(load.through)+' · '+load.streak+' дн. подряд':'Добавь выполненные тренировки и дни отдыха.')),
+      imported&&Object.keys(log).length>0&&section('Журнал Session-RPE',c.id+'-load-rpe',[loadValues(manual)]),
       button('+ Записать день',()=>editDay(c,'load'),'primary'),
       snapshot&&garminActivities(c,snapshot),
       history.length&&section('История нагрузки',c.id+'-load-history',history),
-      about
+      sources,about
     ];
+  }
+  function importLoad(c){
+    modal('Импорт TSS из TrainingPeaks',(form,enable)=>{
+      const file=input('file');file.accept='.csv,text/csv';
+      const info=text('Выбери выгрузку Workout Summary для указанного спортсмена.');
+      let data;
+      enable(false);
+      file.addEventListener('change',async()=>{
+        const chosen=file.files[0];
+        data=undefined;enable(false);
+        if(!chosen)return;
+        try{
+          if(chosen.size>4*1024*1024)throw Error('CSV слишком большой');
+          const prepared=parseTrainingPeaksLoad(await chosen.text());
+          if(file.files[0]!==chosen)return;
+          data=prepared;
+          info.textContent=formatDate(data.from)+' — '+formatDate(data.through)+' · выполнено '+data.completed;
+          enable(true);
+        }catch(error){if(file.files[0]===chosen)info.textContent=error.message;}
+      });
+      append(form,text(c.name),field('Файл Workout Summary',file),info);
+      return ()=>commit(state=>saveTrainingPeaksLoad(state.clients[c.id],data));
+    },{saveLabel:'Сохранить TSS'});
   }
   function recoveryRows(record,reference={}){
     return [

@@ -38,9 +38,10 @@ const validMonth = value => typeof value === 'string' && /^\d{4}-\d{2}$/.test(va
 const objectMap = value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length <= 50000;
 export const DEBT_ADJUSTMENT = 'account-debt-adjustment';
 export const REIMBURSEMENT = 'account-reimbursement';
+export const REIMBURSEMENT_RECEIPT = 'account-reimbursement-receipt';
 export const DEBT_METHODS = { waive:'Списано', offset:'Зачтено' };
 export const REIMBURSEMENT_STATUSES = { open:'К возмещению', billed:'Предъявлено', paid:'Возмещено', void:'Отменено' };
-export const isAccountEvent = entry => entry?.type === DEBT_ADJUSTMENT || entry?.type === REIMBURSEMENT;
+export const isAccountEvent = entry => [DEBT_ADJUSTMENT,REIMBURSEMENT,REIMBURSEMENT_RECEIPT].includes(entry?.type);
 
 function validServicePauses(pauses) {
   return Array.isArray(pauses) && pauses.every((pause,i) => pause && validDate(pause.from) &&
@@ -193,13 +194,18 @@ export function validateAccounting(state) {
 function checkAccountEvent(state, entry) {
   const client = has(state.clients,entry.clientId) && state.clients[entry.clientId];
   if (client?.role !== 'Клиент' || !validKey(entry.id) || !validMoney(entry.amount)
-      || !CURRENCIES.includes(entry.currency) || !validDate(entry.date) || !validNote(entry.note) || !entry.note.trim()
+      || !CURRENCIES.includes(entry.currency) || !validDate(entry.date) || !validNote(entry.note)
+      || (entry.type!==REIMBURSEMENT_RECEIPT&&!entry.note.trim())
       || typeof entry.at !== 'string' || !Number.isFinite(Date.parse(entry.at))
       || typeof entry.updatedAt !== 'string' || !Number.isFinite(Date.parse(entry.updatedAt))) {
     throw Error('Проверь клиента, сумму, дату и описание');
   }
   if (entry.type === REIMBURSEMENT) {
     if (!has(REIMBURSEMENT_STATUSES,entry.status) || !validDate(entry.statusOn) || entry.statusOn < entry.date) throw Error('Проверь статус возмещения');
+    return;
+  }
+  if (entry.type === REIMBURSEMENT_RECEIPT) {
+    if(typeof entry.voided!=='boolean')throw Error('Проверь статус возмещения');
     return;
   }
   const book = accounting(state);
@@ -255,18 +261,61 @@ export function setReimbursementStatus(state, reimbursementId, status, expectedS
   return writeAccountEvent(state,{...entry,status,statusOn:date,updatedAt:new Date().toISOString()},index);
 }
 
-export function reimbursementsByClient(state, clientId) {
+export function saveReimbursementReceipt(state,{clientId,date,currency,amount,expected},today=localDate()){
+  if(date>today||state.clients[clientId]?.mergedInto)throw Error('Проверь клиента и дату получения');
+  const atDate=reimbursementsByClient(state,clientId,date).people.get(clientId)?.outstanding[currency]??0;
+  const current=reimbursementsByClient(state,clientId,today).people.get(clientId)?.outstanding[currency]??0;
+  const balance=Math.min(atDate,current);
+  if(expected!==undefined&&expected!==balance)throw Error('Остаток или дата изменились. Проверь сумму');
+  if(amount>balance)throw Error('Сумма больше остатка к возмещению');
+  const at=new Date().toISOString();
+  return writeAccountEvent(state,{id:id('reimbursement-receipt'),type:REIMBURSEMENT_RECEIPT,clientId,date,currency,amount,
+    at,updatedAt:at,note:'',voided:false});
+}
+
+export function voidReimbursementReceipt(state,id){
+  const index=state.events.findIndex(entry=>entry.type===REIMBURSEMENT_RECEIPT&&entry.id===id);
+  if(index<0)throw Error('Поступление не найдено');
+  const entry=state.events[index];
+  return writeAccountEvent(state,{...entry,voided:true,updatedAt:new Date().toISOString()},index);
+}
+
+export function reimbursementsByClient(state, clientId, through=localDate()) {
   const people = new Map();
-  const entries = state.events.filter(entry=>entry.type===REIMBURSEMENT && (!clientId || entry.clientId===clientId))
-    .sort((a,b)=>b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
+  const entries = state.events.filter(entry=>[REIMBURSEMENT,REIMBURSEMENT_RECEIPT].includes(entry.type)
+    && (!clientId || entry.clientId===clientId)&&entry.date<=through)
+    .sort((a,b)=>a.date.localeCompare(b.date)||Number(a.type===REIMBURSEMENT_RECEIPT)-Number(b.type===REIMBURSEMENT_RECEIPT)||a.at.localeCompare(b.at));
   const outstanding = {};
   for (const entry of entries) {
-    if (!people.has(entry.clientId)) people.set(entry.clientId,{entries:[],outstanding:{}});
+    if (!people.has(entry.clientId)) people.set(entry.clientId,{entries:[],receipts:[],open:[],outstanding:{},unallocated:{}});
     const person = people.get(entry.clientId);
+    if(entry.type===REIMBURSEMENT_RECEIPT){
+      person.receipts.push(entry);
+      if(entry.voided)continue;
+      let amount=entry.amount;
+      for(const item of person.open){
+        if(item.entry.currency!==entry.currency||!item.remaining)continue;
+        const applied=Math.min(item.remaining,amount);
+        item.remaining-=applied;
+        amount-=applied;
+        if(!amount)break;
+      }
+      if(amount)addTotal(person.unallocated,entry.currency,amount);
+      continue;
+    }
     person.entries.push(entry);
     if (entry.status !== 'open' && entry.status !== 'billed') continue;
-    addTotal(person.outstanding,entry.currency,entry.amount);
-    addTotal(outstanding,entry.currency,entry.amount);
+    person.open.push({entry,remaining:entry.amount});
+  }
+  for(const person of people.values()){
+    for(const {entry,remaining} of person.open){
+      if(!remaining)continue;
+      addTotal(person.outstanding,entry.currency,remaining);
+      addTotal(outstanding,entry.currency,remaining);
+    }
+    person.entries.reverse();
+    person.receipts.reverse();
+    person.open.reverse();
   }
   return {people,outstanding};
 }
@@ -1132,6 +1181,31 @@ export function monthlyPaymentRegister(state, month, today = localDate(), tariff
   }
   const clients = [...people.values()].sort((a,b)=>a.client.name.localeCompare(b.client.name,'ru'));
   return {clients,expected,covered,remaining,adjustments,paid:clients.filter(person=>person.status==='paid').length};
+}
+
+export function openMonthlyPayments(state,month,today=localDate(),tariff='all'){
+  const current=monthlyPaymentRegister(state,month,today,tariff);
+  const clients=new Map(current.clients.map(({client,charges})=>[client.id,{
+    client,charges:charges.filter(({charge})=>charge.remaining).map(entry=>({...entry,month})),prior:[]
+  }]));
+  const credits=monthlyCredits(state,today), movements=new Map();
+  for(const service of Object.values(accounting(state).services)){
+    const client=state.clients[service.clientId];
+    if(service.kind==='personal'||client?.role!=='Клиент'||client.mergedInto||tariff!=='all'&&tariffKey(service)!==tariff)continue;
+    const first=billingStart(service);
+    const start=service.coveredThrough>=first?nextMonth(service.coveredThrough):first;
+    if(!movements.has(client.id))movements.set(client.id,clientMovements(state,client.id));
+    for(let period=start;period<month&&period<=today.slice(0,7);period=nextMonth(period)){
+      if(service.endsOn&&period>service.endsOn.slice(0,7))break;
+      const charge=chargeFor(credits,service,period);
+      if(!charge?.remaining||charge.due>today||!activeOn(movements.get(client.id),charge.due))continue;
+      if(!clients.has(client.id))clients.set(client.id,{client,charges:[],prior:[]});
+      clients.get(client.id).prior.push({service,charge,month:period,
+        status:paymentTiming(charge.due,today)==='overdue'?'overdue':'due'});
+    }
+  }
+  return [...clients.values()].filter(({charges,prior})=>charges.length||prior.length)
+    .sort((a,b)=>a.client.name.localeCompare(b.client.name,'ru'));
 }
 
 export function paidServicePeriodEnd(state, service, date = localDate(), today = localDate()) {

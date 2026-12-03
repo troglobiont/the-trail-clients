@@ -2,6 +2,7 @@ import { addDays, id, localDate, validDate } from './model-utils.js';
 import { activeService, clientServices, isAccountEvent, mergeAccounting, saveTariffPause, validateAccounting } from './accounting.js';
 import { nameKey, validateStoredLedger } from './ledger-import.js';
 import { validateCloudState } from './cloud-state.js';
+import { validateTrainingPeaksLoad } from './trainingpeaks-load.js';
 import { raceById, raceCatalog, raceDefinition, raceGoal, sameRace, setProfile, setTraining } from './client-details.js';
 import {validatePartners} from './partners.js';
 import {validateTeam} from './team.js';
@@ -58,7 +59,10 @@ export function validateState(s){
   validateTrainingVenues(s);
   if(s.settings.trainingWeek!==undefined)s.settings.trainingWeek=validateStoredTrainingWeek(s);
   if(s.settings.trainingAssignments!==undefined)s.settings.trainingAssignments=validateTrainingAssignments(s.settings.trainingAssignments);
-  for(const client of Object.values(s.clients))if(client.sportLog!==undefined)validateSportLog(client.sportLog);
+  for(const client of Object.values(s.clients)){
+    if(client.sportLog!==undefined)validateSportLog(client.sportLog);
+    if(client.trainingPeaksLoad!==undefined)validateTrainingPeaksLoad(client.trainingPeaksLoad);
+  }
   return s;
 }
 export function event(s,type,clientId,entityId,details={}){s.events.push({id:id('event'),type,clientId,entityId,at:stamp(),...details});}

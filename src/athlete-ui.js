@@ -41,11 +41,13 @@ const fromSleep=(c,item)=>item.metric==='restHr'&&item.references.some(ref=>c.at
 
 export function athletePulseReading(c,metric,{today=localDate(),snapshot}={}){
   if(metric==='restHr'){
-    const manual=c.sportLog?.recovery?.[today], garmin=latestGarminPulse(snapshot,today);
-    if(garmin&&(garmin.day===today||manual?.restingHeartRate==null))
+    const history=c.sportLog?.recovery??{};
+    const manualDay=Object.keys(history).filter(day=>day<=today&&history[day].restingHeartRate!=null).sort().at(-1);
+    const manual=history[manualDay], garmin=latestGarminPulse(snapshot,today);
+    if(garmin&&(!manualDay||garmin.day>=manualDay))
       return {value:garmin.value,day:garmin.day,source:'Garmin',recovery:true};
     if(manual?.restingHeartRate!=null)
-      return {value:manual.restingHeartRate,day:today,source:manual.source||'Журнал восстановления',recovery:true};
+      return {value:manual.restingHeartRate,day:manualDay,source:manual.source||'Журнал восстановления',recovery:true};
   }
   const entry=athleteMetric(c,metric);
   if(metric==='restHr'&&entry?.status==='temporary'&&fromSleep(c,entry))
@@ -98,10 +100,10 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const metrics=el('div',null,'athlete-metrics');
     const context={today:localDate(),snapshot:garminData(c)};
     for(const [metric,label] of summaryMetrics){
-      const {value}=athletePulseReading(c,metric,context);
-      const labelAndValue=label+' · '+(value==null?'нет данных':metricValue(metric,value));
+      const {value,sleepMinimum}=athletePulseReading(c,metric,context);
+      const labelAndValue=label+' · '+(value!=null?metricValue(metric,value):sleepMinimum!=null?'ночной минимум '+metricValue(metric,sleepMinimum):'нет данных');
       const item=append(button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),
-        el('strong',value==null?'—':number(value)));
+        el('strong',value!=null?number(value):sleepMinimum!=null?'≈ '+number(sleepMinimum):'—'));
       item.setAttribute('aria-label',labelAndValue);
       metrics.append(item);
     }
@@ -172,6 +174,8 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const sourceDate=validDate(sourceDay)&&sourceDay!==measured&&sourceDay!==run?.profile.checkedOn;
     const sourceLine=[sourceLabel,sourceDate&&fullDate(sourceDay)].filter(Boolean).join(' · ');
     const captions=[...new Set([run?.note,entry?.note,evidence?.note].filter(Boolean))];
+    const settings=metric==='restHr'&&Object.values(c.athlete?.entries??{})
+      .filter(item=>item.kind==='snapshot'&&item.metrics?.restHr!=null).sort((a,b)=>b.day.localeCompare(a.day))[0];
     const body=append(el('section',null,'panel stack'),el('h2',pulseHeadings[metric]),
       value!=null?el('strong',metricValue(metric,value),'athlete-detail-value'):text(unavailablePulse[metric]),
       status&&text(status),
@@ -180,6 +184,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       run&&text('Сверка TrainingPeaks · '+fullDate(run.profile.checkedOn)),
       run?.profile.trainingPeaks==='default_only'&&text('В TrainingPeaks указан только общий профиль Default HR.'),
       sleepMinimum!=null&&text('Минимум ЧСС во сне · '+metricValue(metric,sleepMinimum)+'. Отдельного замера пульса покоя нет.'),
+      settings&&text('Пульс покоя в настройках TrainingPeaks · '+metricValue('restHr',settings.metrics.restHr)+' · '+fullDate(settings.day)),
       candidate!=null&&text('Предварительная оценка · '+metricValue(metric,candidate)+'. Требует проверки.'),
       ...captions.map(note=>text(note)),
       entry&&button('Открыть запись показателя',()=>openEntry(c,entry.id,metric),'subtle'),

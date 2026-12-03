@@ -561,32 +561,43 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     });
   }
 
-  function receiveReimbursement(entry) {
+  function receiveReimbursement(clientId, person) {
     modal('Получено возмещение',form=>{
       const day = dateInput();
-      day.min = entry.date;
-      append(form,text(clientName(entry.clientId)),line(entry.note,'',A.money(entry.amount,entry.currency)),field('Дата получения',day));
-      return async () => {
-        await commit(s=>A.setReimbursementStatus(s,entry.id,'paid',entry.status,recordedDate(day)));
-        message('Возмещение записано');
+      const currencies = currencyOptions.filter(([code])=>person.outstanding[code]>0);
+      const currency = inlineSelect(form.ownerDocument,currencies,currencies[0][0],'Валюта');
+      const amount=moneyInput(), balance=text('');
+      let expected=0;
+      const refresh = () => {
+        const atDate=A.reimbursementsByClient(state(),clientId,day.value).people.get(clientId)?.outstanding[currency.value]??0;
+        expected=Math.min(atDate,person.outstanding[currency.value]??0);
+        amount.value=expected?String(expected/100):'';
+        balance.textContent='К возмещению на эту дату '+A.money(expected,currency.value);
       };
-    },{saveLabel:'Отметить полученным'});
+      day.addEventListener('change',refresh);
+      currency.element.addEventListener('change',refresh);
+      refresh();
+      append(form,text(clientName(clientId)),field('Дата получения',day),currencies.length>1&&currency.field,
+        balance,field('Получено',amount),button('Скопировать список расходов',async()=>{
+          const parts=person.open.filter(item=>item.remaining).map(({entry,remaining})=>
+            formatDate(entry.date)+' · '+entry.note+' · '+A.money(remaining,entry.currency));
+          await navigator.clipboard.writeText([...parts,'Итого · '+totals(person.outstanding)].join('\n'));
+          message('Список скопирован');
+        },'subtle'));
+      return async () => {
+        const saved=await commit(s=>A.saveReimbursementReceipt(s,{clientId,date:recordedDate(day),currency:currency.value,
+          amount:A.amountMinor(amount.value),expected}));
+        message('Возмещение записано',false,{label:'Отменить',run:()=>commit(s=>A.voidReimbursementReceipt(s,saved.id))});
+      };
+    },{saveLabel:'Записать возмещение'});
   }
 
-  function reimbursementStatement(clientId, entries, outstanding) {
-    const parts = entries.map(entry=>formatDate(entry.date)+' · '+entry.note+' · '+A.money(entry.amount,entry.currency));
-    const statement = ['Расходы к возмещению · '+clientName(clientId),...parts,'Итого · '+totals(outstanding)].join('\n');
-    modal('Список к возмещению',form=>{
-      const summary = el('textarea');
-      summary.value = statement;
-      summary.readOnly = true;
-      summary.rows = Math.min(parts.length+3,9);
-      append(form,field('Разбивка расходов',summary));
-      return async () => {
-        await navigator.clipboard.writeText(statement);
-        message('Список скопирован');
-      };
-    },{saveLabel:'Скопировать'});
+  function reimbursementReceiptLine(entry) {
+    return line(entry.voided?'Возмещение отменено':'Получено возмещение',formatDate(entry.date),
+      A.money(entry.amount,entry.currency),entry.voided?null:()=>modal('Получено возмещение',form=>{
+        append(form,line(clientName(entry.clientId),formatDate(entry.date),A.money(entry.amount,entry.currency)));
+        return ()=>commit(s=>A.voidReimbursementReceipt(s,entry.id));
+      },{saveLabel:'Отменить запись',saveClass:'danger'}));
   }
 
   function reimbursementsPanel({manage=false,clientId,period}={}) {
@@ -597,17 +608,23 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const closed = [];
     const open = [];
     for (const [id,person] of sorted) {
-      const entries = person.entries.filter(entry=>entry.status==='open'||entry.status==='billed');
+      const entries = person.open.filter(item=>item.remaining>0);
       const past = person.entries.filter(entry=>(entry.status==='paid'||entry.status==='void')&&(!period||entry.statusOn.slice(0,7)===period));
+      const receipts = person.receipts.filter(entry=>!period||entry.date.slice(0,7)===period);
       if (entries.length) {
-        const children = [...entries.map(entry=>append(el('div',null,'stack'),entryLine(entry),
-          button('Отметить полученным',()=>receiveReimbursement(entry),'subtle account-move-date'))),
-          button('Список к возмещению',()=>reimbursementStatement(id,entries,person.outstanding),'subtle')];
+        const children = [...entries.map(({entry,remaining})=>line(entry.note,
+          [formatDate(entry.date),remaining<entry.amount&&'Остаток из '+A.money(entry.amount,entry.currency)].filter(Boolean).join(' · '),
+          A.money(remaining,entry.currency))),
+          button('Возместить',()=>receiveReimbursement(id,person),'subtle')];
         open.push(clientId ? append(el('div',null,'stack'),...children)
           : summaryFold(clientName(id)+' · '+totals(person.outstanding),'account-reimbursement-'+id,children));
       }
-      if (past.length) closed.push(clientId ? append(el('div',null,'stack'),...past.map(entryLine))
-        : summaryFold(clientName(id),'account-reimbursement-past-'+id,past.map(entryLine)));
+      if (receipts.length||past.length) {
+        const children=[...receipts.map(reimbursementReceiptLine),...past.map(entryLine)];
+        if(Object.keys(person.unallocated).length)children.push(text('Сумма без расхода · '+totals(person.unallocated)));
+        closed.push(clientId?append(el('div',null,'stack'),...children)
+          :summaryFold(clientName(id),'account-reimbursement-past-'+id,children));
+      }
     }
     return append(el('div',null,'stack'),
       manage&&button('+ Записать расход',clientId?()=>addReimbursement(clientId):reimbursementClientPicker,'primary'),
@@ -1377,30 +1394,26 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   function monthlyRegister() {
     const open = registerFilter === 'open';
     const scoped = open&&openScope==='monthly';
+    if(open)return openMonthlyRegister(scoped);
     const data = A.monthlyPaymentRegister(state(),month,today(),scoped?monthlyTariff:'all');
-    const dueNow = {};
     const rows = data.clients.flatMap(({client,status,charges})=>{
       if (registerFilter==='paid'&&status!=='paid') return [];
-      const shown = open ? charges.filter(item=>item.charge.remaining&&(!scoped||monthlyTiming==='all'||item.status===monthlyTiming)) : charges;
-      if (!shown.length) return [];
-      if (open) for (const {service,charge} of shown) dueNow[service.currency]=(dueNow[service.currency]??0)+charge.remaining;
-      const rowStatus = scoped&&monthlyTiming!=='all' ? monthlyTiming : status;
+      const rowStatus = status;
       const type = {paid:'paid',overdue:'overdue',due:'pending',upcoming:'pending'}[rowStatus];
       const detail = append(el('div',null,'account-register-detail'),
-        ...shown.map(({service,charge,status:payment})=>append(el('div',null,'stack'),line(serviceTitle(service),[
+        ...charges.map(({service,charge,status:payment})=>line(serviceTitle(service),[
           charge.coverageOnly ? 'Закрыто по сверке' : payment==='paid' ? charge.adjusted ? 'Закрыто с корректировкой' : 'Оплачено' : paymentLabels[payment],
           charge.lastPaidOn ? 'Оплата '+formatDate(charge.lastPaidOn) : 'Срок '+formatDate(charge.due)
         ].join(' · '),A.money(charge.remaining||service.rate,service.currency),charge.remaining ? ()=>editPayment({
           clientId:client.id,serviceId:service.id,period:month,suggested:charge.remaining,fromAccount:true
-        }) : null), charge.remaining>0&&button('Урегулировать долг',()=>editDebtAdjustment(service,{month},charge.remaining),
-          'subtle account-move-date'))),button('Открыть карточку',()=>openClient(client.id),'subtle'));
+        }) : null)),button('Открыть карточку',()=>openClient(client.id),'subtle'));
       const item = section('',`account-register-${month}-${client.id}`,[detail]);
       item.classList.add('account-register-row');
       append(item.firstElementChild,el('span',client.name),el('span',paymentLabels[rowStatus],'payment-indicator payment-'+type));
       return [item];
     });
-    const heading = (open ? 'Месячные за ' : 'Оплаты за ')+monthLabel(month);
-    return append(el('section',null,'stack'),open ? group(heading,line('Осталось получить','',totals(dueNow))) : group(heading,
+    const heading = 'Оплаты за '+monthLabel(month);
+    return append(el('section',null,'stack'),group(heading,
       line('Закрыли месяц', 'По месячным тарифам',data.paid+' из '+data.clients.length),
       line('План по тарифам','',totals(data.expected)),
       line('Закрыто за месяц','Оплаты, сверка и корректировки',totals(data.covered)),
@@ -1408,6 +1421,47 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       line('Осталось получить','По выбранному месяцу',totals(data.remaining),()=>{
         tab='payments';registerFilter='open';openScope='all';render();
       })),
+      append(el('div',null,'stack account-register'),...rows,...(!rows.length?[text('По этому фильтру записей нет')]:[])));
+  }
+
+  function chooseDebtPeriod(client,charges) {
+    const open=({service,month,charge})=>editDebtAdjustment(service,{month},charge.remaining);
+    if(charges.length===1)return open(charges[0]);
+    modal('Урегулировать долг',form=>{
+      append(form,text(client.name),...charges.map(item=>line(serviceTitle(item.service)+' · '+monthLabel(item.month),
+        'Срок '+formatDate(item.charge.due),A.money(item.charge.remaining,item.service.currency),()=>open(item))));
+    },{saveLabel:null});
+  }
+
+  function openMonthlyRegister(scoped) {
+    const data=A.openMonthlyPayments(state(),month,today(),scoped?monthlyTariff:'all');
+    const sums=items=>items.reduce((total,{service,charge})=>{
+      total[service.currency]=(total[service.currency]??0)+charge.remaining;
+      return total;
+    },{});
+    const selected=scoped?monthlyTiming:'all';
+    const matches=item=>selected==='all'||item.status===selected;
+    const visible=data.filter(({prior,charges})=>[...prior,...charges].some(matches));
+    const rows=visible.map(({client,prior,charges})=>{
+      const all=[...prior,...charges], overdue=all.filter(item=>item.status==='overdue');
+      const earlier=prior.length&&line('Предыдущие месяцы',prior.map(item=>monthLabel(item.month)).filter((m,i,months)=>months.indexOf(m)===i).join(' · '),
+        totals(sums(prior)));
+      const detail=append(el('div',null,'account-register-detail'),earlier,
+        ...charges.map(({service,charge,status,month:period})=>line(serviceTitle(service),
+          paymentLabels[status]+' · '+formatDate(charge.due),A.money(charge.remaining,service.currency),
+          ()=>editPayment({clientId:client.id,serviceId:service.id,period,suggested:charge.remaining,fromAccount:true}))),
+        row(button('Карточка',()=>openClient(client.id),'subtle'),button('Урегулировать',()=>chooseDebtPeriod(client,
+          [...all].sort((a,b)=>a.charge.due.localeCompare(b.charge.due))),'subtle')));
+      const item=section('',`account-register-${month}-${client.id}`,[detail]);
+      item.classList.add('account-register-row');
+      append(item.firstElementChild,el('span',client.name),el('span',overdue.length?'Долг '+totals(sums(overdue)):totals(sums(all)),
+        'payment-indicator payment-'+(overdue.length?'overdue':'pending')));
+      return item;
+    });
+    const shown=visible.flatMap(({prior,charges})=>[...prior,...charges].filter(matches));
+    return append(el('section',null,'stack'),group('Месячные за '+monthLabel(month),
+      line('Просрочено','С учётом предыдущих месяцев',totals(sums(shown.filter(item=>item.status==='overdue')))),
+      line('Осталось получить','Просроченные и предстоящие начисления',totals(sums(shown)))),
       append(el('div',null,'stack account-register'),...rows,...(!rows.length?[text('По этому фильтру записей нет')]:[])));
   }
 
