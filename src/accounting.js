@@ -1071,7 +1071,7 @@ export function movePaymentDay(state, serviceId, month, day, mode) {
   return saveService(state,{...service,paymentDays},serviceId);
 }
 
-function dueDate(service, month) {
+export function dueDate(service, month) {
   const last = new Date(month + '-01T12:00:00Z');
   last.setUTCMonth(last.getUTCMonth() + 1, 0);
   const day = String(Math.min(paymentDay(service,month), last.getUTCDate())).padStart(2, '0');
@@ -1218,6 +1218,27 @@ export function openMonthlyPayments(state,month,today=localDate(),tariff='all'){
   }
   return [...clients.values()].filter(({charges,prior})=>charges.length||prior.length)
     .sort((a,b)=>a.client.name.localeCompare(b.client.name,'ru'));
+}
+
+export function overdueMonthlyPayments(state,today=localDate()) {
+  return openMonthlyPayments(state,today.slice(0,7),today).flatMap(({prior,charges})=>
+    [...prior,...charges].filter(({charge})=>charge.due<today));
+}
+
+export function outstandingClientDebts(state,today=localDate()) {
+  const people=new Map(),totals={};
+  const add=(service,amount,kind,entry)=>{
+    const client=state.clients[service.clientId];
+    if(client?.role!=='Клиент'||client.mergedInto)return;
+    const person=people.get(client.id)??{client,monthly:[],personal:[],totals:{}};
+    person[kind].push(entry);
+    addTotal(person.totals,service.currency,amount);
+    addTotal(totals,service.currency,amount);
+    people.set(client.id,person);
+  };
+  for(const entry of overdueMonthlyPayments(state,today))add(entry.service,entry.charge.remaining,'monthly',entry);
+  for(const entry of personalReceivables(state,today))add(entry.service,entry.remaining,'personal',entry);
+  return {totals,people:[...people.values()].sort((a,b)=>a.client.name.localeCompare(b.client.name,'ru'))};
 }
 
 export function paidServicePeriodEnd(state, service, date = localDate(), today = localDate()) {

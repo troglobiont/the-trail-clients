@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as A from '../src/accounting.js';
-import { createClient, createTask, editClient, emptyState, exportState, mergeState, parseImport } from '../src/core.js';
+import { createClient, createTask, editClient, emptyState, exportState, keepClientActive, mergeState, parseImport, pauseActiveClient, pauseCandidates } from '../src/core.js';
 import { createStore } from '../src/store.js';
 import { beginCloudSync, cloudData, receiveCloudData } from '../src/cloud-state.js';
 
@@ -17,6 +17,34 @@ function payment(state, date, currency, amount, allocations) {
 }
 
 const credit = (service, month, part, credited = part) => ({ serviceId: service.id, month, part, credit: credited });
+
+test('pause review is manual and leaves prior debts outstanding without billing the paused period',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const tariff=enrollment(state,client,{startsOn:'2026-11-01'});
+  assert.equal(pauseCandidates(state,'2026-11-30').size,0);
+  const charges=pauseCandidates(state,'2026-12-01').get(client.id);
+  assert.equal(charges.length,1);
+  assert.equal(client.status,'Активный');
+  keepClientActive(state,client.id,charges.map(entry=>entry.key),'2026-12-01');
+  assert.equal(pauseCandidates(state,'2026-12-02').size,0);
+  assert.deepEqual(pauseCandidates(state,'2026-12-31').get(client.id).map(entry=>entry.month),['2026-12']);
+  pauseActiveClient(state,client.id,'2026-12-04',{kind:'open'},'2026-12-04');
+  assert.equal(client.status,'На паузе');
+  assert.equal(client.pause.tariffStarts[tariff.id],'2026-12-04');
+  assert.equal(A.monthlyCharge(state,A.accounting(state).services[tariff.id],'2026-12','2026-12-25'),null);
+  assert.deepEqual(A.outstandingClientDebts(state,'2026-12-25').totals,{RSD:800000});
+});
+
+test('the debt balance excludes an invoice due today and counts a separate currency independently',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const tariff=enrollment(state,client,{startsOn:'2026-11-01',day:4});
+  enrollment(state,client,{startsOn:'2026-11-01',day:4,kind:'online',block:'online',currency:'EUR',rate:8000});
+  payment(state,'2026-11-30','RSD',400000,[credit(tariff,'2026-11',400000)]);
+  const debts=A.outstandingClientDebts(state,'2026-12-04');
+  assert.deepEqual(debts.totals,{RSD:400000,EUR:8000});
+  assert.equal(debts.people.length,1);
+  assert.equal(debts.people[0].monthly.length,2);
+});
 
 test('one reimbursement covers several expenses and leaves a partial balance in its own currency',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');

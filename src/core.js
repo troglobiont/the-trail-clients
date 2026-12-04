@@ -1,5 +1,5 @@
 import { addDays, id, localDate, validDate } from './model-utils.js';
-import { activeService, clientServices, isAccountEvent, mergeAccounting, saveTariffPause, validateAccounting } from './accounting.js';
+import { activeService, clientServices, isAccountEvent, mergeAccounting, overdueMonthlyPayments, paidServicePeriodEnd, saveTariffPause, validateAccounting } from './accounting.js';
 import { nameKey, validateStoredLedger } from './ledger-import.js';
 import { validateCloudState } from './cloud-state.js';
 import { validateTrainingPeaksLoad } from './trainingpeaks-load.js';
@@ -20,6 +20,7 @@ export const SCHEMA=1;
 export const STATUSES=['Активный','На паузе','Завершил','Ожидает старта','Нужно уточнить'];
 export const PAUSE_KINDS={ planned:'С ориентиром', open:'Без срока' };
 export const PAUSE_GROUPS={ returning:'К возврату', unplanned:'Без плана возврата' };
+export const PAUSE_REVIEW_DAYS=7;
 export const BASES=['Beginners','Middle','Hard','Simple','Online','Gym','С нуля','Сейчас плана нет'];
 export const GOAL_STATUSES=['Желание клиента','Согласовано','Предложение тренера','Рабочая цель тренера'];
 export const TEMPLATES=['Привет! Как дела?','Привет! Как самочувствие?','Привет! Как прошла тренировка?'];
@@ -133,6 +134,47 @@ export function editClient(s,clientId,values,day=localDate()){
   const allowed=['name','role','status','format','currentFormat','group','personal','basis','level','context','rules','telegram','engagement','teamRole','pause','billingNote','coachId'];
   for(const k of allowed)if(k in values)c[k]=values[k];
   event(s,'client-edited',clientId,clientId);recordMovement(s,c,previous,day,previousPause);
+}
+
+export function pauseCandidates(s,today=localDate()) {
+  const cutoff=addDays(today,-PAUSE_REVIEW_DAYS),result=new Map();
+  const accepted=new Map();
+  for(const item of s.events)if(item.type==='pause-debt-reviewed'){
+    const keys=accepted.get(item.clientId)??new Set();
+    for(const key of item.charges??[])keys.add(key);
+    accepted.set(item.clientId,keys);
+  }
+  for(const entry of overdueMonthlyPayments(s,today)){
+    const clientId=entry.service.clientId,client=s.clients[clientId];
+    const key=entry.service.id+'/'+entry.month+'/'+entry.charge.due;
+    if(client?.status!=='Активный'||client.engagement==='occasional'||entry.charge.due>cutoff||accepted.get(clientId)?.has(key))continue;
+    if(!result.has(clientId))result.set(clientId,[]);
+    result.get(clientId).push({...entry,key});
+  }
+  return result;
+}
+
+export function keepClientActive(s,clientId,charges,today=localDate()) {
+  const current=pauseCandidates(s,today).get(clientId)??[];
+  if(!current.length||current.length!==charges.length||current.some(entry=>!charges.includes(entry.key))) {
+    throw Error('Список задолженностей изменился. Открой проверку заново.');
+  }
+  event(s,'pause-debt-reviewed',clientId,clientId,{day:today,charges});
+}
+
+export function pauseActiveClient(s,clientId,day,pause,today=localDate()) {
+  const client=s.clients[clientId];
+  if(client?.status!=='Активный'||client.role!=='Клиент'||client.mergedInto)throw Error('Клиент уже сменил статус. Открой карточку заново.');
+  if(!validDate(day)||day>today||pause.contactOn&&!validDate(pause.contactOn))throw Error('Проверь даты паузы.');
+  const tariffStarts={};
+  editClient(s,clientId,{status:'На паузе',pause:{...pause,tariffStarts}},day);
+  for(const service of clientServices(s,clientId)){
+    if(service.oneOff||!activeService(service,day)||service.endsOn&&service.endsOn<today)continue;
+    const from=service.kind==='personal'?day:paidServicePeriodEnd(s,service,day,today)||day;
+    if(service.pauses?.some(item=>!item.until||item.until>from)||service.endsOn&&service.endsOn<from)continue;
+    saveTariffPause(s,service.id,{from},today);
+    tariffStarts[service.id]=from;
+  }
 }
 
 export function pauseClientTariff(s, serviceId, from, today = localDate(), until = null) {

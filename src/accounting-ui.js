@@ -1,5 +1,5 @@
 import * as A from './accounting.js';
-import { addDays, localDate } from './model-utils.js';
+import { addDays, localDate, validDate } from './model-utils.js';
 import { changeImportedPayment, editableImportedPayment, importedPaymentOriginal, ledgerRows } from './ledger-import.js';
 import { teamMonthFinance } from './team.js';
 import { inlineSelect } from './inline-select.js';
@@ -19,12 +19,9 @@ const tariffOptions = Object.entries(A.TARIFF_LABELS).map(([key,label])=>[key,
 export function createAccountingUI({ state, el, append, button, row, field, input, select, text, section, modal, commit, render, formatDate, openClient, navigate, message, importLedger, searchClients, activateClient, pauseClientTariff, canManageTeam }) {
   let month = today().slice(0, 7);
   let tab = 'summary';
-  let receivablePlace = 'all';
   let operationFilter = 'all';
   let registerFilter = 'all';
   let openScope = 'all';
-  let monthlyTiming = 'all';
-  let monthlyTariff = 'all';
   let adminTariff = 'belgrade';
   let includeOtherTariffs = false;
   const operationBatches = new Map();
@@ -944,9 +941,67 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   }
 
   function resumeClient(client) {
+    if(client.status==='На паузе'&&canManageTeam())return resumePausedClient(client);
     const previous = A.clientServices(state(), client.id).filter(s=>!s.oneOff)
       .sort((a,b) => Number(isMonthly(b)) - Number(isMonthly(a)) || b.startsOn.localeCompare(a.startsOn));
     editService(client.id, previous[0] || client.priorTariff, { resume:true });
+  }
+
+  function resumePausedClient(client) {
+    const services=A.clientServices(state(),client.id).filter(service=>!service.oneOff&&(!service.endsOn||service.endsOn>=today()));
+    modal('Возобновить сотрудничество',form=>{
+      const date=dateInput(),tariffs=el('div',null,'stack');
+      const choices=services.map(service=>{
+        const restore=input('checkbox');
+        const belongs=Object.hasOwn(client.pause?.tariffStarts??{},service.id);
+        const selection=append(el('label',null,'checkbox'),restore,el('span','Возобновить '+serviceTitle(service)));
+        const mode=inlineSelect(form.ownerDocument,[['same','Оставить прежний'],['change','Установить новый']],'same','День оплаты');
+        const day=numberInput(1,1,31),previous=text('');
+        const fieldDay=field('Новый день месяца',day);
+        const block=append(el('div',null,'stack'),el('strong',serviceTitle(service)),selection,
+          isMonthly(service)&&append(el('div',null,'stack'),previous,mode.field,fieldDay));
+        const sync=()=>{
+          const period=date.value.slice(0,7);
+          if(!validDate(date.value))return;
+          const paused=Boolean(A.servicePause(service,date.value));
+          selection.hidden=!paused;
+          const oldDay=A.paymentDay(service,period);
+          const oldDate=A.dueDate(service,period);
+          previous.textContent='Прежний день оплаты · '+oldDay+'-е число. Ближайший срок по прежнему графику · '+
+            formatDate(oldDate<date.value?A.dueDate(service,A.nextMonth(period)):oldDate);
+          mode.field.hidden=paused&&!restore.checked;
+          fieldDay.hidden=mode.field.hidden||mode.value!=='change';
+        };
+        restore.checked=belongs||!client.pause?.tariffStarts&&services.length===1;
+        day.value=String(A.paymentDay(service,date.value.slice(0,7))??1);
+        mode.element.addEventListener('change',sync);restore.addEventListener('change',sync);date.addEventListener('change',sync);
+        tariffs.append(block);sync();
+        return {service,restore,mode,day};
+      });
+      append(form,text(client.name,'account-form-client'),field('Возобновить с',date),tariffs,
+        text('Оплаты и долги за прошлые периоды останутся в истории.'));
+      return ()=>commit(s=>{
+        const from=recordedDate(date),current=s.clients[client.id];
+        if(!validDate(from)||from>today())throw Error('Укажи сегодняшнюю или прошедшую дату возобновления');
+        if(current?.status!=='На паузе')throw Error('Статус изменился. Открой карточку заново');
+        const existing=A.monthlyPaymentRegister(s,from.slice(0,7),today()).clients.find(entry=>entry.client.id===client.id)?.charges??[];
+        for(const choice of choices){
+          const service=A.accounting(s).services[choice.service.id];
+          if(!service||service.clientId!==client.id||service.endsOn&&service.endsOn<from)continue;
+          const pause=A.servicePause(service,from),owned=current.pause?.tariffStarts?.[service.id];
+          if(pause&&choice.restore.checked)A.restoreService(s,service.id,from);
+          else if(owned&&owned>from)A.saveService(s,{...service,pauses:service.pauses.filter(item=>item.from!==owned)},service.id);
+          if(isMonthly(service)&&(!pause||choice.restore.checked)&&choice.mode.value==='change'){
+            const period=(service.startsOn>from?service.startsOn:from).slice(0,7);
+            const day=Number(choice.day.value);
+            const earlierCharge=period===from.slice(0,7)&&existing.some(entry=>entry.service.id===service.id&&entry.charge.due<from);
+            const effective=earlierCharge?A.nextMonth(period):period;
+            A.movePaymentDay(s,service.id,effective,day,'from');
+          }
+        }
+        activateClient(s,client.id,from);
+      });
+    },{saveLabel:'Возобновить'});
   }
 
   function choices(clientId, onlyPersonal = false) {
@@ -1245,7 +1300,13 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
 
   function todoItems(days,{clientId,reminderDays}={}) {
     const date = today();
-    return A.paymentReminders(state(),date,days??reminderDays).filter(({due,service})=>(!clientId||service.clientId===clientId)
+    const monthly=entry=>({service:entry.service,month:entry.month,...entry.charge});
+    const entries=days<0?A.overdueMonthlyPayments(state(),date).map(monthly):[
+      ...A.openMonthlyPayments(state(),date.slice(0,7),date).flatMap(({client,charges})=>client.status==='Активный'
+        ?charges.filter(({charge})=>charge.due===date).map(monthly):[]),
+      ...days===0?[]:A.paymentReminders(state(),date,days??reminderDays).filter(entry=>entry.due!==date)
+    ];
+    return entries.filter(({due,service})=>(!clientId||service.clientId===clientId)
       &&(days===undefined||days<0||due>=date))
       .map(({service,month:period,due,remaining})=>({
       name:clientName(service.clientId), title:'Оплата · '+serviceTitle(service),
@@ -1368,7 +1429,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       for (const [currency,amount] of Object.entries(amounts)) advertising[currency]=(advertising[currency]??0)+amount;
     }
     const source = sourceSummary(summary);
-    return [metrics,byDirection,personal,group('Расходы и остаток',
+    const debt=A.outstandingClientDebts(state(),today());
+    return [metrics,line('Накопленный долг',`Клиентов: ${debt.people.length}`,totals(debt.totals),showDebts),byDirection,personal,group('Расходы и остаток',
       line('Фактические расходы','',totals(summary.expenses)),
       summaryFold('Реклама · '+(ads.length?totals(advertising):A.money(0,'RSD')),'account-ads',[
         ...ads.map(monthOperationLine),button('+ Расход на рекламу',()=>editExpense(undefined,true,'Реклама'),'subtle')
@@ -1401,32 +1463,27 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   }
 
   function paymentsPage() {
+    if(registerFilter==='debt')return [button('← К открытым оплатам',()=>{registerFilter='open';render();},'back subtle'),debtsPage()];
     const controls = tariffButtons([['all','Все за месяц'],['open','Открытые'],['paid','Закрытые']],registerFilter,value=>{
       registerFilter=value;render();return value;
     },'Состояние оплаты');
     controls.classList.add('account-filter-three','account-payment-tabs');
-    if (registerFilter!=='open') return [controls,monthlyRegister()];
-    const scopes = tariffButtons([['all','Все'],['monthly','Месячные'],['personal','Персональные']],openScope,value=>{
-      openScope=value;render();return value;
+    const debtButton=button('Накопленный долг',showDebts,'subtle');
+    if (registerFilter!=='open') return [controls,debtButton,monthlyRegister()];
+    const scopes = tariffButtons([['monthly','Месячные'],['Зал','Зал'],['Улица','Улица']],openScope,value=>{
+      openScope=openScope===value?'all':value;render();return openScope;
     },'Вид оплаты');
     scopes.classList.add('account-filter-three');
-    const filterPanel=append(el('div',null,'account-payment-filter'),text('Открытые оплаты'),scopes);
+    const filterPanel=append(el('div',null,'account-payment-filter'),scopes);
     const header=append(el('div',null,'account-payment-controls'),controls,filterPanel);
-    if (openScope==='personal') return [header,receivablesPage(true)];
-    if (openScope==='all') return [header,monthlyRegister(),receivablesPage(false)];
-    const timing = tariffButtons([['all','Все сроки'],['overdue','Просрочено'],['due','К оплате'],['upcoming','Срок впереди']],
-      monthlyTiming,value=>{monthlyTiming=value;render();return value;},'Срок месячной оплаты');
-    const tariff = select([['all','Все месячные тарифы'],...Object.entries(A.TARIFF_LABELS).filter(([key])=>!key.startsWith('personal-'))],monthlyTariff);
-    tariff.addEventListener('change',()=>{monthlyTariff=tariff.value;render();});
-    filterPanel.append(timing,field('Тариф',tariff));
-    return [header,monthlyRegister()];
+    if (openScope==='all') return [header,debtButton,monthlyRegister(),receivablesPage()];
+    return [header,debtButton,openScope==='monthly'?monthlyRegister():receivablesPage(openScope)];
   }
 
   function monthlyRegister() {
     const open = registerFilter === 'open';
-    const scoped = open&&openScope==='monthly';
-    if(open)return openMonthlyRegister(scoped);
-    const data = A.monthlyPaymentRegister(state(),month,today(),scoped?monthlyTariff:'all');
+    if(open)return openMonthlyRegister();
+    const data = A.monthlyPaymentRegister(state(),month,today());
     const rows = data.clients.flatMap(({client,status,charges})=>{
       if (registerFilter==='paid'&&status!=='paid') return [];
       const rowStatus = status;
@@ -1464,22 +1521,19 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:null});
   }
 
-  function openMonthlyRegister(scoped) {
-    const data=A.openMonthlyPayments(state(),month,today(),scoped?monthlyTariff:'all');
+  function openMonthlyRegister() {
+    const data=A.openMonthlyPayments(state(),month,today());
     const sums=items=>items.reduce((total,{service,charge})=>{
       total[service.currency]=(total[service.currency]??0)+charge.remaining;
       return total;
     },{});
-    const selected=scoped?monthlyTiming:'all';
-    const matches=item=>selected==='all'||item.status===selected;
-    const visible=data.filter(({prior,charges})=>[...prior,...charges].some(matches));
-    const rows=visible.map(({client,prior,charges})=>{
-      const all=[...prior,...charges], overdue=all.filter(item=>item.status==='overdue');
+    const rows=data.map(({client,prior,charges})=>{
+      const all=[...prior,...charges], overdue=all.filter(item=>item.charge.due<today());
       const earlier=prior.length&&line('Предыдущие месяцы',prior.map(item=>monthLabel(item.month)).filter((m,i,months)=>months.indexOf(m)===i).join(' · '),
         totals(sums(prior)));
       const detail=append(el('div',null,'account-register-detail'),earlier,
         ...charges.map(({service,charge,status,month:period})=>line(serviceTitle(service),
-          paymentLabels[status]+' · '+formatDate(charge.due),A.money(charge.remaining,service.currency),
+          paymentLabels[charge.due<today()?'overdue':status]+' · '+formatDate(charge.due),A.money(charge.remaining,service.currency),
           ()=>editPayment({clientId:client.id,serviceId:service.id,period,suggested:charge.remaining,fromAccount:true}))),
         row(button('Карточка',()=>openClient(client.id),'subtle'),button('Урегулировать',()=>chooseDebtPeriod(client,
           [...all].sort((a,b)=>a.charge.due.localeCompare(b.charge.due))),'subtle')));
@@ -1489,11 +1543,32 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         'payment-indicator payment-'+(overdue.length?'overdue':'pending')));
       return item;
     });
-    const shown=visible.flatMap(({prior,charges})=>[...prior,...charges].filter(matches));
+    const shown=data.flatMap(({prior,charges})=>[...prior,...charges]);
     return append(el('section',null,'stack'),group('Месячные за '+monthLabel(month),
-      line('Просрочено','С учётом предыдущих месяцев',totals(sums(shown.filter(item=>item.status==='overdue')))),
+      line('Прошёл срок','С учётом предыдущих месяцев',totals(sums(shown.filter(item=>item.charge.due<today())))),
       line('Осталось получить','Просроченные и предстоящие начисления',totals(sums(shown)))),
       append(el('div',null,'stack account-register'),...rows,...(!rows.length?[text('По этому фильтру записей нет')]:[])));
+  }
+
+  function showDebts() {
+    tab='payments';registerFilter='debt';render();
+  }
+
+  function debtsPage() {
+    const date=today(),{people,totals:balances}=A.outstandingClientDebts(state(),date);
+    return append(el('section',null,'stack'),group('Накопленный долг',
+      line('На '+formatDate(date),`Клиентов: ${people.length}`,totals(balances))),
+      ...people.map(({client,monthly,personal,totals:balance})=>{
+        const item=section('',`account-debt-${client.id}`,[
+          ...monthly.map(({service,month:period,charge})=>line(serviceTitle(service)+' · '+monthLabel(period),
+            'Срок '+formatDate(charge.due),A.money(charge.remaining,service.currency),
+            ()=>editPayment({clientId:client.id,serviceId:service.id,period,suggested:charge.remaining}))),
+          monthly.length>0&&button('Урегулировать месячный долг',()=>chooseDebtPeriod(client,monthly),'subtle'),
+          ...personal.map(receivableDetails),button('Карточка',()=>openClient(client.id),'subtle')]);
+        item.classList.add('account-register-row');
+        append(item.firstElementChild,el('span',client.name),el('span',totals(balance),'payment-indicator payment-overdue'));
+        return item;
+      }),!people.length&&text('Долгов на сегодня нет.'));
   }
 
   function movement() {
@@ -1515,20 +1590,13 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       button('Принять оплату',() => editPayment({clientId:service.clientId,serviceId:service.id,suggested:remaining}),'primary'));
   }
 
-  function receivablesPage(scoped) {
+  function receivablesPage(place) {
     const entries = A.personalReceivables(state(),today());
-    const places = append(el('div',null,'row catalog-quick'), ...[['all','Все'],['Зал','Зал'],['Улица','Улица']].map(([key,label]) => {
-      const control = button(label,()=>{receivablePlace=key;render();});
-      control.setAttribute('aria-pressed',String(receivablePlace === key));
-      return control;
-    }));
-    places.setAttribute('role','group');
-    places.setAttribute('aria-label','Место по тарифу');
     const clients = new Map();
     const total = {};
     for (const entry of entries) {
       const {clientId,currency} = entry.service;
-      const unpaid = scoped&&receivablePlace!=='all' ? entry.unpaid.filter(({session})=>session.place===receivablePlace) : entry.unpaid;
+      const unpaid = place ? entry.unpaid.filter(({session})=>session.place===place) : entry.unpaid;
       if (!unpaid.length) continue;
       const remaining = unpaid.reduce((sum,item)=>sum+item.remaining,0);
       const item = {...entry,unpaid,remaining};
@@ -1541,7 +1609,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const list = [...clients].map(([clientId,{items,sums}]) => summaryFold(clientName(clientId) + ' · ' + totals(sums),
       'account-receivable-'+clientId,[...items.map(receivableDetails),button('Открыть карточку',()=>openClient(clientId),'subtle')]));
     return append(el('section',null,'stack'),el('h2','Персональные к получению на сегодня'),
-      text('Проведено, не оплачено'),scoped&&places,
+      text('Проведено, не оплачено'),
       clients.size ? line('Всего к получению','',totals(total)) : text('Неоплаченных занятий нет'),...list);
   }
 

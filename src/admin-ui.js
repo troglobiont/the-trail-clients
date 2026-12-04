@@ -11,7 +11,7 @@ const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'nume
 export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesPanel}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
-  function page({athlete=false,person}={}){
+  function page({athlete=false,person,pausedBenefits=false}={}){
     const canManageTeam=ui.role==='superadmin';
     const members=teamMembers(state(),{includeHidden:canManageTeam});
     const list=el('div',null,'team-list');
@@ -24,7 +24,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     }
     if(!members.length)list.append(text('Команда пока не добавлена.'));
     const team=section('Команда','admin-team',[canManageTeam&&row(button('+ Добавить тренера',addCoach,'subtle')),list]);
-    const partners=section('Партнёры','admin-partners',[partnersUI.page({embedded:true,readOnly:athlete})]);
+    const partners=section('Партнёры','admin-partners',[pausedBenefits?text('Партнёрские преимущества на паузе.'):partnersUI.page({embedded:true,readOnly:athlete})]);
     const tariffs=hasFinance(ui.role)&&section('Тарифы','admin-tariffs',[tariffsPanel()]);
     const venues=(canManageTeam||ui.role==='coach')&&section('Места тренировок','admin-training-venues',[venuesPanel()]);
     return append(el('div',null,'stack-lg admin-page'),el('h1',athlete?'Ещё':'Админ'),

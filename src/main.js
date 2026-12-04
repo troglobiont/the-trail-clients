@@ -1,6 +1,6 @@
 import * as C from './core.js';
 import { assistantKind, mentionsCompletedSession, suggestAssistantClients } from './assistant.js';
-import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentStatuses, clientServices, isAccountEvent, matchingTariffClients, serviceBalance, tariffLabel } from './accounting.js';
+import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentStatuses, clientServices, isAccountEvent, matchingTariffClients, money as accountingMoney, serviceBalance, tariffLabel } from './accounting.js';
 import {createStore,browserAdapter} from './store.js';
 import {createUpdater} from './updates.js';
 import {currentServiceOrigin,parseConnection} from './connection.js';
@@ -32,12 +32,12 @@ import {createSportLogUI} from './sport-log-ui.js';
 import {inlineSelect} from './inline-select.js';
 import {goalProposal} from './goal-record.js';
 import {garminSnapshot,mergeGarminSnapshot} from './garmin-data.js';
-import {assignedCoach,coachContact,hasFinance,isAthlete,isOwnerPerson,isPaymentText,OWNER_COACH,previewAthlete,
+import {assignedCoach,athleteBenefitsPaused,coachContact,hasFinance,isAthlete,isOwnerPerson,isPaymentText,OWNER_COACH,previewAthlete,
   previewAthletes,previewCoaches,previewRoute,previewTaskVisible,previewTrainingVisible,sportProfilesVisible,ROLES} from './role-preview.js';
 const VERSION=__APP_VERSION__;
 const root=document.getElementById('app'),notice=document.getElementById('notice'),dialog=document.getElementById('editor');
 let store,updater,cloud,cloudReady,noticeTimer,draftTimer,localSaves=0,localSaveError=false,headerBound=false;
-const catalogViews = { active:'Клиенты', occasional:'Разовые', paused:'На паузе', archive:'Архив', team:'Команда', pending:'До старта' };
+const catalogViews = { active:'Клиенты', occasional:'Разовые', paused:'На паузе', archive:'Архив', team:'Команда', pending:'До старта', candidates:'Кандидаты на паузу' };
 const planBasisLabel = basis => basis === 'С нуля' ? 'Вне когорты' : basis;
 const planBasisOptions = C.BASES.map(basis=>[basis,planBasisLabel(basis)]);
 const CATALOG_PAGE_SIZE = 12;
@@ -430,6 +430,24 @@ function pauseEditor(client) {
   return {element,values};
 }
 
+function openClientPause(client,charges) {
+  if(ui.role!=='superadmin')return;
+  modal('Поставить на паузу',form=>{
+    const day=input('date',C.localDate());day.max=C.localDate();
+    const pause=pauseEditor({pause:{returning:true}});
+    append(form,text(client.name,'account-form-client'),field('Пауза с',day),pause.element,
+      text('Начисления за время паузы пропускаются. Уже возникшие долги остаются к оплате.'),
+      text('В режиме спортсмена доступы к плану, прогрессу и партнёрам приостанавливаются.'));
+    return ()=>commit(s=>{
+      if(charges){
+        const current=C.pauseCandidates(s).get(client.id)??[];
+        if(current.length!==charges.length||current.some(entry=>!charges.includes(entry.key)))throw Error('Список задолженностей изменился. Открой проверку заново.');
+      }
+      C.pauseActiveClient(s,client.id,day.value,pause.values());
+    });
+  },{saveLabel:'На паузу'});
+}
+
 function editClient(clientId=null,initialRole='Клиент') {
   const c = clientId ? state().clients[clientId] : null;
   const canManageTeam=ui.role==='superadmin';
@@ -489,7 +507,7 @@ function editClient(clientId=null,initialRole='Клиент') {
         status:isClient ? actualStatus() : 'Тренер', currentFormat:controls.currentFormat.value || null,
         engagement:isClient && status.value === 'occasional' ? 'occasional' : null,
         coachId:isClient&&coach.value!==OWNER_COACH?coach.value:null,
-        pause:!pauseFields.hidden ? pause.values() : null
+        pause:!pauseFields.hidden ? {...c?.pause,...pause.values()} : null
       };
       if (!values.name) throw Error('Введи имя');
       if (profileEditor) values.profile = profileEditor.values();
@@ -584,6 +602,11 @@ function renderCatalog(scope) {
   const searchField = append(el('div',null,'catalog-search'),search,clear);
   page.append(scope === 'active' ? activeCatalogFilters(searchField) : searchField);
   if (scope === 'paused') page.append(pauseFilters());
+  if(scope==='active'&&ui.role==='superadmin'){
+    const count=C.pauseCandidates(state()).size;
+    page.append(button('Кандидаты на паузу'+(count?' · '+count:''),()=>navigate('#clients/candidates'),'subtle'));
+  }
+  if(scope==='candidates')page.append(text(`Неоплаченный абонемент от ${C.PAUSE_REVIEW_DAYS} дней после срока. Решение принимает суперадмин.`));
   const list = el('div',null,'client-directory');
   list.id = 'client-tiles';
   page.append(list);
@@ -733,9 +756,10 @@ function renderCatalogResults() {
   const tariffs = hasFinance(ui.role)&&scope === 'active' ? matchingTariffClients(state(),ui.filters) : null;
   const payment = hasFinance(ui.role)&&scope === 'active' && ui.filters.paymentStatus !== 'all' ? clientPaymentStatuses(state()) : null;
   const canManageTeam=ui.role==='superadmin';
-  const clients = C.filterClients(state(),{ ...ui.filters,section:scope==='team'?null:scope,pauseGroup:ui.pauseFilter })
+  const candidates=scope==='candidates'&&canManageTeam?C.pauseCandidates(state()):null;
+  const clients = C.filterClients(state(),{ ...ui.filters,section:scope==='team'?null:scope==='candidates'?'active':scope,pauseGroup:ui.pauseFilter })
     .filter(c=>(scope!=='team'||isTeamMember(c)&&(canManageTeam||sharesTeamProfile(c)))
-      &&(!tariffs || tariffs.has(c.id)) && (!payment || payment.get(c.id) === ui.filters.paymentStatus));
+      &&(scope!=='candidates'||candidates?.has(c.id))&&(!tariffs || tariffs.has(c.id)) && (!payment || payment.get(c.id) === ui.filters.paymentStatus));
   const byContact=scope==='active'&&ui.contactOrder;
   const activities = byContact ? new Map(clients.map(client=>[client.id,pingActivity(client)])) : null;
   if (activities) clients.sort((a,b)=>(activities.get(a.id)?.time ?? Number.MIN_SAFE_INTEGER) -
@@ -751,6 +775,15 @@ function renderCatalogResults() {
     const item = readOnlyTeam?el('div',c.name,'client-directory-item'):button(c.name,()=>openClient(c.id),'client-directory-item');
     if(!readOnlyTeam)item.setAttribute('aria-label','Открыть клиента: '+c.name);
     const category = C.clientSection(c);
+    if(candidates){
+      const charges=candidates.get(c.id);
+      const amounts=new Map();
+      for(const {service,charge} of charges)amounts.set(service.currency,(amounts.get(service.currency)??0)+charge.remaining);
+      item.append(text([...amounts].map(([currency,amount])=>accountingMoney(amount,currency)).join(' · ')));
+      list.append(append(el('div',null,'stack pause-candidate'),item,row(button('На паузу',()=>openClientPause(c,charges.map(entry=>entry.key)),'subtle'),
+        button('Оставить активным',()=>commit(s=>C.keepClientActive(s,c.id,charges.map(entry=>entry.key))),'subtle'))));
+      continue;
+    }
     const activity = activities?.get(c.id);
     const pingDetail = activity ? `${activity.kind === 'telegram-opened' ? 'Чат открыт' : 'Контакт'} ${formatDate(activity.at)} ${C.localDate(new Date(activity.time)).slice(0,4)}`
       : 'Контакт не записан';
@@ -771,7 +804,12 @@ function renderCatalogResults() {
 }
 function emptyDatabase(){return append(el('div',null,'empty'),el('h2','Твоя клиентская база'),el('p','Импортируй подготовленный файл или добавь первого клиента. База хранится на этом устройстве.'),row(button('Импортировать базу',()=>importDatabase(),'primary'),button('Добавить клиента',()=>editClient())));}
 function taskStateLabel(t){if(!t.needsReply)return 'Моё действие';if(t.phase==='todo')return 'Нужно написать клиенту';return (t.checkOn<=C.localDate()?'Проверить переписку':'Жду ответа клиента')+' · '+formatDate(t.checkOn);}
-function todoPeriods(label,selected,options,onChange){
+function markUnread(control,hint){
+  control.classList.add('filter-unread');
+  control.setAttribute('aria-label',(control.getAttribute('aria-label')||control.textContent)+' · '+hint);
+}
+
+function todoPeriods(label,selected,options,onChange,unread){
   const periods=el('div',null,'row catalog-quick todo-periods');
   periods.setAttribute('role','group');
   periods.setAttribute('aria-label',label);
@@ -779,6 +817,7 @@ function todoPeriods(label,selected,options,onChange){
     const control=button(caption,()=>{onChange(value);render();});
     if(hint)control.title=hint;
     control.setAttribute('aria-pressed',String(value===selected));
+    if(unread?.value===value)markUnread(control,unread.hint);
     periods.append(control);
   }
   return periods;
@@ -857,6 +896,10 @@ function renderTodo(filter='all'){
     name:client.name,due:day,birthday:true,next:scope==='other'?catalogViews[C.clientSection(client)]:'',
     open:athlete?()=>navigate('#profile'):()=>editBirthdayGreeting(client,day)
   }));
+  const dueToday=payments(0),debts=payments(-1);
+  const birthdaysToday=[...birthdayEntries(0,'active'),...birthdayEntries(0,'other')];
+  const birthdayFrom=C.addDays(today,-7);
+  const missedBirthdays=birthdayEntries(6,'active',birthdayFrom).length+ birthdayEntries(6,'other',birthdayFrom).length;
   const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>({
     name:state().clients[t.clientId].name,title:t.title,due:C.taskDate(t),
     next:athlete?'От тренера':taskStateLabel(t),reply:!athlete&&t.needsReply,warning:!athlete&&C.taskWarning(t),open:()=>openClient(t.clientId,'task',t.id)
@@ -871,6 +914,8 @@ function renderTodo(filter='all'){
     if(value==='reimbursements'&&!hasFinance(ui.role))continue;
     const b=button(label,()=>navigate(value==='all'?'#todo':'#todo/'+value));
     if(value==='birthdays')b.setAttribute('aria-label','ДР · Дни рождения');
+    if(value==='payments'&&(dueToday.length||filter!==value&&debts.length))markUnread(b,dueToday.length?'Есть оплаты сегодня':'Есть долги');
+    if(value==='birthdays'&&(birthdaysToday.length||filter!==value&&missedBirthdays))markUnread(b,birthdaysToday.length?'День рождения сегодня':'Есть пропущенные поздравления');
     b.setAttribute('aria-pressed',String(filter===value));filters.append(b);
   }
   const filterPanel=append(el('div',null,'todo-filter-panel'),filters);
@@ -895,7 +940,8 @@ function renderTodo(filter='all'){
     const others=birthdayEntries(past?6:days,'other',from);
     if(past){entries.reverse();others.reverse();}
     const empty=past?'За последние 7 дней все поздравления отмечены.':'Нет дней рождения на ближайшие '+days+' дней.';
-    filterPanel.append(todoPeriods('Период дней рождения',days,[[7,'7 дней'],[30,'30 дней'],[-7,'Прошли','Дни рождения за последние 7 дней без поздравления']],value=>{ui.birthdayPeriod=value;}));
+    filterPanel.append(todoPeriods('Период дней рождения',days,[[7,'7 дней'],[30,'30 дней'],[-7,'Прошли','Дни рождения за последние 7 дней без поздравления']],value=>{ui.birthdayPeriod=value;},
+      missedBirthdays?{value:-7,hint:'Есть пропущенные поздравления'}:null));
     const own=athlete?[...entries,...others]:entries;
     append(page,own.length?todoTiles(own,today):text(empty),
       !athlete&&section('Другие категории'+(others.length?' · '+others.length:''),'birthday-other',[
@@ -907,10 +953,10 @@ function renderTodo(filter='all'){
   const reviewQueue=reviews.length&&append(el('section',null,'stack'),el('h2','Сверка наличных'),todoTiles(reviews,today));
   if(filter==='payments'){
     const period=athlete?ui.athletePaymentPeriod??7:ui.paymentPeriod;
-    const entries=payments(period);
+    const entries=period<0?debts:payments(period);
     filterPanel.append(todoPeriods('Период оплаты',period,[[7,'7 дней'],[30,'30 дней'],[-1,'Долги','Неоплаченные счета с прошедшим сроком']],value=>{
       if(athlete)ui.athletePaymentPeriod=value;else ui.paymentPeriod=value;
-    }));
+    },debts.length?{value:-1,hint:'Есть долги'}:null));
     return append(page,reviewQueue,entries.length?todoTiles(entries,today):text(period<0?'Просроченных оплат нет.':'Нет предстоящих оплат на ближайшие '+period+' дней.'));
   }
   const period=ui.taskPeriod;
@@ -920,12 +966,10 @@ function renderTodo(filter='all'){
   const telegram=(athlete?[]:telegramReminders(state())).map(({client,day})=>({
     name:client.name,title:'Давно не открывал переписку',due:day,next:'Проверить Telegram',reminder:true,open:()=>openClient(client.id,'telegram')
   }));
-  const birthdays=period===-1?birthdayEntries(6,'active',C.addDays(today,-7)):birthdayEntries(period??14,'active');
   const partnerEntries=(athlete?[]:partnerTasks(state())).filter(task=>!coach||!isPaymentText(task.title)).map(task=>({name:state().partners[task.partnerId].name,title:task.title,due:task.due,partner:true,
     next:'Задача партнёра',open:()=>navigate('#partners/'+task.partnerId+'/task/'+task.id)}));
-  const entries=todoPeriodEntries([...tasks,...partnerEntries,...payments(period??undefined),...birthdays,...telegram],period,today)
+  const entries=todoPeriodEntries([...tasks,...partnerEntries,...dueToday,...birthdaysToday,...telegram],period,today)
     .sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
-  if(reviewQueue)page.append(reviewQueue);
   page.append(entries.length?todoTiles(entries,today):text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
   return page;
@@ -1061,7 +1105,7 @@ function pauseDetails(client) {
         return ()=>commit(s=>{
           const current = s.clients[client.id];
           if (C.clientSection(current)!=='paused') throw Error('Статус клиента изменился. Открой карточку заново');
-          C.editClient(s,client.id,{pause:pause.values()});
+          C.editClient(s,client.id,{pause:{...current.pause,...pause.values()}});
         });
       }),'subtle')));
 }
@@ -1198,6 +1242,7 @@ function athleteCoachPage(client){
 }
 function athleteToday(client){
   const today=C.localDate(),start=athleteWeekStart(today);
+  const paused=athleteBenefitsPaused(client);
   const dayFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:C.TIMEZONE,weekday:'long',day:'numeric',month:'long'});
   const workouts=el('section',null,'stack'),page=append(el('div',null,'stack-lg'),
     append(el('header',null,'stack'),el('h1','Сегодня'),text(dayFormat.format(new Date(today+'T12:00:00Z')))),workouts);
@@ -1221,15 +1266,15 @@ function athleteToday(client){
       ...[stale&&planned.length&&text('Часть расписания может быть устаревшей.'),
         athleteLink('Календарь',null,'#calendar')].filter(Boolean));
   }
-  void showWorkouts().catch(()=>{status.textContent='Не удалось загрузить календарь.';});
+  if(paused)status.textContent='Тренировочный план и прогресс на паузе.';
+  else void showWorkouts().catch(()=>{status.textContent='Не удалось загрузить календарь.';});
   const tasks=C.clientTasks(state(),client.id).filter(visibleTask).filter(t=>!t.due||t.due<=today);
-  const payments=accountingUI.todoItems(undefined,{clientId:client.id,reminderDays:paymentReminderDays(paymentReminderKey(client))})
-    .sort((a,b)=>a.due.localeCompare(b.due));
+  const payments=accountingUI.todoItems(0,{clientId:client.id});
   if(tasks.length)page.append(section('Задачи от тренера · '+tasks.length,client.id+'-today-tasks',tasks.map(task)));
   const answered=C.athleteQuestions(state(),client.id).find(({task})=>task.coachAnswer)?.task.coachAnswer;
   if(answered)page.append(athleteLink('Ответ тренера',formatDate(answered.at,true),'#coach'));
   for(const item of payments.slice(0,1))page.append(athleteLink(item.title,formatDate(item.due)+' · '+item.next,'#account'));
-  return append(page,athleteLink('Прогресс','Нагрузка, восстановление и тренировочные данные','#progress'));
+  return append(page,!paused&&athleteLink('Прогресс','Нагрузка, восстановление и тренировочные данные','#progress'));
 }
 function athleteProfile(client){
   return append(el('div',null,'stack-lg'),
@@ -1276,7 +1321,9 @@ function renderClient(clientId,targetType,targetId){
   page.append(button(backLabel,()=>navigate(ui.returnTo),'back subtle'));
   const header=el('header',null,'stack client-header');
   append(header,append(el('div',null,'page-title'),el('h1',c.name),hasFinance(ui.role)&&button('Изменить',()=>editClient(c.id),'subtle')),chips(c),
-    text(contactSummary(c)));
+    text(contactSummary(c)),ui.role==='superadmin'&&c.role==='Клиент'&&c.status==='Активный'&&
+      button('Поставить на паузу',()=>openClientPause(c),'subtle'),
+    ui.role==='superadmin'&&c.status==='На паузе'&&el('span','Доступы на паузе','chip'));
   const followUp=hasFinance(ui.role)&&pauseDetails(c);
   append(page,header,followUp);
   const sport=hasAthleteCard(c);
@@ -1962,6 +2009,7 @@ function render(){
   applyAppearance();renderRoleSwitch();
   const raw=location.hash||'#todo';
   const athlete=isAthlete(ui.role),person=athlete?ownAthlete():null;
+  const pausedBenefits=athlete&&athleteBenefitsPaused(person);
   const weekRoute=raw===TRAINING_WEEK_ROUTE||raw.startsWith(TRAINING_WEEK_ROUTE+'/');
   const pastOverview=raw===CALENDAR_ARCHIVE_ROUTE||raw.startsWith(CALENDAR_ARCHIVE_ROUTE+'/')&&raw.split('/').length<5;
   if(pastOverview)ui.open.add(CALENDAR_ARCHIVE_SECTION);
@@ -1986,15 +2034,19 @@ function render(){
   root.replaceChildren();
   document.querySelectorAll('.app-nav a, .gear-link').forEach(a=>a.setAttribute('aria-current',a.hash===activeTab?'page':'false'));
   const chooseAthlete=()=>text('Выбери карточку спортсмена в меню под логотипом.');
+  const pausedPage=()=>append(el('div',null,'stack-lg'),el('h1','Доступ на паузе'),
+    text('Тренировочный план, прогресс и партнёрские преимущества станут доступны после возобновления.'),
+    button('← К профилю',()=>navigate('#profile'),'back subtle'));
   if(athlete&&hash==='#todo')root.append(person?athleteToday(person):chooseAthlete());
   else if(hash==='#coach')root.append(person?athleteCoachPage(person):chooseAthlete());
-  else if(hash==='#progress')root.append(person?athleteProgress(person):chooseAthlete());
+  else if(hash==='#progress')root.append(pausedBenefits?pausedPage():person?athleteProgress(person):chooseAthlete());
   else if(hash==='#profile')root.append(person?athleteProfile(person):chooseAthlete());
   else if(hash.startsWith('#client/')){
     const [,id,type,target]=hash.split('/');
     if(type==='goal'&&ui.focusRoute!==hash&&ui.goalFilters)ui.goalFilters[id]='';
     const client=state().clients[id];
     if(ui.role!=='superadmin'&&client?.role==='Тренер')navigate('#clients/team');
+    else if(pausedBenefits&&['training-plan','training','restriction','load','recovery','metric','goal','sources'].includes(type))root.append(pausedPage());
     else if(type==='sources'){
       if(athlete&&person?.id===id&&isOwnerPerson(person))root.append(athleteSourcesPage(person));
       else navigate(athlete?'#profile':'#client/'+id);
@@ -2031,10 +2083,10 @@ function render(){
     catch{navigate(scheduleRoute);}
   }
   else if(hash==='#clients'||hash.startsWith('#clients/')){
-    const view=hash.split('/')[1];root.append(renderCatalog(Object.hasOwn(catalogViews,view)?view:'active'));renderCatalogResults();
+    const view=hash.split('/')[1];root.append(renderCatalog(Object.hasOwn(catalogViews,view)&&(view!=='candidates'||ui.role==='superadmin')?view:'active'));renderCatalogResults();
   }else if(hash==='#calendar'||athlete&&hash.startsWith('#calendar/')){
     const day=hash.slice('#calendar/'.length);
-    if(athlete)root.append(person?trainingCalendarUI.page(person,{calendar:true,selectedDay:C.validDate(day)?day:undefined}):chooseAthlete());
+    if(athlete)root.append(pausedBenefits?pausedPage():person?trainingCalendarUI.page(person,{calendar:true,selectedDay:C.validDate(day)?day:undefined}):chooseAthlete());
     else root.append(canReadGroupWeek()?trainingWeekUI.page(TRAINING_WEEK_ROUTE,{canImport:false,calendar:true}):
       append(el('div',null,'stack'),el('h1','Календарь'),text('У этого тренера пока нет загруженной недели группы.')));
   }
@@ -2042,11 +2094,11 @@ function render(){
     button('← К профилю',()=>navigate('#profile'),'back subtle'),el('h1','Оплаты'),accountingUI.clientPanel(person,{readOnly:true}))
     :chooseAthlete()):accountingUI.page());
   else if(hash==='#races')root.append(detailsUI.races(athlete?{participantId:person?.id||null}:undefined));
-  else if(hash==='#admin')root.append(adminUI.page({athlete,person}));
+  else if(hash==='#admin')root.append(adminUI.page({athlete,person,pausedBenefits}));
   else if(hash==='#admin/my-account')root.append(adminUI.myAccount());
   else if(hash.startsWith('#admin/team/'))root.append(adminUI.card(hash.split('/')[2]));
-  else if(hash==='#partners'){ui.open.add('admin-partners');root.append(adminUI.page({athlete,person}));}
-  else if(hash.startsWith('#partners/')){const [,id,,taskId]=hash.split('/');root.append(partnersUI.card(id,taskId,{readOnly:athlete}));}
+  else if(hash==='#partners'){ui.open.add('admin-partners');root.append(adminUI.page({athlete,person,pausedBenefits}));}
+  else if(hash.startsWith('#partners/')){const [,id,,taskId]=hash.split('/');root.append(pausedBenefits?pausedPage():partnersUI.card(id,taskId,{readOnly:athlete}));}
   else if(hash==='#assistant')root.append(renderAssistant());
   else if(hash==='#settings'){
     root.append(renderSettings());renderUpdate();renderCloudPanel();
@@ -2058,7 +2110,7 @@ function render(){
     pendingNavigationReset=undefined;
     resetPage(hash);
   }
-  void refreshGarmin(garminRouteClient(hash));
+  if(!pausedBenefits)void refreshGarmin(garminRouteClient(hash));
 }
 async function migrateSavedServiceOrigin() {
   const saved=state().settings.serviceURL;

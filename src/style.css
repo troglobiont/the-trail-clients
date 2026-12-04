@@ -453,6 +453,8 @@ button.athlete-row{position:relative;padding-inline-end:15px;color:var(--text);f
 .inline-select-options{max-height:min(240px,40vh);overscroll-behavior:contain}
 .inline-select>input[type=search]{min-height:40px;margin:0 0 5px}
 .inline-select-empty{padding:8px 2px;color:var(--muted);font-size:13px}
+.filter-unread{position:relative}
+.filter-unread::after{content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--danger)}
 .inline-select-options button[aria-selected=true]{background:var(--soft);font-weight:650}
 .account-month{width:min(168px,100%);align-self:center}
 .account-month>summary{min-height:40px;text-align:left;white-space:nowrap}
@@ -652,6 +654,9 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 .race-distances .chip{white-space:nowrap;color:var(--text)}
 .race-person{display:grid;justify-items:start;text-align:left;padding:5px 0;width:100%}
 .race-person+.race-person{border-top:1px solid var(--line);border-radius:0}
+.race-participant-day{padding:4px 12px;border-left:2px solid var(--line)}
+.race-participant-day h3{margin:4px 0;color:var(--muted);font-size:.82rem}
+.race-participant{gap:2px;padding:8px 0}
 .race-source{color:var(--ink);width:fit-content;padding-block:5px}
 .race-note{overflow-wrap:anywhere}
 .account-currency-line{display:block}

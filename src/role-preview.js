@@ -9,6 +9,7 @@ const ownerNames=new Set([ownerName,'Сергей Шелковой'].map(normali
 export const isOwnerPerson=client=>ownerNames.has(normalizeSearch(client?.name));
 export const hasFinance=role=>role==='superadmin'||role==='accountant';
 export const isAthlete=role=>role==='athlete';
+export const athleteBenefitsPaused=client=>client?.role==='Клиент'&&client.status==='На паузе';
 const available=client=>client?.role==='Клиент'&&!client.mergedInto;
 
 export function previewAthletes(state){
@@ -76,7 +77,7 @@ export function previewGroupScheduleVisible(event,state,{role,coachId=OWNER_COAC
 
 export function previewTrainingVisible(state,client,{role,athleteId,coachId=OWNER_COACH}){
   if(!available(client))return false;
-  return role==='superadmin'||role==='athlete'&&client.id===athleteId
+  return role==='superadmin'||role==='athlete'&&client.id===athleteId&&!athleteBenefitsPaused(client)
     ||role==='coach'&&assignedCoach(state,client)===coachId;
 }
 

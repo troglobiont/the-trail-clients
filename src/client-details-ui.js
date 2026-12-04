@@ -356,7 +356,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     const yearMenu=el('details',null,'race-year');
     const yearLabel=el('summary');
     const yearOptions=el('div',null,'race-year-options');
-    let year=ui.raceYear??'2027';
+    let year=ui.raceYear??'';
     for(const [value,label] of [...years.map(value=>[value,value]),['','Все сезоны']]){
       const option=button(label,()=>{
         year=value;ui.raceYear=value;yearMenu.open=false;yearLabel.focus();refresh();
@@ -367,7 +367,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       if(e.key==='Escape'&&yearMenu.open){yearMenu.open=false;yearLabel.focus();}
     });
     append(yearMenu,yearLabel,yearOptions);
-    const query=input('search',ui.raceQuery||'','Поиск старта');
+    const query=input('search',ui.raceQuery||'','Поиск старта или участника');
     const quick=el('div',null,'row catalog-quick race-quick');
     quick.setAttribute('role','group');quick.setAttribute('aria-label','Фильтры стартов');
     const secondary=el('div',null,'row catalog-quick');
@@ -377,11 +377,15 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       [quick,'raceDiscipline','Трейл','Трейл'],
       [quick,'raceDiscipline','Шоссе','Шоссе'],
       [quick,'raceRegion','abroad','Не Сербия'],
-      [secondary,'raceTeam',true,'Мы бежим']
+      [secondary,'racePast',true,'Прошедшие']
     ]){
       const control=button(label,()=>{ui[key]=ui[key]===value?null:value;refresh();});
       controls.push([control,key,value]);container.append(control);
     }
+    const teamMode=()=>ui.raceTeam??(participantId===undefined);
+    const team=button('Мы бежим',()=>{ui.raceTeam=true;refresh();});
+    const allRaces=button('Все старты',()=>{ui.raceTeam=false;refresh();});
+    secondary.prepend(team,allRaces);
     const list=el('div',null,'race-months');
     const view=button('Подробнее',()=>{
       ui.raceDetailed=!ui.raceDetailed;
@@ -457,21 +461,43 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       yearLabel.setAttribute('aria-label','Сезон · '+yearLabel.textContent);
       for(const option of yearOptions.children)option.setAttribute('aria-pressed',String(option.dataset.year===year));
       for(const [control,key,value] of controls)control.setAttribute('aria-pressed',String(ui[key]===value));
+      const byPerson=teamMode(),past=!!ui.racePast,today=C.localDate();
+      team.setAttribute('aria-pressed',String(byPerson));
+      allRaces.setAttribute('aria-pressed',String(!byPerson));
+      view.hidden=byPerson;
       const keywords=query.value.split(/\s+/).map(C.normalizeSearch).filter(Boolean),months=new Map();
-      for(const entry of catalog){
-        const {race,people,search}=entry;
-        if((year&&!race.date.startsWith(year))||!keywords.every(keyword=>search.includes(keyword))
-          ||(ui.raceTeam&&!people.length)||(ui.raceRegion&&entry.region!==ui.raceRegion)
+      for(const entry of past?[...catalog].reverse():catalog){
+        const {race,search}=entry;
+        const ending=race.endDate||race.date;
+        if((ending<today.slice(0,ending.length))!==past
+          ||(year&&!race.date.startsWith(year))||(ui.raceRegion&&entry.region!==ui.raceRegion)
           ||(ui.raceDiscipline&&entry.discipline!==ui.raceDiscipline))continue;
+        const people=entry.people.filter(({clientId})=>past||current.clients[clientId]?.status==='Активный');
         const key=race.date.slice(0,7);
-        if(!months.has(key))months.set(key,[]);
-        months.get(key).push(card(entry));
+        if(byPerson){
+          for(const goal of people){
+            const name=current.clients[goal.clientId].name;
+            if(!keywords.every(word=>(search+' '+C.normalizeSearch(name)).includes(word)))continue;
+            if(!months.has(key))months.set(key,new Map());
+            const dayKey=race.date.length===7?race.date+'-32':race.date;
+            const dates=months.get(key);
+            if(!dates.has(dayKey))dates.set(dayKey,[]);
+            const person=button('',()=>openClient(goal.clientId,'goal',goal.id),'race-person race-participant');
+            append(person,el('strong',name),text([entry.shortName,goal.distance,race.endDate&&dateLabel(race)].filter(Boolean).join(' · ')));
+            dates.get(dayKey).push(person);
+          }
+        }else if(keywords.every(word=>search.includes(word))){
+          if(!months.has(key))months.set(key,[]);
+          months.get(key).push(card({...entry,people}));
+        }
       }
       list.replaceChildren(...[...months].map(([month,rows])=>{
         const label=monthFormat.format(new Date(month+'-01T12:00:00Z')).replace(/ г\.$/,'');
-        return append(el('section',null,'race-month'),el('h2',label,'race-month-title'),...rows);
+        const content=byPerson?[...rows].map(([day,people])=>append(el('div',null,'race-participant-day'),
+          el('h3',day.endsWith('-32')?'Дата уточняется':formatDate(day)),...people)):rows;
+        return append(el('section',null,'race-month'),el('h2',label,'race-month-title'),...content);
       }));
-      if(!months.size)list.append(text('Стартов не найдено'));
+      if(!months.size)list.append(text(past?'Прошедших стартов не найдено':'Предстоящих стартов не найдено'));
     }
     query.addEventListener('input',refresh);
     const create=button('Добавить старт',()=>modal('Новый старт',form=>{
@@ -481,7 +507,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       append(form,field('Название',name),field('Дата',date),field('Место',place),field('Страна',region),field('Тип',discipline));
       return ()=>commit(s=>C.defineRace(s,{name:name.value,date:date.value,place:place.value,region:region.value,discipline:discipline.value}));
     }),'subtle');
-    query.setAttribute('aria-label','Поиск старта');
+    query.setAttribute('aria-label','Поиск старта или участника');
     append(page,append(el('div',null,'page-title'),el('h1','Старты'),create),query,
       append(el('div',null,'race-filter-box'),quick,append(el('div',null,'race-filter-head'),secondary,yearMenu)),view,list);
     setView();refresh();return page;
