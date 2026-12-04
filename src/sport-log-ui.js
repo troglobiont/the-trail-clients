@@ -149,9 +149,11 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
       return section(formatDate(day)+' · '+total,c.id+'-load-'+day,[...sessions,button('Изменить',()=>editDay(c,'load',day),'subtle')]);
     });
     const sources=section('Источник данных',c.id+'-load-source',[
-      imported&&text('TrainingPeaks · Workout Summary · импорт '+formatDate(imported.importedOn)),
+      imported&&text((imported.source==='calendar'?'Календарь TrainingPeaks':'TrainingPeaks · Workout Summary')
+        +' · загружено '+formatDate(imported.importedOn)),
       imported&&text(formatDate(imported.from)+' — '+formatDate(imported.through)+' · выполнено '+imported.completed),
       imported&&text('Без TSS · '+Object.values(imported.days).reduce((total,day)=>total+day.missing,0)),
+      imported?.source==='calendar'&&text('Использованы баллы TSS, показанные в календаре у выполненных тренировок.'),
       imported&&text('Полнота зависит от записанных тренировок, датчиков и настроек TSS спортсмена.'),
       Object.keys(log).length>0&&text('Журнал Session-RPE · ручной ввод'),
       snapshot&&text('Список занятий Garmin Connect · обновлён '+formatDate(snapshot.asOf,true)),

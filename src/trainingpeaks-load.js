@@ -22,8 +22,9 @@ function rows(csv){
 
 const count=value=>Number.isInteger(value)&&value>=0&&value<10000;
 export function validateTrainingPeaksLoad(data){
-  const {importedOn,from,through,days,completed}=data??{};
-  if(!validDate(importedOn)||!validDate(from)||!validDate(through)||through<from||through>importedOn
+  const {source,importedOn,from,through,days,completed}=data??{};
+  if((source!==undefined&&!['calendar','workout-summary'].includes(source))
+    ||!validDate(importedOn)||!validDate(from)||!validDate(through)||through<from||through>importedOn
     ||through>addDays(from,MAX_DAYS-1)||!days||typeof days!=='object'||!count(completed)||!completed
     ||!Object.keys(days).length||!Object.hasOwn(days,from)||!Object.hasOwn(days,through))throw Error('Проверь историю TSS TrainingPeaks');
   for(const [day,item] of Object.entries(days)){
@@ -54,7 +55,7 @@ export function parseTrainingPeaksLoad(csv, importedOn=localDate()){
   const dates=Object.keys(days).sort();
   if(!dates.length)throw Error('В CSV нет выполненных тренировок');
   if(!Object.values(days).some(item=>item.scored))throw Error('В выполненных тренировках нет TSS');
-  return validateTrainingPeaksLoad({importedOn,from:dates[0],through:dates.at(-1),days,completed});
+  return validateTrainingPeaksLoad({source:'workout-summary',importedOn,from:dates[0],through:dates.at(-1),days,completed});
 }
 
 export function saveTrainingPeaksLoad(client,data){
