@@ -965,10 +965,12 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           if(!validDate(date.value))return;
           const paused=Boolean(A.servicePause(service,date.value));
           selection.hidden=!paused;
-          const oldDay=A.paymentDay(service,period);
-          const oldDate=A.dueDate(service,period);
-          previous.textContent='Прежний день оплаты · '+oldDay+'-е число. Ближайший срок по прежнему графику · '+
-            formatDate(oldDate<date.value?A.dueDate(service,A.nextMonth(period)):oldDate);
+          if(isMonthly(service)){
+            const oldDay=A.paymentDay(service,period);
+            const oldDate=A.dueDate(service,period);
+            previous.textContent='Прежний день оплаты · '+oldDay+'-е число. Ближайший срок по прежнему графику · '+
+              formatDate(oldDate<date.value?A.dueDate(service,A.nextMonth(period)):oldDate);
+          }
           mode.field.hidden=paused&&!restore.checked;
           fieldDay.hidden=mode.field.hidden||mode.value!=='change';
         };
