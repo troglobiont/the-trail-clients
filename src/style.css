@@ -343,7 +343,6 @@ button.account-move-date{padding-inline:0}
 .account-picker{gap:0}
 .account-confirmation{padding-inline:10px;background:var(--success);color:var(--success-text);border-radius:10px}
 .account-form-client{font-weight:600}
-input.account-month{width:auto;max-width:100%}
 @media(hover:hover){button:not(:disabled):not(.primary):not(.sent):hover,.client-tile:hover,.task-tile:hover{background:var(--soft)}}
 @media(max-width:560px){
   .tiles,.filters,.system{grid-template-columns:minmax(0,1fr)}
@@ -452,7 +451,13 @@ button.athlete-row{position:relative;padding-inline-end:15px;color:var(--text);f
 .inline-select-field{display:grid;gap:5px;font-size:14px;font-weight:500;color:var(--muted)}
 .inline-select[open]>summary{margin-bottom:5px}
 .inline-select-options{max-height:min(240px,40vh);overscroll-behavior:contain}
+.inline-select>input[type=search]{min-height:40px;margin:0 0 5px}
+.inline-select-empty{padding:8px 2px;color:var(--muted);font-size:13px}
 .inline-select-options button[aria-selected=true]{background:var(--soft);font-weight:650}
+.account-month{width:min(168px,100%);align-self:center}
+.account-month>summary{min-height:40px;text-align:left;white-space:nowrap}
+.account-month[open]>summary{margin-bottom:0}
+.account-month>.inline-select-options{position:absolute;z-index:5;top:calc(100% + 5px);right:0;width:100%;box-shadow:0 8px 24px #0002}
 .team-list{display:grid}
 .team-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;text-align:left;width:100%;padding:12px 4px;border-radius:0}
 .team-tile+.team-tile{border-top:1px solid var(--line)}

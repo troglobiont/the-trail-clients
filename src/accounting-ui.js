@@ -9,8 +9,8 @@ const today = () => localDate();
 const currencyOptions = A.CURRENCIES.map(c => [c, ({ RSD: 'RSD · динары', RUB: 'RUB · рубли', EUR: 'EUR · евро', USD: 'USD · доллары' })[c]]);
 const statementLabels = {belgrade:'Групповые · Белград', online:'Онлайн', personal:'Персональные'};
 const totals = amounts => A.CURRENCIES.filter(c => c in amounts).map(c => A.money(amounts[c], c)).join(' · ') || '—';
-const monthLabel = month => new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-  .format(new Date(month + '-15T12:00:00Z')).replace(/\s*г\.$/, '');
+const monthFormat = new Intl.DateTimeFormat('ru-RU', { month:'long',year:'numeric',timeZone:'UTC' });
+const monthLabel = month => monthFormat.format(new Date(month + '-15T12:00:00Z')).replace(/\s*г\.$/, '');
 const isMonthly = service => service.kind !== 'personal';
 const paymentLabels = {paid:'Закрыто',upcoming:'Срок впереди',due:'К оплате',overdue:'Просрочено'};
 const tariffOptions = Object.entries(A.TARIFF_LABELS).map(([key,label])=>[key,
@@ -954,10 +954,34 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       .sort((a, b) => Number(A.activeService(b, today())) - Number(A.activeService(a, today())) || clientName(a.clientId).localeCompare(clientName(b.clientId), 'ru') || b.startsOn.localeCompare(a.startsOn));
   }
 
-  function serviceOptions(list, showClient) {
+  function serviceOptions(list) {
     return [['', 'Выбрать услугу'], ...list.map(s => [s.id,
-      `${showClient ? clientName(s.clientId) + ' · ' : ''}${s.oneOff ? serviceCaption(s)+' · '+formatDate(s.startsOn)
-        : serviceTitle(s)+' · с '+formatDate(s.startsOn)+(s.endsOn?' · завершена '+formatDate(s.endsOn):'')}`])];
+      s.oneOff ? serviceCaption(s)+' · '+formatDate(s.startsOn)
+        : serviceTitle(s)+' · с '+formatDate(s.startsOn)+(s.endsOn?' · завершена '+formatDate(s.endsOn):'')])];
+  }
+
+  function servicePicker(list, selected, {clientId, defaultClientId} = {}) {
+    const field = el('div',null,'stack account-service-picker');
+    const byClient = new Map();
+    for (const service of list) {
+      if (!byClient.has(service.clientId)) byClient.set(service.clientId,[]);
+      byClient.get(service.clientId).push(service);
+    }
+    const clients = [...byClient.keys()].map(id=>[id,clientName(id)]).sort((a,b)=>a[1].localeCompare(b[1],'ru'));
+    const client = !clientId && inlineSelect(field.ownerDocument,[['','Выбрать клиента'],...clients],
+      findService(selected)?.clientId || defaultClientId || '', 'Клиент',{search:'Поиск клиента'});
+    const slot = el('div');
+    let service;
+    const show = preferred => {
+      const services = byClient.get(clientId || client.value) ?? [];
+      service = inlineSelect(field.ownerDocument,serviceOptions(services),preferred || (services.length===1 ? services[0].id : ''),'Услуга');
+      slot.replaceChildren(service.field);
+      slot.hidden = !services.length;
+    };
+    if (client) client.element.addEventListener('change',()=>show(''));
+    append(field,client&&client.field,slot);
+    show(selected);
+    return {field,get value(){return service.value;}};
   }
 
   function noService(clientId) {
@@ -1021,7 +1045,10 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         }
       };
       const add = (value, limitToClient) => {
-        const service = select(serviceOptions(limitToClient ? own : all, !limitToClient), value.serviceId || '');
+        const service = servicePicker(limitToClient ? own : all,value.serviceId,{
+          clientId:limitToClient ? clientId : null,
+          defaultClientId:findService(allocations[0]?.service.value)?.clientId || clientId
+        });
         const paidMonth = input('month', value.month || period || (fromAccount ? month : today().slice(0, 7)));
         const lastMonth = input('month');
         const part = moneyInput(value.part);
@@ -1044,7 +1071,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         }, 'subtle');
         const item = { service, paidMonth, lastMonth, settlement, part, credit, creditLabel, creditError,
           periodField, settlementField, lastMonthField, partField, creditField, remove };
-        service.addEventListener('change', () => {
+        service.field.addEventListener('change', () => {
           const current = findService(service.value);
           if (current && !currencyChosen) { currency.value = current.currency; currencyChosen = true; }
           sync();
@@ -1057,13 +1084,13 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           creditError.hidden = true;
         });
         allocations.push(item);
-        lines.append(append(panel, field(limitToClient ? 'Услуга' : 'Клиент и услуга', service), partField, periodField,
+        lines.append(append(panel, service.field, partField, periodField,
           settlementField, lastMonthField, creditField, creditError, remove));
         sync();
       };
       currency.addEventListener('change', () => { currencyChosen = true; sync(); });
       for (const allocation of existing?.allocations || [{ serviceId: seed }]) add(allocation, Boolean(clientId && !existing));
-      append(form, showHistory && button('История оплат и занятий',()=>{
+      append(form, clientId && text(clientName(clientId),'account-form-client'), showHistory && button('История оплат и занятий',()=>{
         form.closest('dialog').close();
         openClient(clientId,{history:true});
       },'back subtle'), !existing && period && findService(serviceId) && A.monthlyCharge(state(),findService(serviceId),period)?.remaining>0 &&
@@ -1117,7 +1144,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       return noService();
     }
     modal(existing ? 'Редактировать занятие' : 'Записать занятие', form => {
-      const service = select(serviceOptions(list, !clientId), existing?.serviceId || serviceId || (list.length === 1 ? list[0].id : ''));
+      const service = servicePicker(list,existing?.serviceId || serviceId || (list.length === 1 ? list[0].id : ''),{clientId});
       const selected = () => findService(service.value);
       const date = dateInput(existing?.date || today());
       const place = select(A.PLACES, existing?.place || selected()?.place || 'Зал');
@@ -1125,14 +1152,14 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const [noteField, note] = memo('Комментарий', existing?.note);
       const label = el('span');
       const sync = () => { label.textContent = selected() ? `Стоимость, ${selected().currency}` : 'Стоимость'; };
-      service.addEventListener('change', () => {
+      service.field.addEventListener('change', () => {
         const current = selected();
         rate.value = current ? String(current.rate / 100) : '';
         place.value = current?.place || 'Зал';
         sync();
       });
       sync();
-      append(form, field(clientId ? 'Услуга' : 'Клиент и услуга', service), field('Дата занятия', date),
+      append(form, clientId && text(clientName(clientId),'account-form-client'), service.field, field('Дата занятия', date),
         append(el('div', null, 'account-fields'), field('Место', place), append(el('label'), label, rate)), noteField);
       correction(form, existing);
       return () => {
@@ -1518,11 +1545,34 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       clients.size ? line('Всего к получению','',totals(total)) : text('Неоплаченных занятий нет'),...list);
   }
 
+  function accountingMonthPicker() {
+    const current = today().slice(0,7);
+    const data = state();
+    const available = [month,current,A.nextMonth(current,-11),
+      ...(data.ledger?.months ?? []).map(entry=>entry.month),
+      ...Object.values(book().services).map(service=>service.startsOn.slice(0,7)),
+      ...Object.values(book().operations).map(operation=>operation.date.slice(0,7)),
+      ...data.events.filter(entry=>entry.type===A.REIMBURSEMENT||entry.type===A.REIMBURSEMENT_RECEIPT).map(entry=>entry.date.slice(0,7)),
+      ...Object.keys(data.settings.monthlyReceiptGoals ?? {})
+    ].sort();
+    const options = [];
+    const oldest = A.nextMonth(available[0],-1);
+    for (let period=A.nextMonth(available.at(-1));period>=oldest;period=A.nextMonth(period,-1)) {
+      const label = monthLabel(period);
+      options.push([period,label[0].toUpperCase()+label.slice(1)]);
+    }
+    const picker = inlineSelect(document,options,month,'Месяц учёта');
+    picker.element.classList.add('account-month');
+    picker.element.addEventListener('change',()=>{
+      month=picker.value;
+      render();
+      document.querySelector('.account-month > summary')?.focus({preventScroll:true});
+    });
+    return picker.element;
+  }
+
   function page() {
-    const period = input('month', month);
-    period.setAttribute('aria-label', 'Месяц учёта');
-    period.className = 'account-month';
-    period.addEventListener('change', () => { if (period.value) month = period.value; render(); });
+    const period = accountingMonthPicker();
     const tabs = el('div', null, 'segmented account-main-tabs');
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'Раздел учёта');
