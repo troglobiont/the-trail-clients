@@ -100,7 +100,7 @@ export function previewRoute(hash,{role,athleteId}){
   if(isAthlete(role)){
     if(hash==='#todo/schedule'||hash.startsWith('#todo/schedule/'))return '#calendar';
     if(hash==='#todo/payments')return '#account';
-    if(hash==='#todo/birthdays')return '#todo';
+    if(hash==='#todo/birthdays'||hash==='#todo/returns')return '#todo';
     if(hash==='#clients'||hash.startsWith('#clients/')||hash.startsWith('#client/')&&hash.split('/')[1]!==athleteId)return '#profile';
     if(hash==='#client/'+athleteId+'/training-plan')return '#calendar';
     if(hash.startsWith('#admin/')||/^#partners\/[^/]+\//u.test(hash))return '#admin';

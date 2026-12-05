@@ -46,6 +46,19 @@ test('the debt balance excludes an invoice due today and counts a separate curre
   assert.equal(debts.people[0].monthly.length,2);
 });
 
+test('including the confirmed first billing month exposes a prior debt alongside a future charge',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-10-01');
+  const today='2026-12-05';
+  const tariff=enrollment(state,client,{startsOn:'2026-11-12',billingFrom:'2026-12'});
+  assert.equal(A.outstandingClientDebts(state,today).people.length,0);
+  A.saveService(state,{...tariff,billingFrom:'2026-11'},tariff.id);
+  const register=A.openMonthlyPayments(state,'2026-12',today)[0];
+  assert.deepEqual(register.prior.map(row=>row.charge.due),['2026-11-24']);
+  assert.deepEqual(register.charges.map(row=>row.charge.due),['2026-12-24']);
+  assert.deepEqual(A.outstandingClientDebts(state,today).totals,{RSD:800000});
+  assert.deepEqual(pauseCandidates(state,today).get(client.id).map(row=>row.month),['2026-11']);
+});
+
 test('one reimbursement covers several expenses and leaves a partial balance in its own currency',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
   const date='2026-12-03';

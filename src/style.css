@@ -222,6 +222,9 @@ button.feature-add{background:var(--soft);border-color:var(--line);font-size:14p
 .segmented button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600}
 .account-main-tabs{gap:4px}
 .account-main-tabs button{font-size:13px;padding-inline:clamp(6px,2vw,12px)}
+.account-page,.account-page :is(.stack,.stack-lg,.account-section){grid-template-columns:minmax(0,1fr)}
+.account-page .account-value .money-amount{white-space:normal;overflow-wrap:anywhere}
+.account-page .receipt-progress{min-width:0}
 .account-receipt-target{gap:8px}
 .account-receipt-target .account-total{margin:0}
 .receipt-quote{font-size:11px;color:var(--muted)}
@@ -601,11 +604,11 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 .birthday-chip{color:var(--warn);font-weight:600}
 .birthday-action{display:flex;align-items:baseline;justify-content:space-between;width:100%}
 .birthday-arrow{color:var(--accent);font-size:19px;line-height:1}
-.race-page{gap:10px}
+.race-page{gap:10px;grid-template-columns:minmax(0,1fr)}
 .race-page .page-title{margin-bottom:0}
-.race-filter-box{display:grid;gap:6px;margin-bottom:8px}
-.race-filter-head{display:flex;align-items:flex-start;gap:6px}
-.race-filter-box .row{flex-wrap:nowrap}
+.race-filter-box{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-bottom:8px}
+.race-filter-head{display:flex;align-items:flex-start;flex-wrap:wrap;gap:6px}
+.race-filter-head button{touch-action:manipulation}
 .race-filter-box .catalog-quick button{white-space:nowrap;padding-inline:clamp(7px,2.5vw,12px)}
 .race-filter-box .race-quick button{padding-inline:clamp(4px,2vw,12px)}
 .race-year{position:relative}
@@ -613,12 +616,13 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 .race-year>summary{display:flex;align-items:center;min-height:44px;padding:5px 24px 5px 10px;font-size:13px;white-space:nowrap}
 .race-year[open]>summary{margin:0}
 .race-year-options{position:absolute;inset-inline-end:0;top:calc(100% + 4px);min-width:110px;z-index:2;box-shadow:0 4px 12px #0002}
-.race-months{display:grid;gap:18px}
+.race-months{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
 .race-month{display:grid;gap:6px;min-width:0}
 .race-month-title{position:sticky;top:env(safe-area-inset-top,0px);z-index:1;align-self:start;margin:0;background:var(--bg);padding:8px 0;text-transform:capitalize;color:var(--muted);font-size:14px;font-weight:650}
-.race-view-toggle{justify-self:start;min-height:44px;padding:5px 4px;line-height:1.4;font-size:14px;color:var(--muted)}
-.race-view-toggle::before{content:"";display:inline-block;border:4px solid transparent;border-inline-start-color:currentColor;margin-inline-end:5px;transform-origin:25% 50%}
-.race-view-toggle[aria-pressed=true]::before{transform:rotate(90deg)}
+.race-list-tools{display:grid;grid-template-columns:minmax(0,1fr)}
+.race-view-toggle{justify-self:start;min-height:40px;padding:5px 4px;line-height:1.4;font-size:14px;color:var(--ink)}
+.race-history[open]>.fold-body{min-width:0;border-inline-start:2px solid var(--line);padding-inline-start:10px}
+.pause-reason{min-height:0}
 .race-card{--race-mark:var(--line);border:1px solid var(--line);border-inline-start:3px solid var(--race-mark);border-radius:12px;background:var(--panel);min-width:0}
 .race-card[data-category=serbia]{--race-mark:#688966}
 .race-card[data-category=abroad]{--race-mark:#af8650}

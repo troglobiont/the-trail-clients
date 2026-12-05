@@ -1431,8 +1431,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       for (const [currency,amount] of Object.entries(amounts)) advertising[currency]=(advertising[currency]??0)+amount;
     }
     const source = sourceSummary(summary);
-    const debt=A.outstandingClientDebts(state(),today());
-    return [metrics,line('Накопленный долг',`Клиентов: ${debt.people.length}`,totals(debt.totals),showDebts),byDirection,personal,group('Расходы и остаток',
+    return [metrics,debtSummaryLine(),summaryFold('Возмещения','account-summary-reimbursements',[
+      reimbursementsPanel({manage:true,period:month})
+    ]),byDirection,personal,group('Расходы и остаток',
       line('Фактические расходы','',totals(summary.expenses)),
       summaryFold('Реклама · '+(ads.length?totals(advertising):A.money(0,'RSD')),'account-ads',[
         ...ads.map(monthOperationLine),button('+ Расход на рекламу',()=>editExpense(undefined,true,'Реклама'),'subtle')
@@ -1470,7 +1471,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       registerFilter=value;render();return value;
     },'Состояние оплаты');
     controls.classList.add('account-filter-three','account-payment-tabs');
-    const debtButton=button('Накопленный долг',showDebts,'subtle');
+    const debtButton=debtSummaryLine();
     if (registerFilter!=='open') return [controls,debtButton,monthlyRegister()];
     const scopes = tariffButtons([['monthly','Месячные'],['Зал','Зал'],['Улица','Улица']],openScope,value=>{
       openScope=openScope===value?'all':value;render();return openScope;
@@ -1554,6 +1555,11 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
 
   function showDebts() {
     tab='payments';registerFilter='debt';render();
+  }
+
+  function debtSummaryLine() {
+    const {people,totals:balances}=A.outstandingClientDebts(state(),today());
+    return line('Накопленный долг',`Клиентов: ${people.length}`,totals(balances),showDebts);
   }
 
   function debtsPage() {
@@ -1646,18 +1652,17 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const tabs = el('div', null, 'segmented account-main-tabs');
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'Раздел учёта');
-    for (const [key, label] of [['summary','Сводка'],['payments','Оплаты'],['operations','Операции'],['reimbursements','Возмещения']]) {
+    for (const [key, label] of [['summary','Сводка'],['payments','Оплаты'],['operations','Операции']]) {
       const control = button(label, () => { tab = key; render(); });
       control.setAttribute('aria-pressed', String(tab === key));
       tabs.append(control);
     }
-    const page = append(el('div', null, 'stack-lg'), append(el('div', null, 'row between'), el('h1', 'Учёт'),period),
+    const page = append(el('div', null, 'stack-lg account-page'), append(el('div', null, 'row between'), el('h1', 'Учёт'),period),
       row(button('Быстрая запись', quickClientPicker, 'primary')),tabs);
     if (tab === 'summary') {
       if (!choices().length) page.append(text('Начни с услуги в карточке клиента. Укажи тариф и день оплаты для напоминаний в ToDo.'), row(button('К клиентам', () => navigate('#clients'), 'subtle')));
       append(page, ...summary());
     } else if (tab === 'operations') append(page, ...operationsPage());
-    else if (tab === 'reimbursements') append(page, group('Расходы к возмещению',reimbursementsPanel({period:month})));
     else append(page,...paymentsPage());
     if (tab === 'operations') {
       const ledger=state().ledger;

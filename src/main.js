@@ -419,36 +419,45 @@ function athleteSourcesPage(client){
     button('← К профилю',()=>navigate('#profile'),'back subtle'),
     el('h1','Источники данных'),text(client.name),garminPanel(client),calendar,later);
 }
-function pauseEditor(client) {
+function pauseEditor(client,{compact=false}={}) {
   const group = select(Object.entries(C.PAUSE_GROUPS),C.pauseGroup(client ?? {}));
   const returnWindow = input('text',client?.pause?.returnWindow || '','Например, в январе');
   returnWindow.maxLength = 140;
   const contactOn = input('date',client?.pause?.contactOn || '');
-  const element = append(el('div',null,'stack'),field('Группа паузы',group),field('Ориентир возврата',returnWindow),field('Связаться',contactOn));
-  const values = () => ({kind:returnWindow.value.trim() ? 'planned' : 'open',returning:group.value === 'returning',
-    returnWindow:returnWindow.value.trim(),contactOn:contactOn.value || null});
+  const reason=el('textarea',null,'pause-reason');reason.rows=2;reason.maxLength=500;reason.value=client?.pause?.reason||'';
+  const element = append(el('div',null,'stack'),!compact&&field('Группа паузы',group),!compact&&field('Ориентир возврата',returnWindow),
+    field('Предложить вернуться',contactOn),field('Причина',reason));
+  const values = () => ({kind:returnWindow.value.trim()||contactOn.value ? 'planned' : 'open',
+    returning:compact?Boolean(contactOn.value||returnWindow.value.trim()):group.value==='returning',
+    returnWindow:returnWindow.value.trim(),contactOn:contactOn.value || null,reason:reason.value.trim()});
   return {element,values};
+}
+
+function clientPauseForm(client,charges) {
+  const day=input('date',C.localDate());day.max=C.localDate();
+  const pause=pauseEditor(client,{compact:true});
+  const element=append(el('div',null,'stack'),field('Пауза с',day),pause.element,
+    text('Начисления на паузе приостанавливаются. Ранее возникший долг остаётся к оплате.'));
+  const save=()=>commit(s=>{
+    if(charges){
+      const current=C.pauseCandidates(s).get(client.id)??[];
+      if(current.length!==charges.length||current.some(entry=>!charges.includes(entry.key)))throw Error('Список задолженностей изменился. Открой проверку заново.');
+    }
+    C.pauseActiveClient(s,client.id,day.value,pause.values());
+  });
+  return {element,save};
 }
 
 function openClientPause(client,charges) {
   if(ui.role!=='superadmin')return;
   modal('Поставить на паузу',form=>{
-    const day=input('date',C.localDate());day.max=C.localDate();
-    const pause=pauseEditor({pause:{returning:true}});
-    append(form,text(client.name,'account-form-client'),field('Пауза с',day),pause.element,
-      text('Начисления за время паузы пропускаются. Уже возникшие долги остаются к оплате.'),
-      text('В режиме спортсмена доступы к плану, прогрессу и партнёрам приостанавливаются.'));
-    return ()=>commit(s=>{
-      if(charges){
-        const current=C.pauseCandidates(s).get(client.id)??[];
-        if(current.length!==charges.length||current.some(entry=>!charges.includes(entry.key)))throw Error('Список задолженностей изменился. Открой проверку заново.');
-      }
-      C.pauseActiveClient(s,client.id,day.value,pause.values());
-    });
+    const pause=clientPauseForm(client,charges);
+    append(form,text(client.name,'account-form-client'),pause.element);
+    return pause.save;
   },{saveLabel:'На паузу'});
 }
 
-function editClient(clientId=null,initialRole='Клиент') {
+function editClient(clientId=null,initialRole='Клиент',{openPause=false}={}) {
   const c = clientId ? state().clients[clientId] : null;
   const canManageTeam=ui.role==='superadmin';
   if(!canManageTeam&&(c?.role==='Тренер'||initialRole!=='Клиент'))return;
@@ -456,8 +465,10 @@ function editClient(clientId=null,initialRole='Клиент') {
     const name = input('text', c?.name || '');
     name.maxLength = 180;
     const role = select(['Клиент','Тренер','Организатор'], c ? C.clientRole(c) : initialRole);
-    const status = select([...C.STATUSES, ['occasional','Разово']], c?.engagement === 'occasional' ? 'occasional' : C.STATUSES.includes(c?.status) ? c.status : 'Активный');
-    const pause = pauseEditor(c);
+    const statuses=!c?C.STATUSES:C.STATUSES.filter(value=>value!==(c.status==='На паузе'?'Активный':'На паузе'));
+    const status = select([...statuses,...(c?.status==='На паузе'?[]:[['occasional','Разово']])],
+      c?.engagement === 'occasional' && c?.status!=='На паузе'?'occasional':C.STATUSES.includes(c?.status)?c.status:'Активный');
+    const pause = pauseEditor(c,{compact:!!c});
     const pauseFields = pause.element;
     const coach=select(previewCoaches(state()),c?assignedCoach(state(),c):OWNER_COACH);
     const coachField=field('Ведущий тренер',coach);
@@ -465,9 +476,20 @@ function editClient(clientId=null,initialRole='Клиент') {
     date.max = C.localDate();
     const effective = field('Дата изменения статуса',date);
     const statusField = field('Статус сотрудничества',status);
-    form.append(field('Фамилия Имя',name));
+    const nameField=field('Фамилия Имя',name);
+    form.append(c?section('Фамилия Имя',c.id+'-edit-name',[nameField]):nameField);
+    if(canManageTeam&&c?.role==='Клиент'&&c.status==='Активный'){
+      const pauseForm=clientPauseForm(c);
+      form.append(section('Поставить на паузу',c.id+'-edit-pause',[pauseForm.element,
+        button('Поставить на паузу',async()=>{await pauseForm.save();dialog.close();},'primary')]));
+    }
     const classification=el('div',null,'stack');
-    append(classification,canManageTeam&&field('Роль',role),statusField,pauseFields,coachField);
+    if(c?.status==='На паузе'){
+      const block=section('Пауза',c.id+'-edit-pause',[pauseFields]);
+      if(openPause)block.open=true;
+      form.append(block);
+    }
+    append(classification,canManageTeam&&field('Роль',role),statusField,c?.status!=='На паузе'&&pauseFields,coachField);
     const controls = {
       format:select(['Очно','Дистанционно','Уточнить'],c?.format||'Уточнить'),
       basis:select(planBasisOptions,c?.basis||'Сейчас плана нет'),
@@ -902,20 +924,26 @@ function renderTodo(filter='all'){
   const missedBirthdays=birthdayEntries(6,'active',birthdayFrom).length+ birthdayEntries(6,'other',birthdayFrom).length;
   const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>({
     name:state().clients[t.clientId].name,title:t.title,due:C.taskDate(t),
-    next:athlete?'От тренера':taskStateLabel(t),reply:!athlete&&t.needsReply,warning:!athlete&&C.taskWarning(t),open:()=>openClient(t.clientId,'task',t.id)
+    next:t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),reply:!athlete&&t.needsReply,
+    warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,open:()=>openClient(t.clientId,'task',t.id)
   }));
+  const returns=tasks.filter(task=>task.pauseContact);
+  const returnsToday=returns.filter(task=>task.due===today);
+  const missedReturns=returns.filter(task=>task.due<today);
   const assistant=button('🎙',()=>navigate('#assistant'),'assistant-entry');
   assistant.setAttribute('aria-label','Ассистент · надиктовать запись');assistant.title='Надиктовать запись';
   append(page,append(el('div',null,'page-title'),el('h1','ToDo'),ui.role==='superadmin'&&assistant));
   const filters=el('div',null,'row catalog-quick todo-filters');
   filters.setAttribute('role','group');filters.setAttribute('aria-label','Фильтры ToDo');
-  for(const [value,label] of [['all','Все'],['payments','Оплата'],['birthdays','ДР'],['schedule','Расписание'],['reimbursements','Возмещения']]){
+  for(const [value,label] of [['all','Все'],['payments','Оплата'],['birthdays','ДР'],['returns','Возврат'],['schedule','Расписание'],['reimbursements','Возмещения']]){
     if(coach&&value==='payments')continue;
+    if(athlete&&value==='returns')continue;
     if(value==='reimbursements'&&!hasFinance(ui.role))continue;
     const b=button(label,()=>navigate(value==='all'?'#todo':'#todo/'+value));
     if(value==='birthdays')b.setAttribute('aria-label','ДР · Дни рождения');
     if(value==='payments'&&(dueToday.length||filter!==value&&debts.length))markUnread(b,dueToday.length?'Есть оплаты сегодня':'Есть долги');
     if(value==='birthdays'&&(birthdaysToday.length||filter!==value&&missedBirthdays))markUnread(b,birthdaysToday.length?'День рождения сегодня':'Есть пропущенные поздравления');
+    if(value==='returns'&&(returnsToday.length||filter!==value&&missedReturns.length))markUnread(b,returnsToday.length?'Связаться сегодня':'Есть пропущенные даты');
     b.setAttribute('aria-pressed',String(filter===value));filters.append(b);
   }
   const filterPanel=append(el('div',null,'todo-filter-panel'),filters);
@@ -949,6 +977,13 @@ function renderTodo(filter='all'){
       ]));
     return page;
   }
+  if(filter==='returns'){
+    const period=ui.returnPeriod??'planned';
+    const entries=period==='missed'?missedReturns:returns.filter(task=>task.due>=today);
+    filterPanel.append(todoPeriods('Связь после паузы',period,[['planned','Предстоят'],['missed','Пропущены']],value=>{ui.returnPeriod=value;},
+      missedReturns.length?{value:'missed',hint:'Есть пропущенные даты'}:null));
+    return append(page,entries.length?todoTiles(entries,today):text(period==='missed'?'Пропущенных дат нет.':'Нет назначенных дат для связи.'));
+  }
   const reviews=coachAccountingUI.queue();
   const reviewQueue=reviews.length&&append(el('section',null,'stack'),el('h2','Сверка наличных'),todoTiles(reviews,today));
   if(filter==='payments'){
@@ -968,7 +1003,7 @@ function renderTodo(filter='all'){
   }));
   const partnerEntries=(athlete?[]:partnerTasks(state())).filter(task=>!coach||!isPaymentText(task.title)).map(task=>({name:state().partners[task.partnerId].name,title:task.title,due:task.due,partner:true,
     next:'Задача партнёра',open:()=>navigate('#partners/'+task.partnerId+'/task/'+task.id)}));
-  const entries=todoPeriodEntries([...tasks,...partnerEntries,...dueToday,...birthdaysToday,...telegram],period,today)
+  const entries=todoPeriodEntries([...tasks.filter(task=>!task.pauseContact),...returnsToday,...partnerEntries,...dueToday,...birthdaysToday,...telegram],period,today)
     .sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
   page.append(entries.length?todoTiles(entries,today):text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
@@ -1006,6 +1041,9 @@ function task(t){
   const question=t.kind==='athlete-question'&&state().records[t.sourceRecordId]?.text;
   if(isAthlete(ui.role))return append(wrap,el('div',t.title,'task-title'),question&&el('div',question,'feature-copy'),
     t.due&&text(formatDate(t.due)));
+  if(t.pauseContact)return append(wrap,el('div',t.title,'task-title'),text(formatDate(t.due)),
+    row(ui.role==='superadmin'&&button('Возобновить',()=>accountingUI.resumeClient(state().clients[t.clientId]),'subtle'),
+      button('Перенести связь',()=>editTask(t),'subtle'),button('Оставить на паузе',()=>finishClientTask(t),'subtle')));
   if(question)return append(wrap,el('div','Вопрос спортсмена','task-title'),el('div',question,'feature-copy'),
     t.coachAnswer&&text(t.coachAnswer.text,'feature-copy'),
     row(button(t.coachAnswer?'Изменить ответ':'Ответить спортсмену',()=>replyToAthlete(t),'subtle')));
@@ -1099,15 +1137,7 @@ function pauseDetails(client) {
     client.pause?.returnWindow&&text('Ориентир возврата · '+client.pause.returnWindow),
     client.pause?.contactOn&&text('Связаться · '+formatDate(client.pause.contactOn)),
     row(button('Возобновить',()=>accountingUI.resumeClient(client)),category==='paused' &&
-      button('Настроить паузу',()=>modal('Пауза',form=>{
-        const pause = pauseEditor(client);
-        form.append(pause.element);
-        return ()=>commit(s=>{
-          const current = s.clients[client.id];
-          if (C.clientSection(current)!=='paused') throw Error('Статус клиента изменился. Открой карточку заново');
-          C.editClient(s,client.id,{pause:{...current.pause,...pause.values()}});
-        });
-      }),'subtle')));
+      button('Настроить паузу',()=>editClient(client.id,'Клиент',{openPause:true}),'subtle')));
 }
 
 function focusCard(type,id){
@@ -1317,12 +1347,11 @@ function renderClient(clientId,targetType,targetId){
     return athleteProfile(c);
   }
   const backLabel=ui.returnTo==='#admin/tariffs'?'← К тарифам':ui.returnTo.startsWith('#admin/team/')?'← К работе и выплатам':ui.returnTo.startsWith(scheduleRoute+'/')?'← К тренировке':
-    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#todo/birthdays':'← К дням рождения'}[ui.returnTo]||'← К списку клиентов';
+    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#todo/birthdays':'← К дням рождения','#todo/returns':'← К возвратам'}[ui.returnTo]||'← К списку клиентов';
   page.append(button(backLabel,()=>navigate(ui.returnTo),'back subtle'));
   const header=el('header',null,'stack client-header');
   append(header,append(el('div',null,'page-title'),el('h1',c.name),hasFinance(ui.role)&&button('Изменить',()=>editClient(c.id),'subtle')),chips(c),
-    text(contactSummary(c)),ui.role==='superadmin'&&c.role==='Клиент'&&c.status==='Активный'&&
-      button('Поставить на паузу',()=>openClientPause(c),'subtle'),
+    text(contactSummary(c)),
     ui.role==='superadmin'&&c.status==='На паузе'&&el('span','Доступы на паузе','chip'));
   const followUp=hasFinance(ui.role)&&pauseDetails(c);
   append(page,header,followUp);
@@ -2068,6 +2097,7 @@ function render(){
     }
   }else if(birthdayRoute(hash))root.append(renderTodo('birthdays'));
   else if(hash==='#todo/payments')root.append(renderTodo('payments'));
+  else if(hash==='#todo/returns'&&!athlete)root.append(renderTodo('returns'));
   else if(hash==='#todo/reimbursements')root.append(renderTodo('reimbursements'));
   else if(hash===scheduleRoute)root.append(renderTodo('schedule'));
   else if(hash===GROUP_STAFFING_ROUTE)root.append(calendarUI.groupSchedule());
