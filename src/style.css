@@ -275,6 +275,13 @@ progress{width:100%;height:12px;accent-color:var(--ink)}
 .telegram-recipient{font-size:16px;font-weight:600;line-height:1.4}
 .telegram-controls{gap:4px;margin:-4px 0 0 -8px}
 .telegram-templates{display:grid;gap:0;justify-items:start}
+.tg-page,.tg-broadcast,.tg-dialog-list{grid-template-columns:minmax(0,1fr)}
+.tg-dialog{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:start;align-items:center;border-bottom:1px solid var(--line);border-radius:0;padding-inline:0}
+.tg-dialog .small{text-align:end;max-width:14ch}
+.tg-member-list,.tg-preview-list{max-height:42vh;overflow:auto}
+.tg-member-list .checkbox,.tg-recipient{min-height:38px}
+.tg-preview-item{padding-block:8px;border-bottom:1px solid var(--line)}
+.tg-message{white-space:pre-wrap;overflow-wrap:anywhere}
 .template-button{font-size:15px;text-align:left;padding:9px 0}
 .telegram-delivery{padding:10px 0 0;border-top:1px solid var(--line);gap:4px}
 .telegram-delivery .row{gap:4px;margin-left:-8px}

@@ -220,7 +220,7 @@ export function setTelegramBinding(s,clientId,binding){
   if(s.settings.pendingTelegram?.[clientId])throw Error('Сначала проверь предыдущую неподтверждённую отправку');
   if(binding!==null&&(!binding||!/^[1-9]\d{0,19}$/.test(binding.peerId||'')))throw Error('Выбери получателя из результатов поиска');
   if(binding && Object.values(s.clients).some(other=>other.id!==clientId&&!other.mergedInto&&other.telegram?.peerId===binding.peerId)) throw Error('Эта переписка уже привязана к другой карточке');
-  if(c.telegram?.peerId!==binding?.peerId){c.telegramOpenedAt=null;c.telegramCheck=null;}
+  if(c.telegram?.peerId!==binding?.peerId){c.telegramOpenedAt=null;c.telegramCheck=null;delete c.telegramActivity;}
   c.telegram=binding===null?null:clone(binding);
   event(s,binding?'telegram-linked':'telegram-unlinked',clientId,clientId);
 }

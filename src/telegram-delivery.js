@@ -4,13 +4,13 @@ export function sameTelegramDestination(binding,attempt){
   return Boolean(binding?.peerId)&&(!attempt.peerId||binding.peerId===attempt.peerId&&account(binding)===account(attempt));
 }
 
-export function prepareTelegramAttempt(previous,binding,{key,text,taskId}){
+export function prepareTelegramAttempt(previous,binding,{key,text,taskId,kind}){
   if(!binding?.peerId)throw Error('Сначала привяжи переписку');
   if(previous&&!sameTelegramDestination(binding,previous))throw Error('Получатель изменился. Сначала закрой предыдущую попытку');
-  const retry=previous?.text===text;
+  const retry=previous?.text===text&&previous.kind===kind;
   if(previous&&!retry&&previous.delivery!=='not-sent')
     throw Error('Сначала проверь предыдущую попытку отправки');
-  return {key:retry?previous.key:key,text,taskId:retry?previous.taskId:taskId,
+  return {key:retry?previous.key:key,text,taskId:retry?previous.taskId:taskId,...(kind&&{kind}),
     peerId:binding.peerId,accountPeerId:account(binding),delivery:'unknown'};
 }
 

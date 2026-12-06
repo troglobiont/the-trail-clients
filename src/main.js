@@ -6,6 +6,7 @@ import {createUpdater} from './updates.js';
 import {currentServiceOrigin,parseConnection} from './connection.js';
 import {createRecipientSearch} from './telegram-picker.js';
 import {failedTelegramAttempt,prepareTelegramAttempt,sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
+import {createTelegramUI} from './telegram-ui.js';
 import {microphoneAccess,microphoneState} from './microphone.js';
 import {createAccountingUI} from './accounting-ui.js';
 import {applyLedger, LEDGER_FORMAT, parseLedgerImport} from './ledger-import.js';
@@ -88,6 +89,9 @@ function openClient(clientId,type,target){ui.returnTo=location.hash.startsWith('
 const detailsUI=createClientDetailsUI({state,ui,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,openClient,message,focusCard,
   canManageSportProfiles:(s,c)=>sportProfilesVisible(s,c,roleContext()),
   openAthleteEntry:(c,id)=>athleteUI.openEntry(c,id)});
+const telegramUI=createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,
+  clientPanel:telegramPanel,send:sendTelegramTemplate,
+  canManage:()=>ui.role==='superadmin',canConnect:()=>Boolean(state().settings.serviceURL&&window.TrailNative?.native)});
 const accountingUI=createAccountingUI({state,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,navigate,message,importLedger:()=>importDatabase(true),
   canManageTeam:()=>ui.role==='superadmin',
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}),
@@ -256,7 +260,7 @@ function renderRoleSwitch(){
       link.hash==='#clients'&&isAthlete(ui.role)||link.hash==='#profile'&&!isAthlete(ui.role)||
       link.hash==='#account'&&!hasFinance(ui.role)||link.hash==='#calendar'&&!['coach','athlete'].includes(ui.role)||
       link.hash==='#coach'&&!isAthlete(ui.role)||link.hash==='#admin'&&isAthlete(ui.role)||
-      link.hash==='#races'&&ui.role==='accountant'
+      link.hash==='#races'&&['accountant','superadmin'].includes(ui.role)||link.hash==='#tg'&&ui.role!=='superadmin'
     );
     if(link.hash==='#todo')link.textContent=isAthlete(ui.role)?'Сегодня':'ToDo';
   }
@@ -1347,7 +1351,7 @@ function renderClient(clientId,targetType,targetId){
     return athleteProfile(c);
   }
   const backLabel=ui.returnTo==='#admin/tariffs'?'← К тарифам':ui.returnTo.startsWith('#admin/team/')?'← К работе и выплатам':ui.returnTo.startsWith(scheduleRoute+'/')?'← К тренировке':
-    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#todo/birthdays':'← К дням рождения','#todo/returns':'← К возвратам'}[ui.returnTo]||'← К списку клиентов';
+    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#admin/races':'← К стартам','#tg':'← К TG','#todo/birthdays':'← К дням рождения','#todo/returns':'← К возвратам'}[ui.returnTo]||'← К списку клиентов';
   page.append(button(backLabel,()=>navigate(ui.returnTo),'back subtle'));
   const header=el('header',null,'stack client-header');
   append(header,append(el('div',null,'page-title'),el('h1',c.name),hasFinance(ui.role)&&button('Изменить',()=>editClient(c.id),'subtle')),chips(c),
@@ -1722,37 +1726,45 @@ async function openTelegramDraft(c,template){
   await open();
 }
 
-async function sendTelegramTemplate(c,template,taskId){
+async function sendTelegramTemplate(c,template,taskId,{broadcast=false}={}){
+  if(broadcast&&ui.role!=='superadmin')throw Error('Рассылка доступна суперадмину');
   const busy='telegram-'+c.id;
-  if(ui.busy.has(busy))return;
+  if(ui.busy.has(busy))throw Error('У клиента уже идёт отправка');
   ui.busy.add(busy);
   try{
     const previous=state().settings.pendingTelegram?.[c.id];
-    const operation=prepareTelegramAttempt(previous,c.telegram,{key:C.id('message'),text:template,taskId});
+    const kind=broadcast?'broadcast':undefined;
+    const operation=prepareTelegramAttempt(previous,c.telegram,{key:C.id('message'),text:template,taskId,kind});
     await commit(s=>{
       if(!sameTelegramDestination(s.clients[c.id]?.telegram,operation))throw Error('Получатель изменился. Открой его карточку заново');
+      if(broadcast&&C.clientSection(s.clients[c.id])!=='active')throw Error('Клиент больше не активен');
       s.settings.pendingTelegram={...s.settings.pendingTelegram,[c.id]:operation};
     },false);
     let result;
     try{
-      result=await service('/telegram/send',{peerId:operation.peerId,accountPeerId:operation.accountPeerId,text:template,idempotencyKey:operation.key});
+      result=await service('/telegram/send',{peerId:operation.peerId,accountPeerId:operation.accountPeerId,text:template,idempotencyKey:operation.key,...(kind&&{kind})});
       if(!result?.messageId||!result.sentAt||!Number.isFinite(Date.parse(result.sentAt)))throw Error('Сервис не подтвердил отправку');
     }catch(error){
       await commit(s=>{
         if(s.settings.pendingTelegram?.[c.id]?.key===operation.key)
           s.settings.pendingTelegram[c.id]=failedTelegramAttempt(operation,previous,error);
-      });
-      return;
+      },!broadcast);
+      return null;
     }
     await commit(s=>{
       const messageKey=operation.peerId+':'+result.messageId;
       C.confirmedContact(s,c.id,{at:result.sentAt,messageKey,source:'telegram-api'});
+      const current=s.clients[c.id];
+      if(sameTelegramDestination(current.telegram,operation)&&Date.parse(result.sentAt)>=(Date.parse(current.telegramActivity?.at)||0))
+        current.telegramActivity={peerId:operation.peerId,at:result.sentAt};
       const task=s.tasks[operation.taskId];
       if(task?.clientId===c.id&&task.needsReply&&task.phase!=='done'){
         C.markSent(s,task.id,result.sentAt,messageKey);ui.sendAck[task.id]=result.sentAt;
       }
       if(s.settings.pendingTelegram?.[c.id]?.key===operation.key)delete s.settings.pendingTelegram[c.id];
-    });message('Отправлено · '+formatDate(result.sentAt,true));
+    },!broadcast);
+    if(!broadcast)message('Отправлено · '+formatDate(result.sentAt,true));
+    return result;
   }finally{ui.busy.delete(busy);}
 }
 
@@ -1784,6 +1796,7 @@ function telegramPanel(c){
     panel.append(append(el('div',null,'row telegram-controls'),
       button('Изменить получателя',()=>bindTelegram(c),'subtle'),
       button('Отвязать переписку',()=>unbindTelegram(c),'subtle')));
+    if(ui.role==='superadmin'&&c.role==='Клиент')panel.append(telegramUI.addressing(c));
   }else{
     append(panel,text('Переписка ещё не привязана'),button('Привязать переписку',()=>bindTelegram(c),'subtle'));
     if(pending)panel.append(telegramAttemptPanel(c,pending));
@@ -2124,6 +2137,8 @@ function render(){
     button('← К профилю',()=>navigate('#profile'),'back subtle'),el('h1','Оплаты'),accountingUI.clientPanel(person,{readOnly:true}))
     :chooseAthlete()):accountingUI.page());
   else if(hash==='#races')root.append(detailsUI.races(athlete?{participantId:person?.id||null}:undefined));
+  else if(hash==='#admin/races')root.append(append(el('div',null,'stack'),button('← К админу',()=>navigate('#admin'),'back subtle'),detailsUI.races()));
+  else if(hash==='#tg')root.append(telegramUI.page());
   else if(hash==='#admin')root.append(adminUI.page({athlete,person,pausedBenefits}));
   else if(hash==='#admin/my-account')root.append(adminUI.myAccount());
   else if(hash.startsWith('#admin/team/'))root.append(adminUI.card(hash.split('/')[2]));

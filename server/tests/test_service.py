@@ -5,7 +5,7 @@ import unittest
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
-from server.service import authorized, cached_operation, validate_result, telegram_send, transcribe, telegram_search, telegram_status
+from server.service import authorized, cached_operation, validate_result, telegram_send, transcribe, telegram_search, telegram_status, telegram_activity
 
 class ServiceTests(unittest.TestCase):
     def test_auth_never_accepts_unconfigured_service(self):
@@ -45,6 +45,21 @@ class ServiceTests(unittest.TestCase):
             telegram_send({"peerId": "123", "text": "Unrequested generated message"})
         with self.assertRaises(ValueError):
             telegram_send({"peerId": "123", "accountPeerId": "wrong", "text": "Привет! Как дела?"})
+
+    def test_broadcast_requires_verified_account_and_bounded_personal_payload(self):
+        payload = {"peerId": "123", "accountPeerId": "456", "kind": "broadcast", "text": "Саша, привет!",
+                   "idempotencyKey": "message-12345678-1234-1234-1234-123456789012"}
+        with patch('server.service.cached_operation', return_value={"messageId": "789"}) as operation:
+            self.assertEqual(telegram_send(payload), {"messageId": "789"})
+            self.assertEqual(operation.call_args.args[1]['kind'], 'broadcast')
+        for changes in ({'accountPeerId': None}, {'peerId': '-100'}, {'text': 'x' * 1001}, {'idempotencyKey': 'repeat'}):
+            with self.assertRaises(ValueError):
+                telegram_send({**payload, **changes})
+
+    def test_activity_requires_a_bounded_list_of_personal_peers(self):
+        for peers in ([], ['-100'], [123], ['123'] * 151):
+            with self.assertRaises(ValueError):
+                telegram_activity({'accountPeerId': '321', 'peerIds': peers})
 
     def test_cancellation_message_uses_existing_idempotent_private_delivery(self):
         text = "Групповая тренировка отменена.\n28 нояб. · 18:00–19:00 · Парк\nИз-за погоды"

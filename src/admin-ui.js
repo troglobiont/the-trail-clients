@@ -28,6 +28,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     const tariffs=hasFinance(ui.role)&&section('Тарифы','admin-tariffs',[tariffsPanel()]);
     const venues=(canManageTeam||ui.role==='coach')&&section('Места тренировок','admin-training-venues',[venuesPanel()]);
     return append(el('div',null,'stack-lg admin-page'),el('h1',athlete?'Ещё':'Админ'),
+      canManageTeam&&row(button('Старты',()=>navigate('#admin/races'),'subtle')),
       ui.role==='coach'&&row(button('Мой учёт',()=>navigate('#admin/my-account'),'subtle')),partners,team,tariffs,venues,
       athlete&&isOwnerPerson(person)&&section('Интеграции','preview-athlete-integrations',[
         button('Источники данных',()=>openClient(person.id,'sources'),'subtle')

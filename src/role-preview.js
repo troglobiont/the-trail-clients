@@ -86,6 +86,9 @@ export function sportProfilesVisible(state,client,{role,coachId=OWNER_COACH}){
 }
 
 export function previewRoute(hash,{role,athleteId}){
+  if(hash==='#tg'&&role!=='superadmin')return '#todo';
+  if(hash==='#races'&&role==='superadmin')return '#admin/races';
+  if(hash==='#admin/races'&&role!=='superadmin')return role==='accountant'?'#todo':'#races';
   if(role!=='superadmin'&&hash==='#assistant')return '#todo';
   if(role!=='coach'&&hash==='#admin/my-account')return '#admin';
   if(role!=='superadmin'&&hash.startsWith('#admin/team/'))return '#admin';

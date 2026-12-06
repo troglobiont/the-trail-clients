@@ -35,7 +35,9 @@ test('role routes do not open hidden pages or another athlete card',()=>{
   assert.equal(previewRoute('#account',{role:'coach'}),'#todo');
   assert.equal(previewRoute('#todo/payments',{role:'coach'}),'#todo');
   assert.equal(previewRoute('#races',{role:'accountant'}),'#todo');
-  assert.equal(previewRoute('#races',{role:'superadmin'}),'#races');
+  assert.equal(previewRoute('#races',{role:'superadmin'}),'#admin/races');
+  assert.equal(previewRoute('#tg',{role:'superadmin'}),'#tg');
+  for(const role of ['coach','accountant','athlete'])assert.equal(previewRoute('#tg',{role}),'#todo');
 });
 
 test('coach answers close the linked task and stay in the correct athlete history',()=>{

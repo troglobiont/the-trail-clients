@@ -194,6 +194,10 @@ def telegram_send(payload):
     key = str(payload.get("idempotencyKey", ""))
     kind = payload.get("kind")
     valid_text = isinstance(text, str) and kind is None and text in TEMPLATES
+    if kind == "broadcast":
+        valid_text = (isinstance(text, str) and 1 <= len(text.strip()) <= 1000 and len(text) <= 1000
+                      and "\x00" not in text and expected_account is not None
+                      and bool(re.fullmatch(r"message-[a-f0-9-]{36}", key)))
     if kind == "training-cancellation" and isinstance(text, str) and len(text) <= 600:
         lines = text.split("\n", 2)
         valid_text = (len(lines) >= 2 and lines[0] in CANCELLATION_TITLES
@@ -220,6 +224,8 @@ def telegram_send(payload):
             recipient = await client.get_input_entity(int(peer_id))
             if not isinstance(recipient, types.InputPeerUser):
                 raise ValueError("Нужна личная переписка с клиентом")
+            if kind == "broadcast" and not telegram_user(await client.get_entity(recipient)):
+                raise ValueError("Нужен личный чат с клиентом")
             random_id = int.from_bytes(hashlib.sha256((peer_id + ":" + key).encode()).digest()[:8], "big", signed=True)
             result = await client(functions.messages.SendMessageRequest(peer=recipient, message=text, random_id=random_id, no_webpage=True))
             message_id = getattr(result, "id", None)
@@ -238,6 +244,8 @@ def telegram_send(payload):
     identity = {"peerId": peer_id, "text": text}
     if expected_account is not None:
         identity["accountPeerId"] = str(expected_account)
+    if kind == "broadcast":
+        identity["kind"] = kind
     return cached_operation("telegram-" + key, identity, lambda: asyncio.run(send()))
 
 def telegram_operation(operation):
@@ -272,6 +280,41 @@ def telegram_status(_payload):
         if not account:
             raise RuntimeError("A personal Telegram account is required")
         return {"connected": True, "account": account}
+    return telegram_operation(inspect)
+
+def telegram_activity(payload):
+    recipients = payload.get("peerIds")
+    owner = str(payload.get("accountPeerId", ""))
+    if (not re.fullmatch(r"[1-9][0-9]{0,18}", owner) or not isinstance(recipients, list)
+            or not 1 <= len(recipients) <= 150 or any(not isinstance(peer, str)
+                or not re.fullmatch(r"[1-9][0-9]{0,18}", peer) for peer in recipients)):
+        raise ValueError("Проверь список личных чатов")
+
+    async def inspect(client, functions, types):
+        if str((await client.get_me()).id) != owner:
+            raise ValueError("Аккаунт Telegram изменился")
+        peers = []
+        for peer in dict.fromkeys(recipients):
+            if peer == owner:
+                continue
+            try:
+                input_peer = await client.get_input_entity(int(peer))
+            except ValueError:
+                continue
+            if isinstance(input_peer, types.InputPeerUser) and input_peer.user_id == int(peer):
+                peers.append(types.InputDialogPeer(input_peer))
+        activities = []
+        for start in range(0, len(peers), 50):
+            dialogs = await client(functions.messages.GetPeerDialogsRequest(peers[start:start+50]))
+            direct = {user.id for user in dialogs.users if telegram_user(user)}
+            latest = {(d.peer.user_id,d.top_message) for d in dialogs.dialogs
+                      if isinstance(d, types.Dialog) and isinstance(d.peer, types.PeerUser) and d.peer.user_id in direct}
+            activities.extend({"peerId": str(m.peer_id.user_id), "messageId": str(m.id),
+                               "at": m.date.isoformat(), "direction": "out" if m.out else "in"}
+                              for m in dialogs.messages if isinstance(m, types.Message)
+                              and isinstance(m.peer_id, types.PeerUser) and (m.peer_id.user_id,m.id) in latest)
+        return {"activity": activities}
+
     return telegram_operation(inspect)
 
 def telegram_search(payload):
@@ -367,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             payload = json.loads(self.rfile.read(size))
             handlers = {"/records/parse": parse_record, "/audio/transcribe": transcribe, "/telegram/send": telegram_send,
-                        "/telegram/status": telegram_status, "/telegram/search": telegram_search, "/agent/status": agent_status,
+                        "/telegram/status": telegram_status, "/telegram/search": telegram_search, "/telegram/activity": telegram_activity, "/agent/status": agent_status,
                         "/calendar/list": calendar_list, "/calendar/book": calendar_book, "/calendar/align": calendar_align,
                         "/calendar/change": calendar_change, "/calendar/gym-week": calendar_gym_week,
                         "/calendar/book-gym": calendar_book_gym, "/calendar/book-personal": calendar_book_personal}
