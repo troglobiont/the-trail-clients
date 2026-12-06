@@ -272,7 +272,7 @@ test('cloud saves a time-only move on the same day for an existing gym session',
     expected:{start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location}};
   const response=await send(edit);
   assert.equal(response.status,200);
-  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-06');
+  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-06.2');
   const {event}=await response.json();
   assert.equal(event.id,raw.id);
   assert.equal(event.start,'2026-12-02T14:00:00.000Z');
@@ -321,5 +321,35 @@ test('group booking creates one approved slot and rejects a conflicting assignme
   assert.equal((await send({...book,coachName:'Сергей Тестов'})).status,409);
   assert.equal((await send({...book,day:'2026-12-05'})).status,400);
   assert.equal(rows.size,1);
+  assert.equal(log.length,1);
+});
+
+test('outdoor copy keeps the street venue and excludes gyms without duplicating manually booked slots',async()=>{
+  const record=(id,name,location,start,end)=>({id,summary:'Персональная · '+name+' · Сергей',location,
+    description:'Старый протокол',start:{dateTime:start},end:{dateTime:end},etag:'tag-'+id});
+  const outdoors=record('street','Кристина Пример','Улица · ТЦ Галерея','2026-11-30T09:00:00+01:00','2026-11-30T10:00:00+01:00');
+  const gym=record('gym','Другой Клиент','Зал · Mega Gym','2026-12-01T12:00:00+01:00','2026-12-01T13:00:00+01:00');
+  const {send,rows,log}=await writableCalendar([outdoors,gym],'2026-12-06T08:00:00Z');
+  const from='2026-12-07',preview={action:'preview-personal-week',from,kind:'outside'};
+  const source=(await (await send(preview)).json()).source;
+  assert.deepEqual(source.map(event=>event.id),['street']);
+  assert.deepEqual((await (await send({...preview,kind:'gym'})).json()).source.map(event=>event.id),['gym']);
+  assert.equal((await send({...preview,kind:'group'})).status,400);
+  const item={sourceId:outdoors.id,sourceStart:source[0].start,sourceEnd:source[0].end,sourceLocation:outdoors.location,
+    sourceTitle:outdoors.summary,clientId:'outdoor-client',clientName:'Кристина Пример',day:from,time:'09:00',minutes:60,
+    location:outdoors.location,allowSameDay:true};
+  const publish={action:'publish-personal-week',from,kind:'outside',rows:[item]};
+  const manual=record('manual','Кристина Пример',outdoors.location,'2026-12-07T09:00:00+01:00','2026-12-07T10:00:00+01:00');
+  rows.set(manual.id,manual);
+  assert.deepEqual((await (await send(publish)).json()).results,[{sourceId:'street',status:'existing'}]);
+  assert.equal(log.length,0);
+  rows.delete(manual.id);
+  assert.deepEqual((await (await send(publish)).json()).results,[{sourceId:'street',status:'created'}]);
+  assert.deepEqual((await (await send(publish)).json()).results,[{sourceId:'street',status:'existing'}]);
+  const copy=rows.get(log[0][1]);
+  assert.equal(copy.location,outdoors.location);
+  assert.equal(copy.start.dateTime,'2026-12-07T08:00:00.000Z');
+  assert.doesNotMatch(copy.description,/Старый протокол/u);
+  assert.equal(calendarEvent(copy,'test-calendar').copySource,'street');
   assert.equal(log.length,1);
 });

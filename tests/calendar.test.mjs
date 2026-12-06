@@ -6,7 +6,7 @@ import {localDate} from '../src/model-utils.js';
 import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {athletePlanSessions,combineAthleteWeek} from '../src/training-calendar-ui.js';
-import {gymDraftStatus} from '../src/gym-week-ui.js';
+import {personalCopyStatus} from '../src/personal-week-copy.js';
 import {calendarEvent} from '../server/calendar-edge.js';
 import {OWNER_COACH,previewGroupScheduleVisible} from '../src/role-preview.js';
 
@@ -87,7 +87,7 @@ test('gym draft distinguishes past dates, prior copies, trainer overlaps and a s
   const from='2026-11-30',now=new Date('2026-11-30T10:00:00+01:00'),gym=value=>value==='Зал';
   const proposed={sourceId:'last',clientId:'a',day:'2026-12-01',time:'18:00',location:'Зал',minutes:60};
   const event={clientId:'a',location:'Зал',start:'2026-12-01T19:00:00+01:00',end:'2026-12-01T20:00:00+01:00'};
-  const status=(item,target)=>gymDraftStatus({...proposed,...item},target,from,gym,now);
+  const status=(item,target)=>personalCopyStatus({...proposed,...item},target,from,gym,now);
   assert.equal(status({day:from,time:'09:00'},[]),'past');
   assert.equal(status({time:'19:00'},[event]),'existing');
   assert.equal(status({},[{...event,copyWeek:from,copySource:'last'}]),'existing');

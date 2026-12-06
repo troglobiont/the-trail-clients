@@ -2,7 +2,7 @@
 // Google credentials stay in server secrets; callers use their existing app login.
 const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type',
   'Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store','Content-Type':'application/json'};
-const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-06'};
+const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-06.2'};
 const fields = 'id,summary,start,end,location,status,colorId,description,extendedProperties,recurringEventId,recurrence,attendees(self),etag';
 const encoder = new TextEncoder();
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/u,'');
@@ -69,10 +69,11 @@ export function calendarEvent(raw,calendar,includeGroups=false) {
     ...(raw.colorId&&{colorId:raw.colorId}),
     ...(raw.extendedProperties?.private?.trailGroupCopy&&{copiedWeek:raw.extendedProperties.private.trailGroupCopy}),
     canEdit:Boolean(raw.etag&&!raw.recurrence),url};
+  const properties=raw.extendedProperties?.private;
+  const copySource=properties?.trailOutdoorCopySource??properties?.trailGymCopySource;
+  const copyWeek=properties?.trailOutdoorCopyWeek??properties?.trailGymCopyWeek;
   return {id:raw.id,title,start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location||'',
-    clientId:raw.extendedProperties?.private?.trailClientId || null,
-    ...(raw.extendedProperties?.private?.trailGymCopySource&&{copySource:raw.extendedProperties.private.trailGymCopySource}),
-    ...(raw.extendedProperties?.private?.trailGymCopyWeek&&{copyWeek:raw.extendedProperties.private.trailGymCopyWeek}),
+    clientId:properties?.trailClientId||null,...(copySource&&{copySource}),...(copyWeek&&{copyWeek}),
     canEdit:Boolean(raw.etag && !raw.recurrence),canAlign:!Boolean(raw.attendees?.length || raw.recurringEventId || raw.recurrence),
     url};
 }
@@ -95,7 +96,8 @@ const sergeyEvents=events=>events.filter(event=>event.kind!=='group'||/(^|[^\p{L
 const missing=response=>[404,410].includes(response.status);
 const stale=response=>missing(response)||response.status===412;
 const updates={sendUpdates:'none'};
-const personalActions=['align-personal','edit-personal','cancel-personal','book-personal','book-task','preview-gym-week','publish-gym-week'];
+const personalCopyActions=['preview-gym-week','publish-gym-week','preview-personal-week','publish-personal-week'];
+const personalActions=['align-personal','edit-personal','cancel-personal','book-personal','book-task',...personalCopyActions];
 
 async function stableId(key,length=40){
   const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(key)));
@@ -208,8 +210,11 @@ async function bookPersonal({input,calendarId,google,listEvents,now}){
   return receipt(calendarEvent(await response.json(),calendarId),'created');
 }
 
-async function copyGymWeek({input,calendarId,list,google,now}){
-  const {from,rows}=input,preview=input.action==='preview-gym-week';
+async function copyPersonalWeek({input,calendarId,list,google,now}){
+  const {from,rows,action}=input,preview=action.startsWith('preview-');
+  const kind=action.endsWith('-gym-week')?'gym':input.kind;
+  const matchesPlace=kind==='gym'?gymPlace:kind==='outside'?outdoorPlace:null;
+  if(!matchesPlace)throw changeError(400,'Выбери «Зал» или «Улица».');
   const today=localStamp(now()).slice(0,10);
   const monday=dayShift(today,-((new Date(today).getUTCDay()+6)%7));
   if(from!==monday&&from!==dayShift(monday,7))throw changeError(400,'Выбери эту или следующую неделю.');
@@ -222,7 +227,7 @@ async function copyGymWeek({input,calendarId,list,google,now}){
   }
   const previous=dayShift(from,-7),next=dayShift(from,7);
   const [previousEvents,targetEvents]=await Promise.all([list(previous,from,false),list(from,next,true)]);
-  const source=previousEvents.filter(event=>gymPlace(event.location)&&localStamp(event.start).slice(0,10)>=previous);
+  const source=previousEvents.filter(event=>matchesPlace(event.location)&&localStamp(event.start).slice(0,10)>=previous);
   const target=sergeyEvents(targetEvents);
   if(preview)return {source,target};
   const sources=new Map(source.map(event=>[event.id,event]));
@@ -233,28 +238,29 @@ async function copyGymWeek({input,calendarId,list,google,now}){
     let status='source-changed';
     if(sourceEvent&&(!sourceEvent.clientId||sourceEvent.clientId===item.clientId)&&sourceEvent.title===item.sourceTitle
         &&sameSlot(sourceEvent,{start:{dateTime:item.sourceStart},end:{dateTime:item.sourceEnd}},item.sourceLocation)){
-      status=await copyGymSlot({item,from,next,last,target,calendarId,google,now});
+      status=await copyPersonalSlot({item,from,next,last,target,calendarId,google,now,kind,matchesPlace});
     }
     results.push({sourceId:item.sourceId,status});
   }
   return {results};
 }
 
-async function copyGymSlot({item,from,next,last,target,calendarId,google,now}){
+async function copyPersonalSlot({item,from,next,last,target,calendarId,google,now,kind,matchesPlace}){
   let timing;
   try{timing=personalTimes(item);}catch{return 'invalid-slot';}
   const start=Date.parse(timing.start.dateTime);
   if(item.day<from||item.day>=next||start<=now()||Date.parse(timing.end.dateTime)>last||!validLocation(item.location)
-      ||!gymPlace(item.location.trim()))return 'invalid-slot';
+      ||!matchesPlace(item.location.trim()))return 'invalid-slot';
   const title=personalTitle(item.clientName);
   const isCopy=event=>event.copySource===item.sourceId&&event.copyWeek===from;
-  const clientMeetings=target.filter(event=>sameClient(event,item.clientId,title)&&gymPlace(event.location));
+  const clientMeetings=target.filter(event=>sameClient(event,item.clientId,title)&&matchesPlace(event.location));
   if(target.some(isCopy)||clientMeetings.some(event=>Date.parse(event.start)===start))return 'existing';
   if(target.some(event=>overlaps(event,timing)))return 'overlap';
   if(!item.allowSameDay&&clientMeetings.some(event=>localStamp(event.start).slice(0,10)===item.day))return 'same-day';
-  const id=await stableId(`gym-week\n${calendarId}\n${from}\n${item.sourceId}`);
-  const body=personalBody(id,item.clientName,item.location.trim(),timing,
-    {trailClientId:item.clientId,trailGymCopySource:item.sourceId,trailGymCopyWeek:from});
+  const id=await stableId(`${kind}-week\n${calendarId}\n${from}\n${item.sourceId}`);
+  const copyFields=kind==='gym'?{trailGymCopySource:item.sourceId,trailGymCopyWeek:from}:
+    {trailOutdoorCopySource:item.sourceId,trailOutdoorCopyWeek:from};
+  const body=personalBody(id,item.clientName,item.location.trim(),timing,{trailClientId:item.clientId,...copyFields});
   try{
     const response=await google('',{...updates,fields:'id'},{method:'POST',body,write:true});
     if(response.ok){target.push(calendarEvent(body,calendarId));return 'created';}
@@ -459,7 +465,7 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
         if (length>96000) throw Error();
         input=JSON.parse(body);
         if(!input||typeof input!=='object'||Array.isArray(input))throw Error();
-        if(input.action!=='publish-gym-week'&&length>32000)throw Error();
+        if(!['publish-gym-week','publish-personal-week'].includes(input.action)&&length>32000)throw Error();
       } catch { return reply(400,{error:'Не удалось прочитать запрос расписания'}); }
       if(input.action===undefined){
         try{calendarRange(input);}
@@ -496,7 +502,7 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
       const context={input,calendarId,list,listEvents,google,now};
       if(input.action==='book-group')return reply(200,await bookGroup(context));
       if(input.action==='copy-group-week')return reply(200,await copyGroupWeek(context));
-      if(input.action==='preview-gym-week'||input.action==='publish-gym-week')return reply(200,await copyGymWeek(context));
+      if(personalCopyActions.includes(input.action))return reply(200,await copyPersonalWeek(context));
       if(input.action==='book-personal'||input.action==='book-task')return reply(200,await bookPersonal(context));
       if(personalActions.includes(input.action))return reply(200,await changePersonal(context));
       if(input.action)return reply(200,await editGroupEvent(context));

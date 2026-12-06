@@ -6,7 +6,7 @@ import {assignedCoach,calendarGroupCoach,coachContact,groupCoach,OWNER_COACH,pre
 import {GROUP_REPORT,assignableGroupCoach,groupCompletion,groupEventReference,groupRecords,groupStaffing,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
 import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
-import {gymCopyRow,gymDraftStatus} from './gym-week-ui.js';
+import {personalCopyRow,personalCopyStatus} from './personal-week-copy.js';
 import {inlineSelect} from './inline-select.js';
 
 const clock = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, hour:'2-digit', minute:'2-digit'});
@@ -313,20 +313,23 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const range=start=>formatDate(start)+' — '+formatDate(addDays(start,6));
     let summary,hasIssues;
     modal('Как на прошлой неделе',(form,enable)=>{
-      const group=input('checkbox'),gym=input('checkbox');
-      group.checked=gym.checked=true;
+      const choices=['group','gym','outside'].map(kind=>{
+        const control=input('checkbox');
+        control.checked=true;
+        return {kind,control};
+      });
       const choice=(control,label)=>append(el('label',null,'checkbox'),control,el('span',label));
       const status=text('','muted small');
       status.setAttribute('role','status');
       append(form,text(range(previous)+' → '+range(from)),
-        row(choice(group,'Группа'),choice(gym,'Зал')),text('Скопируются слоты. Описания тренировок останутся пустыми.'),status);
-      const update=()=>enable(group.checked||gym.checked);
-      for(const control of [group,gym])control.addEventListener('change',update);
+        row(...choices.map(({kind,control})=>choice(control,TRAINING_KIND_LABELS[kind]))),text('Скопируются слоты. Описания тренировок останутся пустыми.'),status);
+      const update=()=>enable(choices.some(({control})=>control.checked));
+      for(const {control} of choices)control.addEventListener('change',update);
       update();
       return async()=>{
         if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
         const tasks=[];
-        if(group.checked)tasks.push(['Группа',async()=>{
+        if(choices[0].control.checked)tasks.push(['Группа',async()=>{
           const source=await dataSource.loadWeek(previous);
           if(source.mode!=='live')throw Error('Не удалось прочитать предыдущую неделю');
           const coaches=source.events.filter(event=>event.kind==='group').flatMap(event=>{
@@ -339,35 +342,12 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
           if(result.sourceCount&&!result.failed)copiedGroupWeeks.add(from);
           return {created:result.created,existing:result.skipped,skipped:0,failed:result.failed};
         }]);
-        if(gym.checked)tasks.push(['Зал',async()=>{
-          const data=await writeCalendar({action:'preview-gym-week',from});
-          if(!Array.isArray(data?.source)||!Array.isArray(data.target))throw Error('Не удалось прочитать предыдущую неделю');
-          const target=data.target.map(event=>({...event,clientId:event.clientId||cancellationRecipients(state(),event)[0]?.id}));
-          const isGym=location=>calendarPlace(location)==='Зал';
-          let skipped=0,existing=0;
-          const rows=data.source.flatMap(event=>{
-            const client=cancellationRecipients(state(),event)[0];
-            const day=addDays(localDate(new Date(event.start)),7);
-            if(client?.status!=='Активный'||!athleteScheduleKinds(state(),client.id,day).includes('gym')){
-              skipped++;return [];
-            }
-            const row=gymCopyRow(event,client,day);
-            const issue=gymDraftStatus(row,target,from,isGym);
-            if(issue==='existing'){existing++;return [];}
-            if(issue){skipped++;return [];}
-            return [row];
-          });
-          const result=rows.length?await writeCalendar({action:'publish-gym-week',from,rows}):{results:[]};
-          if(!Array.isArray(result?.results)||result.results.length!==rows.length)
-            throw Error('Календарь не подтвердил запись');
-          return {
-            created:result.results.filter(item=>item.status==='created').length,
-            existing:existing+result.results.filter(item=>item.status==='existing').length,
-            skipped:skipped+result.results.filter(item=>['overlap','same-day'].includes(item.status)).length,
-            failed:result.results.filter(item=>!['created','existing','overlap','same-day'].includes(item.status)).length
-          };
-        }]);
-        enable(false);group.disabled=gym.disabled=true;
+        for(const {kind,control} of choices.slice(1)){
+          if(!control.checked)continue;
+          tasks.push([TRAINING_KIND_LABELS[kind],()=>copyPersonalWeek(from,kind)]);
+        }
+        enable(false);
+        for(const {control} of choices)control.disabled=true;
         status.textContent='Создаю слоты…';
         summary=[];hasIssues=false;
         try{
@@ -382,10 +362,40 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
         }finally{
           dataSource.invalidate();
           void refresh();
-          group.disabled=gym.disabled=false;update();
+          for(const {control} of choices)control.disabled=false;
+          update();
         }
       };
     },{saveLabel:'Скопировать слоты',onSaved:()=>message(summary.join(' · '),hasIssues)});
+  }
+
+  async function copyPersonalWeek(from,kind){
+    const data=await writeCalendar({action:'preview-personal-week',from,kind});
+    if(!Array.isArray(data?.source)||!Array.isArray(data.target))throw Error('Не удалось прочитать предыдущую неделю');
+    const target=data.target.map(event=>({...event,clientId:event.clientId||cancellationRecipients(state(),event)[0]?.id}));
+    const matchesPlace=location=>personalKind(calendarPlace(location))===kind;
+    let skipped=0,existing=0;
+    const rows=data.source.flatMap(event=>{
+      const client=cancellationRecipients(state(),event)[0];
+      const day=addDays(localDate(new Date(event.start)),7);
+      if(client?.status!=='Активный'||!athleteScheduleKinds(state(),client.id,day).includes(kind)){
+        skipped++;return [];
+      }
+      const row=personalCopyRow(event,client,day);
+      const issue=personalCopyStatus(row,target,from,matchesPlace);
+      if(issue==='existing'){existing++;return [];}
+      if(issue){skipped++;return [];}
+      return [row];
+    });
+    const result=rows.length?await writeCalendar({action:'publish-personal-week',from,kind,rows}):{results:[]};
+    if(!Array.isArray(result?.results)||result.results.length!==rows.length)
+      throw Error('Календарь не подтвердил запись');
+    return {
+      created:result.results.filter(item=>item.status==='created').length,
+      existing:existing+result.results.filter(item=>item.status==='existing').length,
+      skipped:skipped+result.results.filter(item=>['overlap','same-day'].includes(item.status)).length,
+      failed:result.results.filter(item=>!['created','existing','overlap','same-day'].includes(item.status)).length
+    };
   }
 
   function bookGroup(refresh){
