@@ -2,7 +2,7 @@
 // Google credentials stay in server secrets; callers use their existing app login.
 const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type',
   'Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store','Content-Type':'application/json'};
-const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-02'};
+const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-06'};
 const fields = 'id,summary,start,end,location,status,colorId,description,extendedProperties,recurringEventId,recurrence,attendees(self),etag';
 const encoder = new TextEncoder();
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/u,'');
@@ -330,6 +330,34 @@ async function copyGroupWeek({input,calendarId,list,google,now}){
   return result;
 }
 
+async function bookGroup({input,calendarId,listEvents,google,now}){
+  const {bookingId,coachName}=input;
+  if(!clientKey(bookingId)||!label(coachName)||!label(input.location)||gymPlace(input.location))
+    throw changeError(400,'Выбери тренера и место групповой тренировки.');
+  const coach=coachName.trim(),location=input.location.trim();
+  const timing=personalTimes(input,15,180);
+  if(Date.parse(timing.start.dateTime)<=now())throw changeError(400,'Выбери время в будущем.');
+  const position=slot({start:timing.start.dateTime,location});
+  const receive=(event,status)=>{
+    if(event?.kind==='group'&&event.coachName===coach&&sameSlot(event,timing,location))return {event,status};
+    throw changeError(409,'Этот групповой слот уже занят. Проверь расписание.');
+  };
+  const existing=(await listEvents({timeMin:timing.start.dateTime,timeMax:timing.end.dateTime},true))
+    .find(event=>event.kind==='group'&&slot(event)===position);
+  if(existing)return receive(existing,'existing');
+  const id=await stableId('group-booking\n'+calendarId+'\n'+position+'\n'+bookingId);
+  const colorId=colorForCoach(coach);
+  const body={id,...staffingFields(location,coach,'approved'),location,...timing,...(colorId&&{colorId})};
+  const response=await google('',{...updates,fields},{method:'POST',body,write:true});
+  if(response.status===409){
+    const current=await google('/'+id,{fields});
+    if(current.ok)return receive(calendarEvent(await current.json(),calendarId,true),'existing');
+    throw changeError(409,'Этот слот ранее изменили или отменили. Проверь расписание.');
+  }
+  requireCalendarWrite(response);
+  return receive(calendarEvent(await response.json(),calendarId,true),'created');
+}
+
 async function editGroupEvent({input,calendarId,google,now}){
   const {action,id,expected}=input;
   if(!eventId(id)||!expected)throw changeError(400,'Не найдена групповая тренировка');
@@ -436,7 +464,7 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
       if(input.action===undefined){
         try{calendarRange(input);}
         catch(error){return reply(400,{error:error.message});}
-      }else if(!['copy-group-week','move-group','edit-group','cancel-group','assign-group',...personalActions].includes(input.action)){
+      }else if(!['copy-group-week','book-group','move-group','edit-group','cancel-group','assign-group',...personalActions].includes(input.action)){
         return reply(400,{error:'Эта операция расписания недоступна'});
       }
       const settings = env('TRAIL_GOOGLE_CALENDAR');
@@ -466,6 +494,7 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
       }
       const list=(from,to,includeGroups)=>listEvents(calendarRange({from,to}),includeGroups);
       const context={input,calendarId,list,listEvents,google,now};
+      if(input.action==='book-group')return reply(200,await bookGroup(context));
       if(input.action==='copy-group-week')return reply(200,await copyGroupWeek(context));
       if(input.action==='preview-gym-week'||input.action==='publish-gym-week')return reply(200,await copyGymWeek(context));
       if(input.action==='book-personal'||input.action==='book-task')return reply(200,await bookPersonal(context));

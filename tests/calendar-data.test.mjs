@@ -190,6 +190,7 @@ test('copy, move and cancel use the club calendar and do not recreate processed 
   const group=(id,summary,day,time)=>({id,summary,start:{dateTime:day+'T'+time+':00+01:00'},
     end:{dateTime:day+'T'+time+':00+00:00'},location:'Парк',etag:'tag-'+id});
   const source=group('source-a','Группа · Парк · Сергей','2027-03-27','17:30');
+  source.description='Протокол исходной недели';
   const blocked=group('source-b','Группа · Парк · Сергей','2027-03-26','17:30');
   const existing=group('manual','Группа · Парк · Алексей','2027-04-02','16:30');
   const {send,rows,log}=await writableCalendar([source,blocked,existing],'2027-03-27T20:00:00Z');
@@ -200,6 +201,7 @@ test('copy, move and cancel use the club calendar and do not recreate processed 
   assert.equal(newEvent.summary,'Группа · Парк · Алексей Тестов');
   assert.equal(newEvent.colorId,'6');
   assert.match(newEvent.description,/Статус назначения: предварительное/u);
+  assert.doesNotMatch(newEvent.description,/Протокол исходной недели/u);
   assert.equal(newEvent.extendedProperties.private.trailRosterCoach,'Сергей');
   const expected={start:newEvent.start.dateTime,end:newEvent.end.dateTime,location:newEvent.location};
   const edit={action:'move-group',id,expected,day:'2027-04-03',time:'18:00'};
@@ -270,7 +272,7 @@ test('cloud saves a time-only move on the same day for an existing gym session',
     expected:{start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location}};
   const response=await send(edit);
   assert.equal(response.status,200);
-  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-02');
+  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-06');
   const {event}=await response.json();
   assert.equal(event.id,raw.id);
   assert.equal(event.start,'2026-12-02T14:00:00.000Z');
@@ -281,7 +283,7 @@ test('cloud saves a time-only move on the same day for an existing gym session',
 });
 
 test('cloud gym copies link to their original and cannot change its client or repeat a processed copy',async()=>{
-  const raw={id:'original',summary:'Персональная · Клиент · Сергей',location:'Mega Gym',etag:'old',
+  const raw={id:'original',summary:'Персональная · Клиент · Сергей',location:'Mega Gym',etag:'old',description:'Старый протокол',
     start:{dateTime:'2026-11-25T08:00:00+01:00'},end:{dateTime:'2026-11-25T09:00:00+01:00'}};
   const {send,rows,log}=await writableCalendar([raw],'2026-12-01T08:00:00Z');
   const align={action:'align-personal',eventId:raw.id,clientId:'client-1',clientName:'Тестовый Клиент',expectedTitle:raw.summary};
@@ -300,5 +302,24 @@ test('cloud gym copies link to their original and cannot change its client or re
   assert.deepEqual(await (await send(publish)).json(),{results:[{sourceId,status:'existing'}]});
   const copy=rows.get(log[1][1]);
   assert.deepEqual(copy.extendedProperties.private,{trailClientId:'client-1',trailGymCopySource:sourceId,trailGymCopyWeek:from});
+  assert.doesNotMatch(copy.description,/Старый протокол/u);
   assert.equal(log.length,2);
+});
+
+test('group booking creates one approved slot and rejects a conflicting assignment',async()=>{
+  const {send,rows,log}=await writableCalendar([],'2026-12-06T08:00:00Z');
+  const book={action:'book-group',bookingId:'booking-1',day:'2026-12-08',time:'18:00',minutes:60,
+    location:'Парк',coachName:'Алексей Тестов'};
+  const response=await send(book);
+  assert.equal(response.status,200);
+  const {event,status}=await response.json();
+  assert.equal(status,'created');
+  assert.equal(event.assignmentStatus,'approved');
+  assert.equal(event.start,'2026-12-08T17:00:00.000Z');
+  assert.equal(event.colorId,'6');
+  assert.equal((await (await send(book)).json()).status,'existing');
+  assert.equal((await send({...book,coachName:'Сергей Тестов'})).status,409);
+  assert.equal((await send({...book,day:'2026-12-05'})).status,400);
+  assert.equal(rows.size,1);
+  assert.equal(log.length,1);
 });

@@ -197,7 +197,7 @@ async function syncFromHeader(){
   if(result.status==='conflict')cloudConflict();
   else if(result.status==='error'||result.status==='disconnected')message(result.error||'Синхронизация недоступна',true,
     {label:'Подробнее',run:openCloudSettings});
-  else if(result.status==='synced')message('Всё синхронизировано');
+  else if(result.status==='synced'){await calendarUI.refreshSchedule();message('Всё синхронизировано');}
   else message('Изменения ждут синхронизации');
 }
 function bindHeaderControls(){
