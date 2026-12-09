@@ -804,3 +804,86 @@ test('legacy backups open, accounting survives restore, and merge does not dupli
   assert.equal(A.operations(store.state()).length, 0);
   assert.equal(Object.keys(store.state().clients).length, 1);
 });
+
+function onlineToGroup() {
+  const state=emptyState(),today='2026-12-09';
+  const client=createClient(state,{name:'Тестовый клиент'},'2026-11-05');
+  const source=enrollment(state,client,{kind:'online',block:'online',currency:'RUB',rate:600000,day:5,startsOn:'2026-11-05'});
+  const request={serviceId:source.id,tariff:'belgrade',from:'2026-12-08',day:5,currency:'RSD',rate:800000,mode:'replace'};
+  return {state,today,client,source,request};
+}
+
+test('switching Online to Group from December 8 replaces the December bill and preserves November',()=>{
+  const {state,today,client,source,request}=onlineToGroup();
+  const receipt={date:'2026-12-08',currency:'RSD',amount:800000};
+  const before=structuredClone(state);
+  const preview=A.previewMonthlyTariffSwitch(state,{...request,receipt},today);
+  assert.deepEqual(state,before);
+  assert.equal(preview.newCharge.remaining,0);
+  assert.equal(preview.oldCharge,null);
+  assert.equal(preview.nextDue,'2027-01-05');
+  const {previous,next}=A.switchMonthlyTariff(state,{...request,receipt},today);
+  assert.equal(previous.id,source.id);
+  assert.equal(previous.endsOn,'2026-12-07');
+  assert.equal(A.activeService(previous,'2026-12-07'),true);
+  assert.equal(A.activeService(previous,'2026-12-08'),false);
+  assert.equal(A.activeService(next,'2026-12-08'),true);
+  assert.equal(A.monthlyCharge(state,previous,'2026-12',today),null);
+  assert.equal(A.monthlyCharge(state,previous,'2026-11',today).remaining,600000);
+  assert.deepEqual(A.outstandingClientDebts(state,today).totals,{RUB:600000});
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{RSD:800000});
+  assert.equal(A.currentPaymentStatuses(state,today,client.id).get(next.id).nextDue,'2027-01-05');
+  assert.throws(()=>A.switchMonthlyTariff(state,{...request,receipt},today),/действующий месячный тариф/u);
+  assert.throws(()=>payment(state,receipt.date,'RUB',600000,[credit(previous,'2026-12',600000)]),/перенесено/u);
+  assert.equal(Object.keys(A.accounting(state).operations).length,1);
+  A.validateAccounting(state);
+});
+
+test('tariff change reassigns a recorded foreign-currency receipt by ID and protects against duplicates',()=>{
+  const {state,today,source,request}=onlineToGroup();
+  const date='2026-12-08',amount=800000;
+  const recorded=payment(state,date,'RSD',amount,[credit(source,'2026-12',amount,600000)]);
+  const [candidate]=A.tariffSwitchReceipts(state,source,A.tariffTerms('belgrade'),'2026-12');
+  const before=structuredClone(state);
+  assert.throws(()=>A.switchMonthlyTariff(state,{...request,receipt:{date,amount,currency:'RSD'}},today),/уже есть в истории/u);
+  assert.throws(()=>A.switchMonthlyTariff(state,request,today),/уже есть оплата/u);
+  assert.deepEqual(state,before);
+  const {next,payment:moved}=A.switchMonthlyTariff(state,{...request,receipt:{key:candidate.key,expected:candidate}},today);
+  assert.equal(moved.id,recorded.id);
+  assert.equal(moved.amount,recorded.amount);
+  assert.equal(moved.date,recorded.date);
+  assert.deepEqual(moved.allocations,[credit(next,'2026-12',amount)]);
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{RSD:amount});
+  assert.equal(A.monthlyCharge(state,next,'2026-12',today).remaining,0);
+});
+
+test('tariff change uses a selected imported receipt once and leaves its source intact',()=>{
+  const {state,today,client,source,request}=onlineToGroup();
+  const row={id:'import-transfer',kind:'payment',owners:[client.id],date:'2026-12-08',month:'2026-12',
+    block:'belgrade',package:'belgrade',values:{RSD:800000}};
+  state.ledger={rows:[row]};
+  const [candidate]=A.tariffSwitchReceipts(state,source,A.tariffTerms('belgrade'),'2026-12');
+  const {next,payment:moved}=A.switchMonthlyTariff(state,{...request,receipt:{key:candidate.key,expected:candidate}},today);
+  assert.equal(moved.sourceReceipt.rowId,row.id);
+  assert.deepEqual(state.ledger.rows,[row]);
+  assert.equal(A.monthlyCharge(state,next,'2026-12',today).remaining,0);
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{RSD:800000});
+  assert.equal(A.combinedSummary(state,'2026-12').imported.skippedDuplicates,1);
+});
+
+test('keeping the old bill retains its due date and future prepayments require review',()=>{
+  const {state,today,source,request}=onlineToGroup();
+  const receipt=payment(state,'2026-12-08','RUB',600000,[credit(source,'2027-01',600000)]);
+  const before=structuredClone(state);
+  assert.throws(()=>A.switchMonthlyTariff(state,request,today),/за следующий месяц/u);
+  assert.deepEqual(state,before);
+  A.setVoided(state,receipt.id,true);
+  const {previous,next}=A.switchMonthlyTariff(state,{...request,from:'2026-12-03',mode:'keep'},today);
+  assert.equal(A.monthlyCharge(state,previous,'2026-12',today).due,'2026-12-05');
+  assert.equal(A.monthlyCharge(state,previous,'2026-12',today).remaining,600000);
+  assert.equal(A.monthlyCharge(state,previous,'2027-01','2027-01-09'),null);
+  assert.equal(A.monthlyCharge(state,next,'2026-12',today).remaining,800000);
+  const restored=A.restoreService(state,previous.id,'2027-02-06');
+  assert.notEqual(restored.id,previous.id);
+  assert.equal(A.monthlyCharge(state,previous,'2027-02','2027-02-09'),null);
+});

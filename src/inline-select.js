@@ -15,9 +15,12 @@ export function inlineSelect(document,options,value,label,{search}={}){
     const focusable=buttons.find((button,index)=>!button.hidden&&options[index][0]===selected)??visible()[0];
     buttons.forEach((button,index)=>{button.setAttribute('aria-selected',String(options[index][0]===selected));button.tabIndex=button===focusable?0:-1;});
   }
+  function set(value){
+    if(options.some(([key])=>key===value)){selected=value;update();}
+  }
   for(const [key,title] of options){
     const button=document.createElement('button');button.type='button';button.textContent=title;button.setAttribute('role','option');
-    button.addEventListener('click',()=>{selected=key;update();close();element.dispatchEvent(new Event('change',{bubbles:true}));});
+    button.addEventListener('click',()=>{set(key);close();element.dispatchEvent(new Event('change',{bubbles:true}));});
     buttons.push(button);list.append(button);
   }
   if(query){
@@ -70,5 +73,5 @@ export function inlineSelect(document,options,value,label,{search}={}){
   element.append(list);update();
   const field=document.createElement('div');field.className='inline-select-field';
   const caption=document.createElement('span');caption.textContent=label;field.append(caption,element);
-  return {element,field,get value(){return selected;}};
+  return {element,field,set,get value(){return selected;}};
 }

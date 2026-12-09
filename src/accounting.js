@@ -93,6 +93,11 @@ function checkService(state, service) {
   } else if ([service.billingFrom, service.coveredThrough].some(month => month != null && !validMonth(month))) {
     throw Error('Проверь месяц начисления или предоплаты');
   }
+  if (service.billingSwitch !== undefined) {
+    const {month,mode} = service.billingSwitch ?? {};
+    if (kind === 'personal' || !endsOn || !validMonth(month) || addDays(endsOn,1).slice(0,7) !== month ||
+        !['replace','keep'].includes(mode)) throw Error('Проверь месяц смены тарифа');
+  }
   if (service.paymentDays !== undefined && (kind === 'personal' || !objectMap(service.paymentDays) ||
       Object.entries(service.paymentDays).some(([period,value]) => !validMonth(period) || !objectMap(value) ||
         !Object.keys(value).length || Object.entries(value).some(([key,day]) => !['once','from'].includes(key) || !validPaymentDay(day))))) {
@@ -334,6 +339,14 @@ export function reimbursementsByClient(state, clientId, through=localDate()) {
 
 const activeDebtAdjustments = (state,date) => state.events.filter(entry=>entry.type===DEBT_ADJUSTMENT && !entry.voided && entry.date<=date);
 
+function checkPaymentSwitch(book, operation) {
+  if (operation.kind !== 'payment') return;
+  if (operation.allocations.some(({serviceId,month})=>{
+    const change = book.services[serviceId].billingSwitch;
+    return change && (month > change.month || month === change.month && change.mode === 'replace');
+  })) throw Error('Начисление за этот месяц перенесено на новый тариф. Выбери новый тариф.');
+}
+
 function prepareOperation(state, values, operationId) {
   const book = accounting(state);
   const prior = book.operations[operationId];
@@ -342,6 +355,7 @@ function prepareOperation(state, values, operationId) {
   if (prior?.sourceLedgerRowId && operation.kind === 'session') operation.sourceLedgerRowId ??= prior.sourceLedgerRowId;
   if (operation.kind === 'session' && (prior?.usePersonalAdvance || !prior && !operation.sourceLedgerRowId)) operation.usePersonalAdvance ??= true;
   checkOperation(book, operation);
+  if (!operation.voided) checkPaymentSwitch(book,operation);
   if (operation.date > localDate()) throw Error('Укажи дату фактической операции');
   if (operation.kind === 'session' && (prior?.serviceId !== operation.serviceId || prior?.date !== operation.date)) {
     const service = book.services[operation.serviceId];
@@ -549,6 +563,7 @@ export function savePersonalVisit(state, { clientId, serviceId, oneOff, place, c
 export function setVoided(state, operationId, voided) {
   const operation = accounting(state).operations[operationId];
   if (!operation) throw Error('Операция не найдена');
+  if (!voided) checkPaymentSwitch(accounting(state),operation);
   operation.voided = voided;
 }
 
@@ -625,6 +640,11 @@ export function saveTariffPause(state, serviceId, {from, until = null, replaceFr
 export function restoreService(state, serviceId, today = localDate()) {
   const service = accounting(state).services[serviceId];
   if (!service || service.oneOff || service.startsOn > today || activeService(service,today)) throw Error('Выбери услугу из истории');
+  if (service.billingSwitch) {
+    const {clientId,kind,package:pack,block,currency,rate,reminder,place,note} = service;
+    return assignTariff(state,{clientId,kind,...(pack && {package:pack}),block,currency,rate,reminder,place,
+      ...(note && {note}),day:paymentDay(service,today.slice(0,7)),startsOn:today,endsOn:null});
+  }
   const current = servicePause(service,today);
   const from = current?.from ?? addDays(service.endsOn,1);
   if (clientServices(state,service.clientId).some(other => !other.oneOff && other.id !== serviceId &&
@@ -1085,7 +1105,7 @@ export function dueDate(service, month) {
   return due;
 }
 
-function monthlyCredits(state, today, replacedId) {
+function monthlyCredits(state, today, replacedId, excludeRecurringId) {
   const book = accounting(state);
   const correctedReceipts = reconciledReceipts(book);
   const credits = new Map();
@@ -1105,15 +1125,14 @@ function monthlyCredits(state, today, replacedId) {
   }
   const recurring = new Map();
   for (const service of Object.values(book.services)) {
-    if (service.kind === 'personal') continue;
+    if (service.kind === 'personal' || service.id === excludeRecurringId) continue;
     const key = `${service.clientId}/${service.block}`;
     if (!recurring.has(key)) recurring.set(key, []);
     recurring.get(key).push(service);
   }
   for (const row of state.ledger?.rows || []) {
     if (row.kind !== 'payment' || row.owners.length !== 1 || !validDate(row.date) || row.date > today) continue;
-    const candidates = (recurring.get(`${row.owners[0]}/${row.block}`) || []).filter(service => activeService(service,dueDate(service,row.month)) &&
-      service.startsOn.slice(0,7) <= row.month);
+    const candidates = (recurring.get(`${row.owners[0]}/${row.block}`) || []).filter(service => monthlyDue(service,row.month) && dueDate(service,row.month) >= service.startsOn);
     for (const [currency, amount] of Object.entries(row.values)) {
       if (amount <= 0 || correctedReceipts.has(sourceReceiptKey(row,currency))) continue;
       const receipt = receiptKey(row.owners,row.date,currency,amount);
@@ -1143,10 +1162,18 @@ function monthlyCredits(state, today, replacedId) {
   return credits;
 }
 
+function monthlyDue(service, month) {
+  if (!validMonth(month) || service.kind === 'personal' || month < service.startsOn.slice(0,7)) return null;
+  const due = dueDate(service,month);
+  const transition = service.billingSwitch;
+  const ended = transition ? month > transition.month || month === transition.month && transition.mode === 'replace'
+    : service.endsOn && due > service.endsOn;
+  return ended || servicePause(service,due) ? null : due;
+}
+
 function chargeFor(credits, service, month, { settle = false, recordCovered = false } = {}) {
-  if (!validMonth(month) || service.kind === 'personal') return null;
-  const due = dueDate(service, month);
-  if (month < service.startsOn.slice(0, 7) || (service.endsOn && due > service.endsOn) || servicePause(service,due)) return null;
+  const due = monthlyDue(service,month);
+  if (!due) return null;
   const payment = credits.get(`${service.id}/${month}`);
   const covered = Boolean(service.coveredThrough && month <= service.coveredThrough);
   const cash = payment?.amount ?? 0;
@@ -1161,6 +1188,90 @@ function chargeFor(credits, service, month, { settle = false, recordCovered = fa
 
 export function monthlyCharge(state, service, month, today = localDate()) {
   return chargeFor(monthlyCredits(state, today), service, month);
+}
+
+export function tariffSwitchReceipts(state, source, terms, month) {
+  const book = accounting(state);
+  const receipts = Object.values(book.operations).filter(op=>op.kind==='payment'&&!op.voided);
+  const taken = new Set(receipts.map(op=>operationReceiptKey(book.services,op)));
+  const reconciled = reconciledReceipts(book);
+  const recorded = receipts.filter(op=>op.allocations.length===1 &&
+    op.allocations[0].serviceId===source.id && op.allocations[0].month===month)
+    .map(op=>({key:'payment:'+op.id,date:op.date,currency:op.currency,amount:op.amount,operation:op}));
+  const imported = (state.ledger?.rows ?? []).flatMap(row=>{
+    if (row.kind!=='payment' || row.owners.length!==1 || row.owners[0]!==source.clientId || row.month!==month ||
+        !validDate(row.date) || Object.values(row.values).some(amount=>amount<0) ||
+        ![source,terms].some(service=>service.block===row.block && (!row.package || servicePackage(service)===row.package))) return [];
+    const positive = Object.entries(row.values).filter(([,amount])=>amount>0);
+    if (positive.length!==1) return [];
+    const [[currency,amount]] = positive;
+    if (Object.keys(row.packageParts?.[currency] ?? {}).length>1 ||
+        reconciled.has(sourceReceiptKey(row,currency)) || taken.has(receiptKey(row.owners,row.date,currency,amount))) return [];
+    return [{key:'ledger:'+row.id,date:row.date,currency,amount,sourceReceipt:{rowId:row.id,date:row.date,currency,amount}}];
+  });
+  return [...recorded,...imported].sort((a,b)=>b.date.localeCompare(a.date) || a.key.localeCompare(b.key));
+}
+
+export function previewMonthlyTariffSwitch(state, {serviceId, tariff, from, day, currency, rate, mode, receipt}, today=localDate()) {
+  const book = accounting(state),source = book.services[serviceId],terms = tariffTerms(tariff);
+  const client = source && state.clients[source.clientId];
+  if (!source || source.kind==='personal' || source.billingSwitch || client?.status!=='Активный' || client.mergedInto ||
+      !validDate(from) || !activeService(source,from) || from>today) throw Error('Выбери действующий месячный тариф и дату перехода до сегодняшнего дня включительно');
+  if (!terms || terms.kind==='personal' || tariffKey(source)===tariff) throw Error('Выбери другой месячный тариф');
+  if (!['replace','keep'].includes(mode)) throw Error('Укажи, что сделать с начислением прежнего тарифа');
+  const month = from.slice(0,7);
+  if (clientServices(state,source.clientId).some(service=>tariffKey(service)===tariff && (!service.endsOn||service.endsOn>=from))) {
+    throw Error('У клиента уже есть этот тариф на дату перехода или позже');
+  }
+  const draft = {...state,accounting:{...book,services:{...book.services},operations:{...book.operations}}};
+  const next = assignTariff(draft,{...terms,clientId:source.clientId,currency,rate,day,startsOn:from,endsOn:null,reminder:source.reminder});
+  let payment;
+  if (receipt) {
+    const match = receipt.key ? tariffSwitchReceipts(state,source,terms,month).find(item=>item.key===receipt.key) : null;
+    if (receipt.key && (!match || JSON.stringify(match)!==JSON.stringify(receipt.expected))) {
+      throw Error('Запись платежа изменилась. Выбери её снова');
+    }
+    const {date,amount,currency:paidIn} = match ?? receipt;
+    if (!validDate(date) || date>today || !validMoney(amount) || !CURRENCIES.includes(paidIn))
+      throw Error('Укажи фактическую дату, сумму и валюту получения');
+    if (!match) {
+      if (Object.values(book.operations).some(op=>op.kind==='payment'&&!op.voided&&op.date===date&&op.currency===paidIn&&op.amount===amount&&
+          op.allocations.some(({serviceId})=>book.services[serviceId].clientId===source.clientId)) ||
+          (state.ledger?.rows ?? []).some(row=>['payment','shared'].includes(row.kind)&&row.date===date&&row.owners.includes(source.clientId)&&
+            row.values[paidIn]===amount)) {
+        throw Error('Такое поступление уже есть в истории. Выбери его или проверь распределение');
+      }
+    }
+    const credited = paidIn===currency ? amount : receipt.credit;
+    if (!validMoney(credited)) throw Error('Укажи, сколько покрывает платёж в валюте тарифа');
+    const prior = match?.operation;
+    payment = saveOperation(draft,{...prior,kind:'payment',date,currency:paidIn,amount,payer:prior?.payer ?? '',note:prior?.note ?? '',
+      ...(match?.sourceReceipt && {sourceReceipt:match.sourceReceipt}),
+      allocations:[{serviceId:next.id,month,part:amount,credit:credited}]},prior?.id);
+  }
+  const sourceCredits = monthlyCredits(draft,today,undefined,next.id);
+  const prefix = source.id+'/';
+  const oldCredits = sourceCredits.get(prefix+month);
+  if (source.coveredThrough > month || [...sourceCredits].some(([key,credit])=>
+      key.startsWith(prefix) && key.slice(prefix.length)>month && (credit.amount || credit.adjusted))) {
+    throw Error('По прежнему тарифу есть оплата или корректировка за следующий месяц. Сначала проверь этот период');
+  }
+  if (mode==='replace' && (oldCredits?.amount || oldCredits?.adjusted || source.coveredThrough>=month)) {
+    throw Error('По прежнему тарифу уже есть оплата или корректировка за этот месяц. Перенеси подходящий платёж или сохрани начисление');
+  }
+  const ended = stopService(draft,source.id,'end',from,today);
+  const previous = saveService(draft,{...ended,billingSwitch:{month,mode}},source.id);
+  const credits = monthlyCredits(draft,today);
+  const oldCharge = chargeFor(credits,previous,month);
+  const newCharge = chargeFor(credits,next,month);
+  const nextDue = dueDate(next,nextMonth(month));
+  return {accounting:draft.accounting,previous,next,month,oldCharge,newCharge,nextDue,payment};
+}
+
+export function switchMonthlyTariff(state, request, today=localDate()) {
+  const {accounting:book,...result} = previewMonthlyTariffSwitch(state,request,today);
+  state.accounting=book;
+  return result;
 }
 
 export function monthlyPaymentRegister(state, month, today = localDate(), tariff = 'all') {
@@ -1208,7 +1319,7 @@ export function openMonthlyPayments(state,month,today=localDate(),tariff='all'){
     const start=service.coveredThrough>=first?nextMonth(service.coveredThrough):first;
     if(!movements.has(client.id))movements.set(client.id,clientMovements(state,client.id));
     for(let period=start;period<month&&period<=today.slice(0,7);period=nextMonth(period)){
-      if(service.endsOn&&period>service.endsOn.slice(0,7))break;
+      if(service.endsOn&&period>(service.billingSwitch?.month ?? service.endsOn.slice(0,7)))break;
       const charge=chargeFor(credits,service,period);
       if(!charge?.remaining||charge.due>today||!activeOn(movements.get(client.id),charge.due))continue;
       if(!clients.has(client.id))clients.set(client.id,{client,charges:[],prior:[]});

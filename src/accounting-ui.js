@@ -724,6 +724,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           reminder:!personal && reminder.checked, place:terms.place,
           ...(!resume && !personal && existing?.paymentDays ? {paymentDays:existing.paymentDays} : {}),
           ...(!resume && existing?.pauses ? {pauses:existing.pauses} : {}),
+          ...(!resume && existing?.billingSwitch ? {billingSwitch:existing.billingSwitch} : {}),
           ...(personal && (restoreKey || !resume && existing?.returnState) ? {
             returnState:existing?.returnState?.previous ? existing.returnState : {from:starts.value,previous:null}
           } : {}),
@@ -814,6 +815,120 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:'Завершить'});
   }
 
+  function editTariffSwitch(service) {
+    modal('Сменить тариф',(form,enable)=>{
+      const doc=form.ownerDocument,options=tariffOptions.filter(([key])=>key!==A.tariffKey(service)&&A.tariffTerms(key)?.kind!=='personal');
+      const initial=service.block==='online'?'belgrade':'online';
+      const tariff=inlineSelect(doc,options,initial,'Новый тариф');
+      const from=dateInput(),rate=moneyInput(),currency=inlineSelect(doc,currencyOptions,'RSD','Валюта тарифа');
+      const day=numberInput(A.paymentDay(service,today().slice(0,7)),1,31);
+      const mode=inlineSelect(doc,[['','Выбери действие'],['replace','Заменить прежнее начисление'],
+        ['keep','Сохранить прежнее начисление']],'','Начисление прежнего тарифа');
+      const receiptField=el('div'),details=el('div',null,'stack'),creditField=el('div');
+      const receivedOn=dateInput(),received=moneyInput(),credit=moneyInput();
+      const paidIn=inlineSelect(doc,currencyOptions,'RSD','Валюта поступления');
+      const preview=el('div',null,'stack');
+      preview.setAttribute('aria-live','polite');
+      let candidates=[],receiptSelect,receiptSignature,busy=false,previewSignature;
+      from.min=service.startsOn;
+      const current=(snapshot=state())=>{
+        const value=A.accounting(snapshot).services[service.id];
+        if(JSON.stringify(value)!==JSON.stringify(service))throw Error('Прежний тариф изменился. Открой форму заново');
+        return value;
+      };
+      const settings=()=>{
+        const selected=receiptSelect?.value;
+        let receipt;
+        if(selected==='new')receipt={date:receivedOn.value,amount:A.amountMinor(received.value),currency:paidIn.value};
+        const candidate=candidates.find(item=>item.key===selected);
+        if(candidate)receipt={key:candidate.key,expected:candidate};
+        const paymentCurrency=candidate?.currency ?? receipt?.currency;
+        if(receipt&&paymentCurrency!==currency.value)receipt.credit=A.amountMinor(credit.value);
+        return {serviceId:service.id,tariff:tariff.value,from:from.value,rate:A.amountMinor(rate.value),currency:currency.value,
+          day:Number(day.value),mode:mode.value,receipt};
+      };
+      const signature=plan=>JSON.stringify([plan.month,plan.oldCharge,plan.newCharge,plan.nextDue]);
+      function refresh() {
+        const terms=A.tariffTerms(tariff.value);
+        const month=from.value.slice(0,7);
+        candidates=validDate(from.value)&&terms?A.tariffSwitchReceipts(state(),service,terms,month):[];
+        const listKey=JSON.stringify(candidates);
+        if(!receiptSelect||listKey!==receiptSignature){
+          const selected=receiptSelect?.value ?? '';
+          receiptSignature=listKey;
+          receiptSelect=inlineSelect(doc,[['','Без записи оплаты'],['new','Записать полученную оплату'],
+            ...candidates.map(item=>[item.key,formatDate(item.date)+' · '+A.money(item.amount,item.currency)+
+              (item.sourceReceipt?' · из бухгалтерии':' · записанный платёж')])], selected,'Платёж за новый тариф');
+          receiptSelect.element.addEventListener('change',()=>{
+            const candidate=candidates.find(item=>item.key===receiptSelect.value);
+            if(candidate&&candidate.currency!==currency.value)credit.value=rate.value;
+            refresh();
+          });
+          receiptField.replaceChildren(receiptSelect.field);
+        }
+        const candidate=candidates.find(item=>item.key===receiptSelect.value);
+        const paymentCurrency=receiptSelect.value==='new'?paidIn.value:candidate?.currency;
+        details.hidden=receiptSelect.value!=='new';
+        creditField.hidden=!paymentCurrency||paymentCurrency===currency.value;
+        enable(false);
+        previewSignature=null;
+        preview.replaceChildren();
+        if(!mode.value||!validDate(from.value)||!rate.value)return;
+        try{
+          current();
+          const plan=A.previewMonthlyTariffSwitch(state(),settings(),today());
+          previewSignature=signature(plan);
+          const old=plan.oldCharge, next=plan.newCharge;
+          const oldDetail=mode.value==='replace'?'Начисление заменяется':!old?'Начисления нет':old.remaining?'К оплате по прежнему тарифу':'Начисление закрыто';
+          append(preview,append(el('div',null,'panel stack'),
+            line(serviceTitle(service)+' · до '+formatDate(plan.previous.endsOn),oldDetail,old?.remaining?A.money(old.remaining,service.currency):''),
+            line(serviceTitle(plan.next)+' · с '+formatDate(plan.next.startsOn),
+              monthLabel(plan.month)+' · '+(next.remaining?'Осталось оплатить':'Оплачено'),A.money(next.remaining || plan.next.rate,plan.next.currency)),
+            plan.payment && line('Поступление',formatDate(plan.payment.date)+' · '+(candidate?'Из существующей записи':'Новая запись'),A.money(plan.payment.amount,plan.payment.currency)),
+            line('Следующий срок','',formatDate(plan.nextDue)),
+            text('Начисления за предыдущие месяцы сохраняются.')));
+          enable(!busy);
+        }catch(error){preview.append(text(error.message,'form-error'));}
+      }
+      function tariffDefaults(){
+        const terms=A.tariffTerms(tariff.value);
+        const prior=A.clientServices(state(),service.clientId).filter(item=>A.tariffKey(item)===tariff.value)
+          .sort((a,b)=>b.startsOn.localeCompare(a.startsOn))[0];
+        rate.value=(prior?.rate ?? terms.rate)==null?'':String((prior?.rate ?? terms.rate)/100);
+        currency.set(prior?.currency ?? terms.currency);
+        paidIn.set(currency.value);
+        received.value=rate.value;
+        credit.value=rate.value;
+        refresh();
+      }
+      tariff.element.addEventListener('change',tariffDefaults);
+      for(const control of [from,day,rate,receivedOn,received,credit])control.addEventListener('input',refresh);
+      for(const control of [currency,mode,paidIn])control.element.addEventListener('change',refresh);
+      append(details,field('Дата получения',receivedOn),field('Получено',received),paidIn.field);
+      creditField.append(field('Покрывает в валюте тарифа',credit));
+      append(form,text(clientName(service.clientId),'account-form-client'),text('Текущий тариф · '+serviceTitle(service)),
+        tariff.field,field('Переход с',from),append(el('div',null,'account-fields'),field('Новая ставка за месяц',rate),currency.field),
+        field('День оплаты',day),mode.field,receiptField,details,creditField,preview);
+      tariffDefaults();
+      return async()=>{
+        const expected=previewSignature;
+        if(!expected||busy)throw Error('Сначала проверь условия перехода');
+        const request=settings();
+        busy=true;enable(false);
+        try{
+          await commit(s=>{
+            current(s);
+            const plan=A.switchMonthlyTariff(s,request,today());
+            if(signature(plan)!==expected)throw Error('Начисления изменились. Проверь условия перехода');
+          });
+          message('Тариф изменён');
+        }finally{busy=false;refresh();}
+      };
+    },{saveLabel:'Подтвердить переход'});
+  }
+
+  const activeSwitchSource = service => !service.billingSwitch && A.activeService(service,today()) &&
+    state().clients[service.clientId]?.status==='Активный';
   function serviceActions(service,{fromCatalog=false}={}) {
     const canCancel = A.canCancelServiceReturn(state(),service,today());
     const pause = A.servicePause(service,today()) || service.pauses?.find(item=>item.from>today());
@@ -822,6 +937,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const rate = A.money(service.rate,service.currency) + (isMonthly(service) ? ' / мес.' : ' / зан.');
       append(form,fromCatalog&&text(clientName(service.clientId),'account-form-client'),text(rate),append(el('div',null,'stack'),
         button('Условия тарифа',()=>editService(service.clientId,service),'subtle'),
+        isMonthly(service) && activeSwitchSource(service) && button('Сменить тариф',()=>editTariffSwitch(service),'subtle'),
         canCancel && button('Отменить возврат',async()=>{
           await commit(s=>A.cancelServiceReturn(s,service.id));
           form.closest('dialog').close();
@@ -1693,7 +1809,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const pauseDetail = pause?.kind === 'freeze' ? 'Заморозка с '+formatDate(pause.from)+' · Возобновление '+formatDate(pause.until)
         : pause ? 'На паузе с '+formatDate(pause.from) : scheduled ? 'Пауза запланирована с '+formatDate(scheduled.from) : '';
       return line(serviceTitle(s), [s.startsOn > date && 'С ' + formatDate(s.startsOn),
-        pauseDetail,s.endsOn && s.endsOn < date && 'До ' + formatDate(s.endsOn)]
+        pauseDetail,s.endsOn && s.endsOn < date && 'До ' + formatDate(s.endsOn),
+        s.billingSwitch?.mode==='replace' && 'Начисление заменено за '+monthLabel(s.billingSwitch.month)]
         .filter(Boolean).join(' · '), A.money(s.rate,s.currency) + (isMonthly(s) ? ' / мес.' : ' / зан.'), action);
     };
     const currentStatus = s => {
