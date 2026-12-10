@@ -261,6 +261,43 @@ test('Saturday suggestions use their own list across venues and the Belgrade loc
   validateState(state);
 });
 
+test('a confirmed visit adds a new venue to suggestions alongside manually chosen participants',()=>{
+  const {state,trainer,client}=fixture();
+  const visitor=createClient(state,{name:'Новый участник'},day);
+  const park=saveTrainingVenue(state,{name:'Парк',kind:'outside',mapUrl:'https://maps.app.goo.gl/testVenue'});
+  const usual=saveTrainingVenue(state,{name:'Другое место',kind:'outside',mapUrl:'https://maps.app.goo.gl/testVenueTwo'});
+  saveAttendancePreferences(state,client.id,[{venueId:park.id,time:'evening'}]);
+  saveAttendancePreferences(state,visitor.id,[{venueId:usual.id,time:'evening'}]);
+  const session={...group,start:day+'T17:00:00+01:00',end:day+'T18:00:00+01:00'};
+  const next={id:'next-group',location:'Парк',start:'2026-11-25T19:00:00+01:00'};
+  const suggestions=event=>groupAttendanceSuggestions(state,event).map(c=>c.id);
+  assert.deepEqual(suggestions(next),[client.id]);
+  saveGroupCompletion(state,'new-venue',session,trainer.id,admin,false,now,{count:null,participantIds:[visitor.id,client.id]});
+  assert.ok(suggestions(next).includes(visitor.id));
+  assert.equal(suggestions(next).length,2);
+  assert.deepEqual(suggestions({...next,start:'2026-11-25T07:00:00+01:00'}),[]);
+  assert.deepEqual(suggestions({...next,start:'2026-11-28T19:00:00+01:00'}),[]);
+  assert.ok(suggestions({...next,start:'2027-03-01T19:00:00+01:00'}).includes(visitor.id));
+  saveGroupCompletion(state,'new-venue',session,trainer.id,admin,false,later,{count:null,participantIds:[client.id]});
+  assert.deepEqual(suggestions(next),[client.id]);
+  assert.deepEqual(visitor.attendancePreferences,[{venueId:usual.id,time:'evening'}]);
+  validateState(state);
+});
+
+test('a Saturday visit adds a suggestion only at that venue, while the Saturday preference works everywhere',()=>{
+  const {state,trainer,client}=fixture();
+  const visitor=createClient(state,{name:'Гость в субботу'},day);
+  saveAttendancePreferences(state,client.id,[],[],{saturday:true,expectedSaturday:false});
+  const session={...group,start:'2026-11-28T09:00:00+01:00',end:'2026-11-28T10:00:00+01:00'};
+  saveGroupCompletion(state,'saturday-visit',session,trainer.id,admin,false,new Date('2026-11-28T12:00:00Z'),
+    {count:null,participantIds:[visitor.id]});
+  const next={id:'next-saturday',location:'Парк',start:'2026-12-05T11:00:00+01:00'};
+  const suggestions=event=>groupAttendanceSuggestions(state,event).map(c=>c.id);
+  assert.deepEqual(suggestions(next),[visitor.id,client.id]);
+  assert.deepEqual(suggestions({...next,location:'Другое место'}),[client.id]);
+  assert.deepEqual(suggestions({...next,start:'2026-12-06T09:00:00+01:00'}),[]);
+});
+
 test('an assigned coach can mark a past group as not held without creating a payable session',()=>{
   const {state,trainer,coach}=fixture();
   const entry=saveGroupCompletion(state,'not-held',group,trainer.id,coach,true,now);

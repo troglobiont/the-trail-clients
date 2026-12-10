@@ -1,5 +1,5 @@
 import {CURRENCIES,accounting,activeService,saveOperation} from './accounting.js';
-import {addDays,localDate,TIMEZONE,validDate} from './model-utils.js';
+import {localDate,TIMEZONE,validDate} from './model-utils.js';
 import {trainingVenues,venueForLocation} from './training-venues.js';
 
 export const GROUP_COMPLETION='coach-group-completion';
@@ -142,7 +142,7 @@ export function groupAttendanceSuggestions(state,event,limit=6) {
   const date=new Date(event.start);
   if(!Number.isFinite(date.getTime()))return [];
   const saturday=isSaturdayTraining(event.start);
-  const time=attendancePeriod(date),earliest=addDays(localDate(date),-90);
+  const time=attendancePeriod(date),eventRef=groupEventReference(event);
   const place=location=>venueForLocation(state,location)?.id??venueKey(location);
   const venue=place(event.location);
   const active=client=>client?.role==='Клиент'&&client.status==='Активный'&&!client.mergedInto;
@@ -150,23 +150,24 @@ export function groupAttendanceSuggestions(state,event,limit=6) {
   const assigned=Object.values(state.clients).filter(client=>active(client)&&(saturday
     ? client.attendanceSaturday
     : client.attendancePreferences?.some(item=>item.venueId===venue&&(item.time===time||item.time==='any'))));
-  if(assigned.length)return assigned.sort(compare).slice(0,limit);
-  if(!venue)return [];
+  if(!venue)return assigned.sort(compare).slice(0,limit);
 
-  const scores=new Map();
+  const canceled=new Set(state.events.filter(entry=>entry.type===GROUP_STAFFING&&entry.cancellation).map(entry=>entry.calendarRef));
+  const lastVisit=new Map();
   for(const entry of groupRecords(state)){
     const attendance=entry.attendance;
-    if(entry.voided||!attendance||entry.day<earliest||Date.parse(attendance.start)>=date.getTime()||
-      isSaturdayTraining(attendance.start)!==saturday||place(attendance.location)!==venue||
-      attendancePeriod(new Date(attendance.start))!==time)continue;
+    if(entry.voided||!attendance||eventRef&&entry.calendarRef===eventRef||canceled.has(entry.calendarRef))continue;
+    const visit=new Date(attendance.start);
+    if(visit>=date||isSaturdayTraining(attendance.start)!==saturday||place(attendance.location)!==venue||
+      !saturday&&attendancePeriod(visit)!==time)continue;
     for(const storedId of attendance.participantIds){
       const id=state.clients[storedId]?.mergedInto||storedId;
-      const client=state.clients[id];
-      if(active(client)&&!client.attendancePreferences?.length)scores.set(id,(scores.get(id)??0)+1);
+      if(active(state.clients[id])&&visit.getTime()>(lastVisit.get(id)??-Infinity))lastVisit.set(id,visit.getTime());
     }
   }
-  return [...scores.keys()].sort((a,b)=>scores.get(b)-scores.get(a)||
-    compare(state.clients[a],state.clients[b])).slice(0,limit).map(id=>state.clients[id]);
+  const observed=[...lastVisit.keys()].sort((a,b)=>lastVisit.get(b)-lastVisit.get(a)||
+    compare(state.clients[a],state.clients[b])).map(id=>state.clients[id]);
+  return [...observed,...assigned.filter(client=>!lastVisit.has(client.id)).sort(compare)].slice(0,limit);
 }
 
 export function saveGroupCompletion(state,eventKey,event,coachId,context,voided=false,now=new Date(),attendance){
