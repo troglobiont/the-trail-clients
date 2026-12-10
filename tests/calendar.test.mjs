@@ -3,12 +3,27 @@ import assert from 'node:assert/strict';
 import {createClient, emptyState, linkCalendarTask} from '../src/core.js';
 import * as A from '../src/accounting.js';
 import {localDate} from '../src/model-utils.js';
-import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
+import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {athletePlanSessions,combineAthleteWeek} from '../src/training-calendar-ui.js';
 import {personalCopyStatus} from '../src/personal-week-copy.js';
 import {calendarEvent} from '../server/calendar-edge.js';
 import {OWNER_COACH,previewGroupScheduleVisible} from '../src/role-preview.js';
+import {GROUP_STAFFING} from '../src/coach-accounting.js';
+
+test('today includes completed and upcoming slots once, using the Belgrade date and excluding cancellations',()=>{
+  const s=emptyState();
+  s.events.push({type:GROUP_STAFFING,calendarRef:'cancelled-group',cancellation:{day:'2026-12-11'}});
+  s.tasks.cancelled={calendarEvent:{id:'cancelled-personal',cancelled:true}};
+  const early={id:'early',start:'2026-12-10T23:30:00Z'};
+  const evening={id:'evening',start:'2026-12-11T18:00:00Z'};
+  const events=[evening,early,evening,
+    {id:'next-day',start:'2026-12-11T23:30:00Z'},
+    {...evening,id:'cancelled-group',kind:'group'},
+    {...evening,id:'cancelled-personal'},
+    {...evening,id:'cancelled-in-calendar',status:'cancelled'}];
+  assert.deepEqual(calendarTodayEvents(s,events,'2026-12-11').map(e=>e.id),['early','evening']);
+});
 
 test('direct booking distinguishes an ended, ongoing and future slot using Belgrade time',()=>{
   const now=Date.parse('2026-11-30T09:30:00Z');

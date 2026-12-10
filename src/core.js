@@ -14,7 +14,7 @@ import {goalProposal} from './goal-record.js';
 import {validateStoredTrainingWeek} from './training-week.js';
 import {validateTrainingAssignments} from './training-assignment.js';
 import {TRAINING_VENUE,validateTrainingVenues} from './training-venues.js';
-import {TASK_CATEGORIES} from './task-category.js';
+import {TASK_CATEGORY_EVENT,taskCategories,validateTaskCategories} from './task-category.js';
 export { TIMEZONE, id, localDate, validDate, addDays } from './model-utils.js';
 
 export const SCHEMA=1;
@@ -59,6 +59,7 @@ export function validateState(s){
   validateAthletes(s);
   validateSportProfiles(s);
   validateTrainingVenues(s);
+  validateTaskCategories(s);
   if(s.settings.trainingWeek!==undefined)s.settings.trainingWeek=validateStoredTrainingWeek(s);
   if(s.settings.trainingAssignments!==undefined)s.settings.trainingAssignments=validateTrainingAssignments(s.settings.trainingAssignments);
   for(const client of Object.values(s.clients)){
@@ -247,7 +248,20 @@ export function editGoal(s,goalId,title,status,classification){
   g.title=title.trim();g.status=status;g.updatedAt=stamp();event(s,'goal-edited',g.clientId,g.id,{before});
 }
 export function deleteGoal(s,goalId,deleted=true){const g=s.goals[goalId];if(!g)throw Error('Цель не найдена');g.deletedAt=deleted?stamp():null;g.updatedAt=stamp();event(s,deleted?'goal-deleted':'goal-restored',g.clientId,g.id);}
-export function createTask(s,clientId,title,options={}){if(!s.clients[clientId]||!title?.trim())throw Error('Введи действие');const {sourceRecordId=null}=options;const due=options.due||null;if(due&&!validDate(due))throw Error('Проверь срок');const existing=sourceRecordId&&Object.values(s.tasks).find(t=>t.sourceRecordId===sourceRecordId&&normalizeSearch(t.title)===normalizeSearch(title));if(existing)return existing;const t={id:id('task'),clientId,title:title.trim().slice(0,1000),due,lane:options.lane==='discussion'?'discussion':'current',needsReply:!!options.needsReply,waitDays:options.waitDays||s.settings.waitDays,phase:'todo',outboundCount:0,lastSentAt:null,checkOn:null,createdAt:stamp(),closedAt:null,sourceRecordId,linkedGoalId:options.linkedGoalId||null};s.tasks[t.id]=t;event(s,'task-created',clientId,t.id,{sourceRecordId});return t;}
+export function createTask(s,clientId,title,options={}){
+  if(!s.clients[clientId]||!title?.trim())throw Error('Введи действие');
+  const {sourceRecordId=null,category}=options,due=options.due||null;
+  if(due&&!validDate(due))throw Error('Проверь срок');
+  const existing=sourceRecordId&&Object.values(s.tasks).find(t=>t.sourceRecordId===sourceRecordId&&normalizeSearch(t.title)===normalizeSearch(title));
+  if(existing)return existing;
+  if(category!=null&&!Object.hasOwn(taskCategories(s),category))throw Error('Выбери тип задачи');
+  const t={id:id('task'),clientId,title:title.trim().slice(0,1000),due,lane:options.lane==='discussion'?'discussion':'current',
+    needsReply:!!options.needsReply,waitDays:options.waitDays||s.settings.waitDays,phase:'todo',outboundCount:0,lastSentAt:null,
+    checkOn:null,createdAt:stamp(),closedAt:null,sourceRecordId,linkedGoalId:options.linkedGoalId||null,...(category&&{category})};
+  s.tasks[t.id]=t;
+  event(s,'task-created',clientId,t.id,{sourceRecordId});
+  return t;
+}
 export function completeTask(s,taskId,done=true){const t=s.tasks[taskId];if(!t)throw Error('Задача не найдена');if((t.phase==='done')===done)return;t.phase=done?'done':t.lastSentAt?'waiting':'todo';t.closedAt=done?stamp():null;event(s,done?'task-closed':'task-reopened',t.clientId,t.id);}
 export function linkCalendarTask(s, taskId, calendarEvent) {
   const task = s.tasks[taskId];
@@ -268,7 +282,7 @@ export function editTask(s,taskId,title,due=null,linkedGoalId=undefined,category
   if(typeof title!=='string'||!title.trim()||title.trim().length>1000)throw Error('Введи действие · не более 1000 символов');
   if(due!==null&&!validDate(due))throw Error('Проверь дату');
   if(linkedGoalId && s.goals[linkedGoalId]?.clientId!==t.clientId)throw Error('Выбери цель этого клиента');
-  if(category!=null&&!Object.hasOwn(TASK_CATEGORIES,category))throw Error('Выбери вид задачи');
+  if(category!=null&&!Object.hasOwn(taskCategories(s),category))throw Error('Выбери тип задачи');
   const changedCategory=category!==undefined&&category!==(t.category??null);
   title=title.trim();if(t.title===title&&t.due===due&&!changedCategory&&(linkedGoalId===undefined||linkedGoalId===t.linkedGoalId))return;
   const before={title:t.title,due:t.due};t.title=title;t.due=due;t.updatedAt=stamp();
@@ -405,7 +419,7 @@ export function processManualRecord(s,recordId,options={}){
   }
   r.status='processed';r.result={mode:'manual',changes};return r.result;
 }
-export function applyAgentResult(s,recordId,result,{goalType,goalStatus}={}){
+export function applyAgentResult(s,recordId,result,{goalType,goalStatus,category}={}){
   const r=s.records[recordId];if(!r)throw Error('Запись не найдена');if(r.status==='processed')return r.result;
   if(!result||!Array.isArray(result.changes)||result.changes.length>30)throw Error('Агент вернул некорректный результат');
   if(r.kind==='goal'){
@@ -416,7 +430,7 @@ export function applyAgentResult(s,recordId,result,{goalType,goalStatus}={}){
   const draft=clone(s),record=draft.records[recordId],changes=[];
   for(const change of result.changes){
     if(typeof change.title!=='string'||!change.title.trim()||change.title.length>1000)throw Error('Проверь результат агента');
-    if(change.type==='task'){const t=createTask(draft,r.clientId,change.title,{due:change.due||null,lane:change.lane,needsReply:change.needsReply,sourceRecordId:r.id});changes.push({type:'task',id:t.id,title:t.title});}
+    if(change.type==='task'){const t=createTask(draft,r.clientId,change.title,{due:change.due||null,lane:change.lane,needsReply:change.needsReply,sourceRecordId:r.id,category});changes.push({type:'task',id:t.id,title:t.title});}
     else if(change.type==='goal'){
       let g;if(change.id){g=draft.goals[change.id];if(!g||g.clientId!==r.clientId)throw Error('Агент указал чужую цель');editGoal(draft,g.id,change.title,change.status);}
       else g=addGoal(draft,r.clientId,change.title,change.status,r.id);
@@ -449,14 +463,14 @@ export function mergeState(current,incoming){
   const events=new Map(next.events.map(e=>[e.id,e]));
   for(const event of incoming.events){
     const previous=events.get(event.id);
-    const newerVenue=previous?.type===TRAINING_VENUE&&event.type===TRAINING_VENUE
+    const newerCatalogEntry=previous?.type===event.type&&[TRAINING_VENUE,TASK_CATEGORY_EVENT].includes(event.type)
       &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
     const newerAccountEntry=previous?.type===event.type&&isAccountEvent(event)
       &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
     const coachEntry=previous?.type===event.type&&
       (event.type===COACH_CASH||event.type===GROUP_STAFFING||isGroupRecord(event));
     const newer=coachEntry&&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
-    if(!previous||newerVenue||newerAccountEntry||coachEntry&&event.type===COACH_CASH&&event.status==='approved'&&previous.status!=='approved'||
+    if(!previous||newerCatalogEntry||newerAccountEntry||coachEntry&&event.type===COACH_CASH&&event.status==='approved'&&previous.status!=='approved'||
       newer&&previous.status!=='approved')events.set(event.id,clone(event));
   }
   next.events=[...events.values()].sort((a,b)=>a.at.localeCompare(b.at));

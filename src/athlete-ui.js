@@ -99,6 +99,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const run=athleteRunProfile(c);
     const metrics=el('div',null,'athlete-metrics');
     const context={today:localDate(),snapshot:garminData(c)};
+    const preview=el('span',null,'athlete-pulse-preview');
     for(const [metric,label] of summaryMetrics){
       const {value,sleepMinimum}=athletePulseReading(c,metric,context);
       const labelAndValue=label+' · '+(value!=null?metricValue(metric,value):sleepMinimum!=null?'ночной минимум '+metricValue(metric,sleepMinimum):'нет данных');
@@ -106,6 +107,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
         el('strong',value!=null?number(value):sleepMinimum!=null?'≈ '+number(sleepMinimum):'—'));
       item.setAttribute('aria-label',labelAndValue);
       metrics.append(item);
+      preview.append(append(el('span'),el('span',label),el('strong',value!=null?number(value):'—')));
     }
     out.append(append(el('section',null,'athlete-pulse-summary'),
       append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics));
@@ -118,10 +120,16 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     out.append(zonePanel,...logUI.summary(c));
     if(renderRestrictions)out.append(renderRestrictions(c));
     if(goals)out.append(goals);
-    const key=c.id+'-athlete-summary';
-    ui.athleteSummarySeen??=new Set();
-    if(!ui.athleteSummarySeen.has(c.id)){ui.athleteSummarySeen.add(c.id);ui.open.add(key);}
-    const fold=section('Спортсмен',key,[out]);fold.classList.add('panel','athlete-summary');return fold;
+    const progress=ui.role==='athlete';
+    const key=c.id+(progress?'-athlete-progress-summary':'-athlete-summary');
+    if(progress){
+      ui.athleteSummarySeen??=new Set();
+      if(!ui.athleteSummarySeen.has(c.id)){ui.athleteSummarySeen.add(c.id);ui.open.add(key);}
+    }
+    const fold=section('Спортсмен',key,[out]);
+    fold.classList.add('panel','athlete-summary');
+    fold.firstElementChild.append(preview);
+    return fold;
   }
   function entryRow(c,entry,source){
     const item=append(button('',()=>openEntry(c,entry.id,source),'account-line account-link athlete-row'),

@@ -5,6 +5,12 @@ import {telegramPeer} from './client-details.js';
 export const GROUP_EVENT='telegram-broadcast-group';
 export const SHORT_NAME='{короткое_имя}';
 export const MESSAGE_LIMIT=1000;
+
+export function personalTelegramTemplate(template, shortName) {
+  if (!shortName?.trim()) return template;
+  return shortName.trim()+', '+template.replace(/^Привет!\s+(\p{L})/u,(_,letter)=>
+    'привет, '+letter.toLocaleLowerCase('ru'));
+}
 const isActive=client=>client?.role==='Клиент'&&!client.mergedInto&&client.status==='Активный'&&client.engagement!=='occasional';
 export const broadcastClients=state=>Object.values(state.clients).filter(isActive).sort((a,b)=>a.name.localeCompare(b.name,'ru'));
 export const broadcastGroups=state=>state.events.filter(event=>event.type===GROUP_EVENT).sort((a,b)=>a.title.localeCompare(b.title,'ru'));

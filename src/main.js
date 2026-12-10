@@ -7,6 +7,7 @@ import {currentServiceOrigin,parseConnection} from './connection.js';
 import {createRecipientSearch} from './telegram-picker.js';
 import {failedTelegramAttempt,prepareTelegramAttempt,sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 import {createTelegramUI} from './telegram-ui.js';
+import {personalTelegramTemplate} from './telegram-groups.js';
 import {microphoneAccess,microphoneState} from './microphone.js';
 import {createAccountingUI} from './accounting-ui.js';
 import {applyLedger, LEDGER_FORMAT, parseLedgerImport} from './ledger-import.js';
@@ -15,11 +16,11 @@ import {createCloudSync} from './cloud-sync.js';
 import {createClientDetailsUI} from './client-details-ui.js';
 import {birthdayGreeting,birthdayReminders,normalizeTelegramUsername,pingActivity,profileTelegramUsername,telegramLink,telegramPeer,telegramReminders,GOAL_TYPES} from './client-details.js';
 import {cloudConfig} from './cloud-config.js';
-import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_SECTION,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
+import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_SECTION,CALENDAR_TODAY_ROUTE,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
 import {athleteWeekStart,createTrainingCalendarUI} from './training-calendar-ui.js';
 import {todoPeriodEntries} from './todo-period.js';
-import {taskCategory,TASK_CATEGORIES} from './task-category.js';
+import {taskCategory,taskCategories} from './task-category.js';
 import {createPartnersUI} from './partners-ui.js';
 import {partnerTasks} from './partners.js';
 import {syncIndicatorState,cloudIcon,settingsWheel} from './sync-indicator.js';
@@ -745,12 +746,12 @@ function activeCatalogFilters(searchField) {
       render();
     },'subtle')
   );
-  const filter = section('Фильтры','catalog-filters',[quick,advanced]);
+  const filter = section('Фильтры','catalog-filters',[advanced]);
   filter.classList.add('catalog-filter-fold');
   const candidates = ui.role==='superadmin' ? C.pauseCandidates(state()).size : null;
   const toolbar=append(el('div',null,'catalog-filter-toolbar'),filter,candidates!==null&&
     button('Кандидаты на паузу'+(candidates?' · '+candidates:''),()=>navigate('#clients/candidates'),'subtle catalog-pause-link'));
-  return append(el('div',null,'stack catalog-options'),searchField,toolbar);
+  return append(el('div',null,'stack catalog-options'),searchField,quick,toolbar);
 }
 
 function filterControl(key,label,values) {
@@ -962,7 +963,7 @@ function paymentReminderDays(key){
   return Number.isInteger(value)&&value>=0&&value<=30?value:3;
 }
 
-function renderTodo(filter='all'){
+function renderTodo(filter='all',{scheduleToday=false}={}){
   const page=el('div',null,'stack-lg');
   const athlete=isAthlete(ui.role),person=athlete?ownAthlete():null,coach=ui.role==='coach';
   const reminderKey=paymentReminderKey(person);
@@ -980,11 +981,12 @@ function renderTodo(filter='all'){
   const birthdaysToday=[...birthdayEntries(0,'active'),...birthdayEntries(0,'other')];
   const birthdayFrom=C.addDays(today,-7);
   const missedBirthdays=birthdayEntries(6,'active',birthdayFrom).length+ birthdayEntries(6,'other',birthdayFrom).length;
+  const categories=taskCategories(state());
   const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>({
     name:state().clients[t.clientId].name,title:t.title,due:C.taskDate(t),
     next:t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),reply:!athlete&&t.needsReply,
     warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,
-    category:taskCategory(t),open:()=>openClient(t.clientId,'task',t.id)
+    category:taskCategory(t,categories),open:()=>openClient(t.clientId,'task',t.id)
   }));
   const returns=tasks.filter(task=>task.pauseContact);
   const returnsToday=returns.filter(task=>task.due===today);
@@ -1009,6 +1011,7 @@ function renderTodo(filter='all'){
   page.append(filterPanel);
   if(filter==='reimbursements'&&hasFinance(ui.role))return append(page,accountingUI.reimbursementsPanel({manage:true}));
   if(filter==='schedule'){
+    if(scheduleToday)return append(page,calendarUI.todaySchedule(()=>{ui.scheduleKind=null;navigate(scheduleRoute);}));
     const kinds=person?athleteScheduleKinds(state(),person.id,today):canReadGroupWeek()?['group','gym','outside']:[];
     const selected=person?ui.athleteScheduleKinds.get(person.id):ui.scheduleKind;
     const kind=kinds.includes(selected)?selected:null;
@@ -1060,7 +1063,7 @@ function renderTodo(filter='all'){
   const telegram=(athlete?[]:telegramReminders(state())).map(({client,day})=>({
     name:client.name,title:'Давно не открывал переписку',due:day,next:'Проверить Telegram',category:'contact',open:()=>openClient(client.id,'telegram')
   }));
-  const partnerEntries=(athlete?[]:partnerTasks(state())).filter(task=>!coach||!isPaymentText(task.title)).map(task=>({name:state().partners[task.partnerId].name,title:task.title,due:task.due,partner:true,
+  const partnerEntries=(athlete?[]:partnerTasks(state())).filter(task=>!coach||!isPaymentText(task.title)).map(task=>({name:state().partners[task.partnerId].name,title:task.title,due:task.due,partner:true,category:'partners',
     next:'Задача партнёра',open:()=>navigate('#partners/'+task.partnerId+'/task/'+task.id)}));
   const groupEntries=(key,label,items)=>{
     const entries=todoPeriodEntries(items,period,today)
@@ -1070,17 +1073,17 @@ function renderTodo(filter='all'){
     group.classList.add('todo-task-group');
     return group;
   };
-  const ordinaryTasks=[...tasks.filter(task=>!task.pauseContact),...telegram];
+  const ordinaryTasks=[...tasks.filter(task=>!task.pauseContact),...telegram,...partnerEntries];
   const contactToday=ordinaryTasks.filter(task=>task.category==='contact'&&task.due===today);
   const groups=[
     groupEntries('birthdays-today','ДР сегодня',birthdaysToday),
     groupEntries('payments-today','Оплата сегодня',dueToday),
     groupEntries('returns-today','Возврат сегодня',returnsToday),
     groupEntries('contact-today','Связаться сегодня',contactToday),
-    ...Object.entries(TASK_CATEGORIES).map(([key,label])=>groupEntries(key,label,
-      ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today)))),
-    groupEntries('partners','Задачи по партнёрам',partnerEntries)
+    ...Object.entries(categories).map(([key,label])=>groupEntries(key,label,
+      ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today))))
   ].filter(Boolean);
+  if(!athlete&&period!==-1)page.append(calendarUI.todayNotice(()=>navigate(CALENDAR_TODAY_ROUTE)));
   if(!athlete)page.append(calendarUI.reviewNotice(()=>{
     ui.scheduleKind=null;
     ui.open.add(CALENDAR_REVIEW_SECTION);
@@ -1094,12 +1097,14 @@ function editTask(t){
   modal('Редактировать задачу',form=>{
     const title=el('textarea'),due=input('date',t.due||'');title.value=t.title;title.maxLength=1000;
     const note=el('textarea');note.value=t.contactNote||'';note.rows=2;note.maxLength=1000;
-    const category=select([['','Автоматически · '+TASK_CATEGORIES[taskCategory({...t,category:null})]],...Object.entries(TASK_CATEGORIES)],t.category||'');
+    const categories=taskCategories(state());
+    const category=inlineSelect(document,[['','Автоматически · '+categories[taskCategory({...t,category:null},categories)]],
+      ...Object.entries(categories)],t.category||'','Тип задачи');
     const goals=Object.values(state().goals).filter(g=>g.clientId===t.clientId&&!g.deletedAt);
     const goal=select([['','Не связана'],...goals.map(g=>[g.id,g.title])],C.taskGoal(state(),t)?.id||'');
     const shared=input('checkbox');shared.checked=t.sharedWithAthlete===true;
     append(form,!t.pauseContact&&field('Что сделать',title),field('Когда сделать · можно оставить пустым',due),
-      t.pauseContact?field('Комментарий',note):field('Вид задачи',category),
+      t.pauseContact?field('Комментарий',note):category.field,
       !t.pauseContact&&goals.length&&field('Связанная цель',goal));
     if(!t.pauseContact)form.append(append(el('label',null,'checkbox'),shared,el('span','Видно спортсмену')));
     if(t.phase==='waiting')form.append(text('Проверка ответа остаётся '+formatDate(t.checkOn)+'. Её интервал меняется в настройках задачи.'));
@@ -1511,9 +1516,11 @@ function compose(c){
   note.placeholder='Можно надиктовать без ввода текста или написать здесь';
   const taskFields=el('div',null,'stack');taskFields.id='task-fields';taskFields.hidden=d.kind!=='task';
   const due=input('date',d.due||''),reply=input('checkbox');reply.checked=!!d.needsReply;
+  const category=inlineSelect(document,[['','Автоматически'],...Object.entries(taskCategories(state()))],d.category||'','Тип задачи');
   due.addEventListener('change',()=>{d.due=due.value;saveDraftSoon();});
   reply.addEventListener('change',()=>{d.needsReply=reply.checked;saveDraftSoon();});
-  append(taskFields,field('Когда сделать · можно оставить пустым',due),append(el('label',null,'checkbox'),reply,el('span','Нужен ответ клиента · проверять через '+state().settings.waitDays+' дн. после сообщения')));
+  category.element.addEventListener('change',()=>{d.category=category.value;saveDraftSoon();});
+  append(taskFields,category.field,field('Когда сделать · можно оставить пустым',due),append(el('label',null,'checkbox'),reply,el('span','Нужен ответ клиента · проверять через '+state().settings.waitDays+' дн. после сообщения')));
   const status=inlineSelect(document,[['','Определить по записи'],...C.GOAL_STATUSES.map(value=>[value,value])],d.goalStatus||'','Статус цели');
   status.element.addEventListener('change',()=>{d.goalStatus=status.value;saveDraftSoon();});
   const type=inlineSelect(document,[['','Определить по записи'],...Object.entries(GOAL_TYPES)],d.goalType||'','Тип цели');
@@ -1607,9 +1614,9 @@ async function submitRecord(c,d){
       const response=await service('/records/parse',{client:agentClient(state().clients[c.id]),goals:Object.values(state().goals).filter(g=>g.clientId===c.id&&!g.deletedAt),
         openTasks:C.clientTasks(state(),c.id).filter(t=>!t.pauseContact),record,timezone:C.TIMEZONE,waitDays:state().settings.waitDays,needsReply:data.needsReply});
       if(response.question){ui.recordResults[c.id]='Нужно уточнить: '+response.question;render();return;}
-      result=await commit(s=>C.applyAgentResult(s,record.id,response),false);
+      result=await commit(s=>C.applyAgentResult(s,record.id,response,{category:data.kind==='task'?data.category||null:undefined}),false);
     }catch(e){ui.recordResults[c.id]='Запись сохранена. Обработка не завершена: '+e.message;render();return;}
-  }else result=await commit(s=>C.processManualRecord(s,record.id,{due:data.due||null,needsReply:data.needsReply}),false);
+  }else result=await commit(s=>C.processManualRecord(s,record.id,{due:data.due||null,needsReply:data.needsReply,category:data.category||null}),false);
   await finish(result);
 }
 const assistantKey='__assistant__';
@@ -1887,12 +1894,16 @@ function telegramAttemptPanel(c,attempt){
 function telegramPanel(c){
   const panel=el('section',null,'stack telegram-panel'),bound=!!c.telegram?.peerId;
   const pending=state().settings.pendingTelegram?.[c.id];
+  const shortName=c.telegramAddressing?.shortName?.trim();
+  ui.telegramAddressingChoices??=new Map();
+  const withName=input('checkbox');
+  withName.checked=Boolean(shortName&&(ui.telegramAddressingChoices.get(c.id)
+    ?? C.TEMPLATES.some(template=>personalTelegramTemplate(template,shortName)===pending?.text)));
   if(bound){
     panel.append(text('Переписка привязана','telegram-linked small'),el('div',(c.telegram.displayName||'Telegram')+(c.telegram.username?' · @'+c.telegram.username:''),'telegram-recipient'),...detailsUI.telegramOptions(c));
     panel.append(append(el('div',null,'row telegram-controls'),
-      button('Изменить получателя',()=>bindTelegram(c),'subtle'),
-      button('Отвязать переписку',()=>unbindTelegram(c),'subtle')));
-    if(ui.role==='superadmin'&&c.role==='Клиент')panel.append(telegramUI.addressing(c));
+      button('Изменить',()=>bindTelegram(c),'subtle'),
+      button('Отвязать',()=>unbindTelegram(c),'subtle')));
   }else{
     append(panel,text('Переписка ещё не привязана'),button('Привязать переписку',()=>bindTelegram(c),'subtle'));
     if(pending)panel.append(telegramAttemptPanel(c,pending));
@@ -1904,15 +1915,24 @@ function telegramPanel(c){
   if(connected&&replies.length)panel.append(field('Ожидать ответ по задаче',linked));
   const list=el('div',null,'telegram-templates');
   panel.append(text(connected?'Заготовки · нажатие отправит сообщение':'Заготовки · открыть в Telegram'));
-  for(const template of C.TEMPLATES){
-    const retry=connected&&pending?.text===template;
-    const send=button(retry?'Повторить · '+template:template,()=>connected
-      ?sendTelegramTemplate(c,template,linked.value||null):openTelegramDraft(c,template),'template-button');
-    send.disabled=Boolean(pending&&(!sameTelegramDestination(c.telegram,pending)
-      ||pending.delivery!=='not-sent'&&(!connected||pending.text!==template)));
-    send.setAttribute('aria-label',(connected?'Отправить в Telegram: ':'Подготовить в Telegram: ')+template);
-    list.append(send);
+  const editAddressing=ui.role==='superadmin'&&c.role==='Клиент'&&telegramUI.addressing(c);
+  if(editAddressing||shortName)panel.append(append(el('div',null,'row telegram-addressing'),editAddressing,
+    shortName&&append(el('label',null,'checkbox'),withName,el('span',editAddressing?'С обращением':'С обращением · '+shortName))));
+  function drawTemplates(){
+    list.replaceChildren();
+    for(const preset of C.TEMPLATES){
+      const template=withName.checked?personalTelegramTemplate(preset,shortName):preset;
+      const retry=connected&&pending?.text===template;
+      const send=button(retry?'Повторить · '+template:template,()=>connected
+        ?sendTelegramTemplate(c,template,linked.value||null):openTelegramDraft(c,template),'template-button');
+      send.disabled=Boolean(pending&&(!sameTelegramDestination(c.telegram,pending)
+        ||pending.delivery!=='not-sent'&&(!connected||pending.text!==template)));
+      send.setAttribute('aria-label',(connected?'Отправить в Telegram: ':'Подготовить в Telegram: ')+template);
+      list.append(send);
+    }
   }
+  withName.addEventListener('change',()=>{ui.telegramAddressingChoices.set(c.id,withName.checked);drawTemplates();});
+  drawTemplates();
   append(panel,list,pending&&telegramAttemptPanel(c,pending));return panel;
 }
 async function unbindTelegram(c){
@@ -2155,7 +2175,7 @@ function render(){
   if(tariffsOverview)ui.open.add('admin-tariffs');
   const hash=tariffsOverview?'#admin':!athlete&&(pastOverview||(weekRoute||raw===GROUP_STAFFING_ROUTE)&&!canReadGroupWeek())
     ?scheduleRoute:previewRoute(raw,roleContext());
-  ui.scheduleDay=hash===scheduleRoute?C.localDate():null;
+  ui.scheduleDay=['#todo',scheduleRoute,CALENDAR_TODAY_ROUTE].includes(hash)?C.localDate():null;
   if(hash!==raw)history.replaceState(null,'',hash);
   if(ui.focusRoute!==hash)ui.focusRoute=null;
   const openCard=hash.startsWith('#client/')?hash.split('/')[1]:null;
@@ -2208,7 +2228,7 @@ function render(){
   else if(hash==='#todo/payments')root.append(renderTodo('payments'));
   else if(hash==='#todo/returns'&&!athlete)root.append(renderTodo('returns'));
   else if(hash==='#todo/reimbursements')root.append(renderTodo('reimbursements'));
-  else if(hash===scheduleRoute)root.append(renderTodo('schedule'));
+  else if(hash===scheduleRoute||hash===CALENDAR_TODAY_ROUTE)root.append(renderTodo('schedule',{scheduleToday:hash===CALENDAR_TODAY_ROUTE}));
   else if(hash===GROUP_STAFFING_ROUTE)root.append(calendarUI.groupSchedule());
   else if(weekRoute)root.append(trainingWeekUI.page(hash,{canImport:ui.role==='superadmin'}));
   else if(hash.startsWith(CALENDAR_ARCHIVE_ROUTE+'/')){
@@ -2218,8 +2238,9 @@ function render(){
     catch{navigate(CALENDAR_ARCHIVE_ROUTE);}
   }
   else if(hash.startsWith(scheduleRoute+'/')){
-    try{root.append(calendarUI.session(decodeURIComponent(hash.slice(scheduleRoute.length+1))));}
-    catch{navigate(scheduleRoute);}
+    const back=hash.startsWith(CALENDAR_TODAY_ROUTE+'/')?CALENDAR_TODAY_ROUTE:scheduleRoute;
+    try{root.append(calendarUI.session(decodeURIComponent(hash.slice(back.length+1)),undefined,back));}
+    catch{navigate(back);}
   }
   else if(hash==='#clients'||hash.startsWith('#clients/')){
     const view=hash.split('/')[1];root.append(renderCatalog(Object.hasOwn(catalogViews,view)&&(view!=='candidates'||ui.role==='superadmin')?view:'active'));renderCatalogResults();

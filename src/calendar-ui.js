@@ -182,9 +182,17 @@ export function athleteScheduleEntries(state, clientId, events) {
 }
 
 export const CALENDAR_ARCHIVE_ROUTE = '#todo/schedule/past';
+export const CALENDAR_TODAY_ROUTE = '#todo/schedule/today';
 export const CALENDAR_ARCHIVE_SECTION = 'calendar-past';
 export const CALENDAR_UPCOMING_SECTION = 'calendar-upcoming';
 export const CALENDAR_REVIEW_SECTION = 'calendar-review';
+
+export function calendarTodayEvents(state,events,day=localDate()){
+  const cancelled=new Set(Object.values(state.tasks).filter(task=>task.calendarEvent?.cancelled).map(task=>task.calendarEvent.id));
+  const today=events.filter(event=>localDate(new Date(event.start))===day&&!event.cancelled&&event.status!=='cancelled'
+    &&!cancelled.has(event.id)&&!(event.kind==='group'&&groupStaffing(state,event)?.cancellation));
+  return [...new Map(today.map(event=>[event.id,event])).values()].sort((a,b)=>Date.parse(a.start)-Date.parse(b.start));
+}
 
 export function createCalendarUI({state, service, readCalendar, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
     navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues}) {
@@ -292,6 +300,40 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     });
     void load().then(draw).catch(()=>{});
     return notice;
+  }
+
+  function todayNotice(open){
+    const context=roleContext(),notice=el('div',null,'calendar-today-notice');
+    notice.hidden=true;
+    const display=data=>{
+      if(!data)return;
+      const entries=scheduleEntries(calendarTodayEvents(state(),data.events),null,context);
+      notice.hidden=!entries.length;
+      const link=button('Тренировки сегодня · '+entries.length,open,'panel calendar-today-link');
+      if(data.mode==='saved')link.title=modeHint(data);
+      notice.replaceChildren(link);
+    };
+    display(dataSource.snapshot());
+    void load().then(data=>{if(notice.isConnected)display(data);}).catch(()=>{});
+    return notice;
+  }
+
+  function todaySchedule(openSchedule){
+    const context=roleContext();
+    const status=text('Загружаю расписание…'),list=el('div',null,'stack');
+    status.setAttribute('role','status');
+    const display=data=>{
+      const entries=scheduleEntries(calendarTodayEvents(state(),data.events),null,context);
+      status.textContent=modeHint(data);
+      list.replaceChildren(entries.length?calendarEntries(entries,false,CALENDAR_TODAY_ROUTE):
+        text(data.mode==='saved'&&!data.coversToday?'Сохранённое расписание не охватывает сегодня.':'На сегодня тренировок нет.'));
+    };
+    const page=append(el('section',null,'stack'),append(el('div',null,'page-title calendar-heading'),
+      el('h2','Тренировки сегодня'),button('Всё расписание',openSchedule,'subtle')),status,list);
+    const snapshot=dataSource.snapshot();
+    if(snapshot)display(snapshot);
+    void load().then(data=>{if(page.isConnected)display(data);}).catch(error=>{status.textContent=error.message;});
+    return page;
   }
 
   function schedule(kind) {
@@ -582,7 +624,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     return {fold,display(data){current=data;void draw();}};
   }
 
-  function calendarEntries(entries, past = false) {
+  function calendarEntries(entries, past = false, upcomingRoute = '#todo/schedule') {
     const list = el('div',null,'stack');
     const context=roleContext(),athlete=context.role==='athlete';
     const completed=new Map(groupRecords(state()).filter(e=>e.calendarRef).map(e=>[e.calendarRef,e]));
@@ -597,7 +639,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
         coachContact(state(),groupCoach(event,state()))?.name||event.coachName||'требует уточнения');
       const title = group ? (event.location?'Групповая · '+event.location:'Групповая тренировка') :
         athlete?'Персональная · '+TRAINING_KIND_LABELS[kind]:client?.name || calendarName(event);
-      const route = past ? CALENDAR_ARCHIVE_ROUTE+'/'+day.slice(0,7) : '#todo/schedule';
+      const route = past ? CALENDAR_ARCHIVE_ROUTE+'/'+day.slice(0,7) : upcomingRoute;
       const card = button('',()=>navigate(route+'/'+encodeURIComponent(event.id)),'panel calendar-event');
       if (kind) card.dataset.kind = kind;
       const mark=group&&(completion?.voided||groupStaffing(state(),event)?.cancellation)||skipped?'Не проведена':
@@ -743,10 +785,9 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     };
   }
 
-  function session(eventId, month) {
+  function session(eventId, month, back = month ? CALENDAR_ARCHIVE_ROUTE : '#todo/schedule') {
     const context=roleContext();
     const athlete=context.role==='athlete', restricted=athlete||context.role==='coach';
-    const back = month ? CALENDAR_ARCHIVE_ROUTE : '#todo/schedule';
     const content = el('section',null,'stack-lg');
     const page = append(el('div',null,'stack-lg'),button(month?'← К прошлым тренировкам':'← К расписанию',()=>navigate(back),'back subtle'),content);
     const display = async (event, ids, mode) => {
@@ -1065,6 +1106,6 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       !event.cancelled&&eventLink(event,'Календарь'));
   }
 
-  return {schedule, groupSchedule, session, book, linked, athleteMeetings,reviewNotice,
+  return {schedule, todaySchedule, todayNotice, groupSchedule, session, book, linked, athleteMeetings,reviewNotice,
     refreshSchedule:()=>activeSchedule?.box.isConnected&&activeSchedule.refresh(),preload:()=>dataSource.refresh().catch(()=>{})};
 }

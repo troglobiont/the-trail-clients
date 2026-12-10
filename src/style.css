@@ -278,6 +278,8 @@ progress{width:100%;height:12px;accent-color:var(--ink)}
 .telegram-linked{color:var(--success-text);margin-top:2px}
 .telegram-recipient{font-size:16px;font-weight:600;line-height:1.4}
 .telegram-controls{gap:4px;margin:-4px 0 0 -8px}
+.telegram-addressing{gap:4px 10px}
+.telegram-addressing .checkbox{font-size:13px;align-items:center;padding:4px 0}
 .telegram-templates{display:grid;gap:0;justify-items:start}
 .tg-page,.tg-broadcast,.tg-dialog-list{grid-template-columns:minmax(0,1fr)}
 .tg-dialog{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:start;align-items:center;border-bottom:1px solid var(--line);border-radius:0;padding-inline:0}
@@ -681,6 +683,10 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 .money-amount{white-space:nowrap;overflow-wrap:normal;word-break:normal}
 
 .athlete-summary>summary{padding:0;font-size:16px;font-weight:650}
+.athlete-pulse-preview{display:flex;flex-wrap:wrap;gap:4px 14px;padding-top:5px;color:var(--muted);font-size:12px;font-weight:500}
+.athlete-pulse-preview>span{display:inline-flex;gap:4px;align-items:baseline}
+.athlete-pulse-preview strong{color:var(--text);font-variant-numeric:tabular-nums}
+.athlete-summary[open]>summary>.athlete-pulse-preview{display:none}
 .athlete-summary>.fold-body{padding:6px 0 0}
 .athlete-today-workout{display:grid;gap:5px;text-align:left;min-height:84px;color:var(--text)}
 .athlete-today-workout strong{font-size:17px;overflow-wrap:anywhere}
@@ -700,3 +706,4 @@ body:has(.calendar-pull-status){overscroll-behavior-y:contain}
 
 .calendar-review summary,.calendar-review-link,.calendar-review-mark{color:var(--warn)}
 .calendar-review-link{width:100%;text-align:left;border-inline-start:3px solid currentColor}
+.calendar-today-link{width:100%;text-align:left;border-inline-start:3px solid var(--ink)}

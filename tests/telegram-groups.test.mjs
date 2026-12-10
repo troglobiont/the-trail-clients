@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createClient,emptyState,exportState,parseImport} from '../src/core.js';
-import {broadcastPreview,broadcastGroups,saveBroadcastGroup,SHORT_NAME} from '../src/telegram-groups.js';
+import {broadcastPreview,broadcastGroups,personalTelegramTemplate,saveBroadcastGroup,SHORT_NAME} from '../src/telegram-groups.js';
+
+test('individual Telegram templates preserve the original or use a short name and lowercase greeting',()=>{
+  assert.equal(personalTelegramTemplate('Привет! Как дела?','Слава'),'Слава, привет, как дела?');
+  assert.equal(personalTelegramTemplate('Привет! Как самочувствие?',' Слава '),'Слава, привет, как самочувствие?');
+  assert.equal(personalTelegramTemplate('Привет! Как дела?',''),'Привет! Как дела?');
+});
 
 test('a synced group keeps ID-based addressing, exclusions and separate text for Serbian',()=>{
   const state=emptyState();

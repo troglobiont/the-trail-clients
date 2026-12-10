@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import * as A from '../src/accounting.js';
 import {createStore} from '../src/store.js';
-import {taskCategory} from '../src/task-category.js';
+import {saveTaskCategory,taskCategories,taskCategory} from '../src/task-category.js';
+import {beginCloudSync,cloudData,receiveCloudData} from '../src/cloud-state.js';
 function fixture(){const s=C.emptyState();const a=C.createClient(s,{name:'Клиент А',format:'Дистанционно',level:'Премиум',personal:'none',basis:'С нуля'});const b=C.createClient(s,{name:'Клиент Б',format:'Очно',level:'Обычное',personal:'gym',basis:'Hard'});return {s,a,b};}
 
 test('a pause contact note survives a new date and is included in the contact history', () => {
@@ -45,6 +46,25 @@ test('task categories distinguish schedule constraints from coaching; a manual e
   assert.equal(taskCategory(C.parseImport(C.exportState(s)).tasks[task.id]),'coaching');
   C.editTask(s,task.id,task.title,null,undefined,null);
   assert.equal(taskCategory(task),'schedule');
+});
+
+test('admin task types retain their identities on rename and sync with assigned tasks', () => {
+  const {s,a}=fixture();
+  saveTaskCategory(s,'Контроль экипировки');
+  const key=Object.keys(taskCategories(s)).find(id=>taskCategories(s)[id]==='Контроль экипировки');
+  const manual=C.saveRecord(s,a.id,'Проверить обувь','task');
+  const [change]=C.processManualRecord(s,manual.id,{category:key}).changes;
+  const agent=C.saveRecord(s,a.id,'Уточнить выбор часов','task');
+  assert.equal(C.applyAgentResult(s,agent.id,{changes:[{type:'task',title:'Уточнить выбор часов'}]},{category:key}).changes.length,1);
+  saveTaskCategory(s,'Экипировка',{key,name:'Контроль экипировки'});
+  assert.throws(()=>saveTaskCategory(s,' экиПИРОВКА '),/уже есть/);
+  const device=C.emptyState();
+  beginCloudSync(device,'10000000-0000-4000-8000-000000000001');
+  assert.deepEqual(receiveCloudData(device,{revision:1,data:C.clone(cloudData(s))}),[]);
+  const categories=taskCategories(C.parseImport(C.exportState(device)));
+  assert.equal(categories[key],'Экипировка');
+  assert.equal(taskCategory(device.tasks[change.id],categories),key);
+  assert.equal(C.openTasks(device).filter(task=>task.category===key).length,2);
 });
 test('client directory keeps pauses, archives, occasional clients and leads out of the active list', () => {
   const {s,a,b} = fixture();

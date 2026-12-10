@@ -4,6 +4,7 @@ import {addDays,localDate,validDate} from './model-utils.js';
 import {coachContact,hasFinance,isOwnerPerson} from './role-preview.js';
 import {GROUP_RATE} from './coach-accounting.js';
 import {inlineSelect} from './inline-select.js';
+import {saveTaskCategory,taskCategories} from './task-category.js';
 
 const duration=minutes=>[Math.floor(minutes/60)?Math.floor(minutes/60)+' ч':'',minutes%60?minutes%60+' мин':''].filter(Boolean).join(' ')||'0 ч';
 const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'numeric',timeZone:'UTC'})
@@ -11,6 +12,16 @@ const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'nume
 export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesPanel}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
+  function editTaskCategory(previous=null){
+    modal(previous?'Изменить тип задачи':'Добавить тип задачи',form=>{
+      const name=input('text',previous?.name??'');name.maxLength=60;name.required=true;
+      form.append(field('Название',name));
+      return ()=>commit(s=>{
+        if(ui.role!=='superadmin')throw Error('Типы задач настраивает суперадмин');
+        saveTaskCategory(s,name.value,previous);
+      });
+    });
+  }
   function page({athlete=false,person,pausedBenefits=false}={}){
     const canManageTeam=ui.role==='superadmin';
     const members=teamMembers(state(),{includeHidden:canManageTeam});
@@ -27,9 +38,14 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     const partners=section('Партнёры','admin-partners',[pausedBenefits?text('Партнёрские преимущества на паузе.'):partnersUI.page({embedded:true,readOnly:athlete})]);
     const tariffs=hasFinance(ui.role)&&section('Тарифы','admin-tariffs',[tariffsPanel()]);
     const venues=(canManageTeam||ui.role==='coach')&&section('Места тренировок','admin-training-venues',[venuesPanel()]);
+    const types=canManageTeam&&section('Типы задач','admin-task-types',[
+      ...Object.entries(taskCategories(state())).map(([key,name])=>append(el('div',null,'row between'),
+        el('span',name),button('Изменить',()=>editTaskCategory({key,name}),'subtle'))),
+      button('+ Добавить тип',()=>editTaskCategory(),'subtle')
+    ]);
     return append(el('div',null,'stack-lg admin-page'),el('h1',athlete?'Ещё':'Админ'),
       canManageTeam&&row(button('Старты',()=>navigate('#admin/races'),'subtle')),
-      ui.role==='coach'&&row(button('Мой учёт',()=>navigate('#admin/my-account'),'subtle')),partners,team,tariffs,venues,
+      ui.role==='coach'&&row(button('Мой учёт',()=>navigate('#admin/my-account'),'subtle')),partners,team,tariffs,venues,types,
       athlete&&isOwnerPerson(person)&&section('Интеграции','preview-athlete-integrations',[
         button('Источники данных',()=>openClient(person.id,'sources'),'subtle')
       ]));
