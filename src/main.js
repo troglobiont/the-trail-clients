@@ -13,9 +13,9 @@ import {applyLedger, LEDGER_FORMAT, parseLedgerImport} from './ledger-import.js'
 import {createCloudAPI} from './cloud-api.js';
 import {createCloudSync} from './cloud-sync.js';
 import {createClientDetailsUI} from './client-details-ui.js';
-import {birthdayGreeting,birthdayReminders,pingActivity,profileTelegramUsername,telegramLink,telegramReminders,GOAL_TYPES} from './client-details.js';
+import {birthdayGreeting,birthdayReminders,pingActivity,profileTelegramUsername,telegramLink,telegramPeer,telegramReminders,GOAL_TYPES} from './client-details.js';
 import {cloudConfig} from './cloud-config.js';
-import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
+import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_SECTION,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
 import {athleteWeekStart,createTrainingCalendarUI} from './training-calendar-ui.js';
 import {todoPeriodEntries} from './todo-period.js';
@@ -870,7 +870,13 @@ function editBirthdayGreeting(client,day){
       }
       feedback.textContent='Поздравление скопировано';
     },'primary');
-    append(form,field('Текст поздравления',draft),copy,feedback);
+    const hasChat=telegramPeer(client.telegram?.peerId)||profileTelegramUsername(client);
+    const openChat=hasChat&&button('Открыть Telegram',()=>{
+      const current=state().clients[client.id];
+      if(!current||current.mergedInto)throw Error('Карточка клиента изменилась');
+      return detailsUI.openTelegram(current);
+    },'subtle');
+    append(form,field('Текст поздравления',draft),row(copy,openChat),feedback);
     return async()=>{
       await commit(s=>C.completeBirthday(s,client.id,day));
       ui.birthdayDrafts.delete(key);
@@ -1009,6 +1015,11 @@ function renderTodo(filter='all'){
     next:'Задача партнёра',open:()=>navigate('#partners/'+task.partnerId+'/task/'+task.id)}));
   const entries=todoPeriodEntries([...tasks.filter(task=>!task.pauseContact),...returnsToday,...partnerEntries,...dueToday,...birthdaysToday,...telegram],period,today)
     .sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+  if(!athlete)page.append(calendarUI.reviewNotice(()=>{
+    ui.scheduleKind=null;
+    ui.open.add(CALENDAR_REVIEW_SECTION);
+    navigate(scheduleRoute);
+  }));
   page.append(entries.length?todoTiles(entries,today):text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
   return page;

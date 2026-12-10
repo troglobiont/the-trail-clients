@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createClient,emptyState,mergeState,validateState} from '../src/core.js';
 import {accounting,clientAccountHistory,saveService} from '../src/accounting.js';
-import {GROUP_REPORT,groupCancellations,groupCompletion,groupEventReference,groupStaffing,saveGroupCancellation,saveGroupCompletion,submitCoachCash,reviewCoachCash,coachCash,updateGroupStaffing} from '../src/coach-accounting.js';
+import {GROUP_REPORT,groupAttendanceSuggestions,groupCancellations,groupCompletion,groupEventReference,groupStaffing,saveGroupCancellation,saveGroupCompletion,submitCoachCash,reviewCoachCash,coachCash,updateGroupStaffing} from '../src/coach-accounting.js';
 import {groupCoach,OWNER_COACH} from '../src/role-preview.js';
 import {athleteScheduleEntries} from '../src/calendar-ui.js';
 import {saveTeamEntry,saveTeamGroupRate,saveTeamProfile,saveTeamVisibility,teamEntries,teamMonthFinance,teamSummary} from '../src/team.js';
@@ -202,5 +202,32 @@ test('invited coaches keep their team history and calendar identity but cannot r
   saveTeamProfile(state,trainer.id,{participation:'regular',specialty:''});
   assert.equal(trainer.teamAdmin.specialty,undefined);
   assert.equal(updateGroupStaffing(state,'staffing-2',event,{action:'draft',revision:0,coachId:trainer.id},admin,before).draftCoachId,trainer.id);
+  validateState(state);
+});
+
+test('group attendance stays optional, is by client ID and suggests from past time and venue',()=>{
+  const {state,trainer,other,client,coach}=fixture();
+  const alternate=createClient(state,{name:'Кристина Пример'},day);
+  const sameVenue={...group,id:'same-venue',url:'',start:day+'T14:00:00+01:00',end:day+'T15:00:00+01:00'};
+  const target={...group,id:'new-group',url:'',start:'2026-11-25T16:00:00+01:00',end:'2026-11-25T17:15:00+01:00'};
+  const performed=saveGroupCompletion(state,'group-attendance',group,trainer.id,coach,false,now,{count:2,participantIds:[client.id]});
+  saveGroupCompletion(state,'same-venue',sameVenue,other.id,admin,false,now,{count:null,participantIds:[alternate.id]});
+  assert.deepEqual(groupAttendanceSuggestions(state,target).map(c=>c.id),[client.id,alternate.id]);
+  assert.equal(performed.attendance.count,2);
+  assert.throws(()=>saveGroupCompletion(state,performed.id,group,trainer.id,coach,false,later,{count:0,participantIds:[client.id]}),/количество/u);
+  const corrected=saveGroupCompletion(state,performed.id,group,trainer.id,coach,false,later,{count:2,participantIds:[alternate.id]});
+  assert.deepEqual(corrected.attendance.participantIds,[alternate.id]);
+  assert.equal(corrected.amount,performed.amount);
+  assert.throws(()=>saveGroupCompletion(state,performed.id,group,other.id,{role:'coach',coachId:other.id},false,later,{count:2,participantIds:[]}),/суперадмин/u);
+  assert.equal(teamMonthFinance(state,'2026-11',[]).trainers.reduce((sum,row)=>sum+row.groups,0),2);
+  validateState(state);
+});
+
+test('an assigned coach can mark a past group as not held without creating a payable session',()=>{
+  const {state,trainer,coach}=fixture();
+  const entry=saveGroupCompletion(state,'not-held',group,trainer.id,coach,true,now);
+  assert.equal(entry.voided,true);
+  assert.equal(teamMonthFinance(state,'2026-11',[]).trainers.reduce((sum,row)=>sum+row.groups,0),0);
+  assert.throws(()=>saveGroupCompletion(state,'not-held',group,trainer.id,coach,false,later),/суперадмин/u);
   validateState(state);
 });

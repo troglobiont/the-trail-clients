@@ -690,3 +690,6 @@ body:has(.calendar-pull-status){overscroll-behavior-y:contain}
 .calendar-pull-spinner{width:16px;height:16px;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:calendar-pull-spin .8s linear infinite}
 @keyframes calendar-pull-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.calendar-pull-spinner{animation:none}}
+
+.calendar-review summary,.calendar-review-link,.calendar-review-mark{color:var(--warn)}
+.calendar-review-link{width:100%;text-align:left;border-inline-start:3px solid currentColor}

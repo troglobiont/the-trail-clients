@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createClient, emptyState, linkCalendarTask} from '../src/core.js';
 import * as A from '../src/accounting.js';
 import {localDate} from '../src/model-utils.js';
-import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
+import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {athletePlanSessions,combineAthleteWeek} from '../src/training-calendar-ui.js';
 import {personalCopyStatus} from '../src/personal-week-copy.js';
@@ -228,4 +228,24 @@ test('taking money first preserves a separate session and prevents a duplicate r
   assert.throws(()=>A.recordCalendarSession(s,{...entry,received:400000,receivedOn:date}),/уже есть оплата/u);
   A.recordCalendarSession(s,entry);
   assert.deepEqual(A.serviceBalance(s,service.id),{received:400000,used:400000,balance:0});
+});
+
+test('schedule review queues only finished and unresolved events from the last seven days',async()=>{
+  const state=emptyState();
+  const now=Date.parse('2026-12-10T10:00:00Z');
+  const item=(id,day,kind='group',end='08:00')=>({day,event:{id,kind,start:day+'T06:00:00Z',end:day+'T'+end+':00Z'}});
+  const resolved=item('resolved','2026-12-09');
+  state.events.push({type:'coach-group-completion',id:'some-record',calendarRef:resolved.event.id,voided:true});
+  const personal=item('unknown-personal','2026-12-09','personal');
+  const done=item('done-personal','2026-12-10','personal');
+  const missing=item('not-held','2026-12-08','personal');
+  for(const {event} of [done,missing]){
+    const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(event.id)));
+    const id='calendar-session-'+[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
+    state.events.push({type:'personal-calendar-completed',id,entityId:event.id,start:event.start,end:event.end,
+      ...(event===missing.event&&{outcome:'not-held'})});
+  }
+  const entries=[item('too-old','2026-12-03'),item('ongoing','2026-12-10','group','11:00'),
+    resolved,personal,done,missing,item('unmarked','2026-12-10')];
+  assert.deepEqual((await calendarReviewEntries(state,entries,now)).map(({event})=>event.id),['unmarked','unknown-personal']);
 });

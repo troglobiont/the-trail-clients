@@ -1,5 +1,5 @@
 import {CURRENCIES,accounting,activeService,saveOperation} from './accounting.js';
-import {localDate,validDate} from './model-utils.js';
+import {addDays,localDate,TIMEZONE,validDate} from './model-utils.js';
 
 export const GROUP_COMPLETION='coach-group-completion';
 export const GROUP_REPORT='coach-group-report';
@@ -96,24 +96,63 @@ export function saveGroupCancellation(state,eventKey,event,comment,context,now=n
   return replaceEvent(state,{...entry,cancellation,updatedAt:at,revision:entry.revision+1});
 }
 
-export function saveGroupCompletion(state,eventKey,event,coachId,context,voided=false,now=new Date()){
+function validAttendance(state,value) {
+  return value&&Array.isArray(value.participantIds)&&value.participantIds.length<=500
+    &&new Set(value.participantIds).size===value.participantIds.length
+    &&value.participantIds.every(id=>key(id)&&Boolean(staff(state,id)))
+    &&(value.count===null||Number.isInteger(value.count)&&value.count>=value.participantIds.length&&value.count<=500)
+    &&timestamp(value.start)&&note(value.location,180);
+}
+
+const attendanceTime=new Intl.DateTimeFormat('en-GB',{timeZone:TIMEZONE,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const venueKey=value=>String(value||'').trim().toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[^\p{L}\p{N}]/gu,'');
+export function groupAttendanceSuggestions(state,event,limit=6) {
+  const day=localDate(new Date(event.start)),earliest=addDays(day,-90),time=attendanceTime.format(new Date(event.start));
+  const venue=venueKey(event.location),scores=new Map();
+  for(const entry of groupRecords(state)){
+    if(entry.voided||!entry.attendance||entry.day<earliest||Date.parse(entry.attendance.start)>=Date.parse(event.start))continue;
+    const samePlace=Boolean(venue)&&venueKey(entry.attendance.location)===venue;
+    const sameTime=attendanceTime.format(new Date(entry.attendance.start))===time;
+    if(!samePlace&&!sameTime)continue;
+    const weight=samePlace&&sameTime?4:samePlace?2:1;
+    for(const storedId of entry.attendance.participantIds){
+      const id=state.clients[storedId]?.mergedInto||storedId;
+      const client=state.clients[id];
+      if(client?.role==='Клиент'&&client.status==='Активный'&&!client.mergedInto)
+        scores.set(id,(scores.get(id)??0)+weight);
+    }
+  }
+  return [...scores.keys()].sort((a,b)=>scores.get(b)-scores.get(a)||
+    state.clients[a].name.localeCompare(state.clients[b].name,'ru')).slice(0,limit).map(id=>state.clients[id]);
+}
+
+export function saveGroupCompletion(state,eventKey,event,coachId,context,voided=false,now=new Date(),attendance){
   const calendarRef=groupEventReference(event),previous=groupCompletion(state,eventKey,calendarRef);
   if(!key(eventKey)||event.kind!=='group'||!timestamp(event.start)||!timestamp(event.end))throw Error('Тренировка не найдена');
-  if(context.role!=='superadmin'&&(context.role!=='coach'||context.coachId!==coachId||voided||
-    previous)) {
-    if(context.role==='coach'&&context.coachId===coachId&&previous?.clientId===coachId&&!previous.voided&&!voided)return previous;
+  const own= context.role==='coach'&&context.coachId===coachId;
+  const attendanceOnly=own&&attendance!==undefined&&previous?.clientId===coachId&&!previous.voided&&!voided;
+  if(context.role!=='superadmin'&&(!own||previous&&!attendanceOnly)) {
+    if(own&&previous?.clientId===coachId&&!previous.voided&&!voided&&attendance===undefined)return previous;
     throw Error('Отметку может изменить суперадмин');
   }
   if(!trainer(staff(state,coachId)))throw Error('Выбери ответственного тренера');
   const minutes=Math.round((Date.parse(event.end)-Date.parse(event.start))/60000);
   if(minutes<1||minutes>1440||Date.parse(event.end)>now.getTime())throw Error('Отметку можно поставить после занятия');
-  if(voided&&!previous)throw Error('Отметка о проведении не найдена');
+  if(groupStaffing(state,event)?.cancellation)throw Error('Тренировка отменена в расписании');
+  const visit=attendance!==undefined&&!voided?{...attendance,start:event.start,location:String(event.location||'').trim().slice(0,180)}:null;
+  if(visit&&(!validAttendance(state,visit)||visit.participantIds.some(id=>!previous?.attendance?.participantIds.includes(id)&&
+    (staff(state,id).role!=='Клиент'||staff(state,id).mergedInto))))throw Error('Проверь участников и их количество');
   const at=now.toISOString();
   const next={...previous,id:previous?.id??eventKey,type:previous?.type??GROUP_COMPLETION,calendarRef,clientId:coachId,at:previous?.at??at,updatedAt:at,
     day:localDate(new Date(event.start)),minutes,
     amount:(previous?.clientId===coachId?previous.amount:staff(state,coachId).teamAdmin?.groupRate)??GROUP_RATE,currency:'RSD',
     note:String(event.location||'').trim().slice(0,180),voided};
-  if(previous&&['clientId','day','minutes','note','voided'].every(k=>previous[k]===next[k]))return previous;
+  if(attendanceOnly){
+    return replaceEvent(state,{...previous,updatedAt:at,attendance:visit});
+  }
+  if(visit)next.attendance=visit;
+  if(previous&&['clientId','day','minutes','note','voided'].every(k=>previous[k]===next[k])&&
+    JSON.stringify(previous.attendance)===JSON.stringify(next.attendance))return previous;
   return replaceEvent(state,next);
 }
 
@@ -198,7 +237,8 @@ export function validateCoachAccounting(state){
       if(!validDate(e.day)||!amount(e.amount)||e.currency!=='RSD'||typeof e.voided!=='boolean'||!note(e.note,180)
         ||!(hasDuration||report&&e.minutes===null)||!(hasCalendarRef||report&&e.calendarRef===null)
         ||e.payConfirmed!==undefined&&(!report||typeof e.payConfirmed!=='boolean'||e.payConfirmed&&(!hasDuration||!hasCalendarRef))
-        ||report&&(!e.source||!note(e.source,180)))
+        ||report&&(!e.source||!note(e.source,180))
+        ||e.attendance!==undefined&&!validAttendance(state,e.attendance))
         throw Error('Некорректная отметка о групповой тренировке');
     }else if(!Object.hasOwn(CASH_STATUS,e.status)||!state.clients[e.payerClientId]||
       !key(e.serviceId)||!validDate(e.date)||!CURRENCIES.includes(e.currency)||!amount(e.amount)||!note(e.note)||
