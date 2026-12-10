@@ -39,6 +39,7 @@ export function coachContact(state,id){
 export const isPaymentText=value=>/(?:^|[^\p{L}])(?:оплат\p{L}*|плат[её]ж\p{L}*|долг(?:а|у|и|ом)?|задолженн\p{L}*|дебитор\p{L}*|аванс\p{L}*)(?![\p{L}])/iu.test(value||'');
 
 export function previewTaskVisible(task,{role,athleteId,coachId=OWNER_COACH}){
+  if(task.deletedAt)return false;
   if(isAthlete(role))return task.clientId===athleteId&&task.sharedWithAthlete===true;
   if(role==='coach')return (!task.coachId||task.coachId===coachId)&&!task.payment
     &&(task.kind==='athlete-question'||!isPaymentText(task.title));

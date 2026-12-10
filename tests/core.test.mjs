@@ -3,7 +3,49 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import * as A from '../src/accounting.js';
 import {createStore} from '../src/store.js';
+import {taskCategory} from '../src/task-category.js';
 function fixture(){const s=C.emptyState();const a=C.createClient(s,{name:'Клиент А',format:'Дистанционно',level:'Премиум',personal:'none',basis:'С нуля'});const b=C.createClient(s,{name:'Клиент Б',format:'Очно',level:'Обычное',personal:'gym',basis:'Hard'});return {s,a,b};}
+
+test('a pause contact note survives a new date and is included in the contact history', () => {
+  const {s,a}=fixture();
+  C.editClient(s,a.id,{status:'На паузе',pause:{contactOn:'2027-01-20',reason:'Поездка'}});
+  C.editPauseContact(s,a.id,'2027-01-21','  Спросить о возвращении  ');
+  const saved=C.parseImport(C.exportState(s));
+  const [task]=C.clientTasks(saved,a.id);
+  assert.equal(task.due,'2027-01-21');
+  assert.equal(task.contactNote,'Спросить о возвращении');
+  C.completePauseContact(saved,a.id);
+  assert.deepEqual(C.clientTasks(saved,a.id),[]);
+  assert.equal(saved.clients[a.id].pause.reason,'Поездка');
+  assert.equal(saved.events.at(-1).contactNote,task.contactNote);
+});
+
+test('deleting a duplicate task retains its identity and lifecycle for restoration', () => {
+  const {s,a}=fixture();
+  C.editClient(s,a.id,{status:'На паузе',pause:{contactOn:'2027-01-20'}});
+  const duplicate=C.createTask(s,a.id,'Связаться',{due:'2027-01-23'});
+  C.deleteTask(s,duplicate.id);
+  C.deleteTask(s,duplicate.id);
+  const saved=C.parseImport(C.exportState(s));
+  assert.deepEqual(C.clientTasks(saved,a.id).map(t=>t.due),['2027-01-20']);
+  assert.equal(saved.tasks[duplicate.id].phase,'todo');
+  assert.equal(saved.events.filter(e=>e.type==='task-deleted').length,1);
+  C.deleteTask(saved,duplicate.id,false);
+  assert.deepEqual(C.clientTasks(saved,a.id).map(t=>t.due),['2027-01-20','2027-01-23']);
+});
+
+test('task categories distinguish schedule constraints from coaching; a manual edit overrides inference', () => {
+  const {s,a}=fixture();
+  for(const title of ['Переопределить ЧСС','Сверить восстановление','Разобрать свежие тесты','Дать тренировку с резинками'])
+    assert.equal(taskCategory({title}),'coaching');
+  assert.equal(taskCategory({title:'Связаться на следующей неделе'}),'contact');
+  const task=C.createTask(s,a.id,'Учесть график: по ВТ не может тренироваться');
+  assert.equal(taskCategory(task),'schedule');
+  C.editTask(s,task.id,task.title,null,undefined,'coaching');
+  assert.equal(taskCategory(C.parseImport(C.exportState(s)).tasks[task.id]),'coaching');
+  C.editTask(s,task.id,task.title,null,undefined,null);
+  assert.equal(taskCategory(task),'schedule');
+});
 test('client directory keeps pauses, archives, occasional clients and leads out of the active list', () => {
   const {s,a,b} = fixture();
   C.editClient(s,b.id,{status:'На паузе',pause:{kind:'planned',returnWindow:'В январе',contactOn:'2027-01-12'}});

@@ -19,6 +19,7 @@ import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CAL
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
 import {athleteWeekStart,createTrainingCalendarUI} from './training-calendar-ui.js';
 import {todoPeriodEntries} from './todo-period.js';
+import {taskCategory,TASK_CATEGORIES} from './task-category.js';
 import {createPartnersUI} from './partners-ui.js';
 import {partnerTasks} from './partners.js';
 import {syncIndicatorState,cloudIcon,settingsWheel} from './sync-indicator.js';
@@ -433,7 +434,8 @@ function pauseEditor(client,{compact=false}={}) {
     field('Предложить вернуться',contactOn),field('Причина',reason));
   const values = () => ({kind:returnWindow.value.trim()||contactOn.value ? 'planned' : 'open',
     returning:compact?Boolean(contactOn.value||returnWindow.value.trim()):group.value==='returning',
-    returnWindow:returnWindow.value.trim(),contactOn:contactOn.value || null,reason:reason.value.trim()});
+    returnWindow:returnWindow.value.trim(),contactOn:contactOn.value || null,reason:reason.value.trim(),
+    ...(client?.pause?.contactNote&&{contactNote:client.pause.contactNote})});
   return {element,values};
 }
 
@@ -981,7 +983,8 @@ function renderTodo(filter='all'){
   const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>({
     name:state().clients[t.clientId].name,title:t.title,due:C.taskDate(t),
     next:t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),reply:!athlete&&t.needsReply,
-    warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,open:()=>openClient(t.clientId,'task',t.id)
+    warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,
+    category:taskCategory(t),open:()=>openClient(t.clientId,'task',t.id)
   }));
   const returns=tasks.filter(task=>task.pauseContact);
   const returnsToday=returns.filter(task=>task.due===today);
@@ -1055,37 +1058,62 @@ function renderTodo(filter='all'){
     ui.taskPeriod=ui.taskPeriod===value?null:value;
   }));
   const telegram=(athlete?[]:telegramReminders(state())).map(({client,day})=>({
-    name:client.name,title:'Давно не открывал переписку',due:day,next:'Проверить Telegram',reminder:true,open:()=>openClient(client.id,'telegram')
+    name:client.name,title:'Давно не открывал переписку',due:day,next:'Проверить Telegram',category:'contact',open:()=>openClient(client.id,'telegram')
   }));
   const partnerEntries=(athlete?[]:partnerTasks(state())).filter(task=>!coach||!isPaymentText(task.title)).map(task=>({name:state().partners[task.partnerId].name,title:task.title,due:task.due,partner:true,
     next:'Задача партнёра',open:()=>navigate('#partners/'+task.partnerId+'/task/'+task.id)}));
-  const entries=todoPeriodEntries([...tasks.filter(task=>!task.pauseContact),...returnsToday,...partnerEntries,...dueToday,...birthdaysToday,...telegram],period,today)
-    .sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+  const groupEntries=(key,label,items)=>{
+    const entries=todoPeriodEntries(items,period,today)
+      .sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+    if(!entries.length)return null;
+    const group=section(label+' · '+entries.length,'todo-group-'+key,[todoTiles(entries,today)]);
+    group.classList.add('todo-task-group');
+    return group;
+  };
+  const ordinaryTasks=[...tasks.filter(task=>!task.pauseContact),...telegram];
+  const contactToday=ordinaryTasks.filter(task=>task.category==='contact'&&task.due===today);
+  const groups=[
+    groupEntries('birthdays-today','ДР сегодня',birthdaysToday),
+    groupEntries('payments-today','Оплата сегодня',dueToday),
+    groupEntries('returns-today','Возврат сегодня',returnsToday),
+    groupEntries('contact-today','Связаться сегодня',contactToday),
+    ...Object.entries(TASK_CATEGORIES).map(([key,label])=>groupEntries(key,label,
+      ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today)))),
+    groupEntries('partners','Задачи по партнёрам',partnerEntries)
+  ].filter(Boolean);
   if(!athlete)page.append(calendarUI.reviewNotice(()=>{
     ui.scheduleKind=null;
     ui.open.add(CALENDAR_REVIEW_SECTION);
     navigate(scheduleRoute);
   }));
-  page.append(entries.length?todoTiles(entries,today):text(period===null?'Открытых задач в этом разделе нет.':
+  page.append(groups.length?append(el('div',null,'stack'),...groups):text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
   return page;
 }
 function editTask(t){
   modal('Редактировать задачу',form=>{
     const title=el('textarea'),due=input('date',t.due||'');title.value=t.title;title.maxLength=1000;
+    const note=el('textarea');note.value=t.contactNote||'';note.rows=2;note.maxLength=1000;
+    const category=select([['','Автоматически · '+TASK_CATEGORIES[taskCategory({...t,category:null})]],...Object.entries(TASK_CATEGORIES)],t.category||'');
     const goals=Object.values(state().goals).filter(g=>g.clientId===t.clientId&&!g.deletedAt);
     const goal=select([['','Не связана'],...goals.map(g=>[g.id,g.title])],C.taskGoal(state(),t)?.id||'');
     const shared=input('checkbox');shared.checked=t.sharedWithAthlete===true;
     append(form,!t.pauseContact&&field('Что сделать',title),field('Когда сделать · можно оставить пустым',due),
+      t.pauseContact?field('Комментарий',note):field('Вид задачи',category),
       !t.pauseContact&&goals.length&&field('Связанная цель',goal));
     if(!t.pauseContact)form.append(append(el('label',null,'checkbox'),shared,el('span','Видно спортсмену')));
     if(t.phase==='waiting')form.append(text('Проверка ответа остаётся '+formatDate(t.checkOn)+'. Её интервал меняется в настройках задачи.'));
+    if(!t.pauseContact)form.append(button('Удалить',()=>modal('Удалить задачу?',confirm=>{
+      confirm.append(text(t.title,'feature-copy'));
+      return ()=>commit(s=>C.deleteTask(s,t.id));
+    },{saveLabel:'Удалить',saveClass:'danger',cancelLabel:'Назад',onSaved:()=>message('Задача удалена',false,{
+      label:'Восстановить',run:()=>commit(s=>C.deleteTask(s,t.id,false))
+    })}),'danger'));
     return ()=>commit(s=>{
       if(t.pauseContact){
-        const c=s.clients[t.clientId];
-        C.editClient(s,c.id,{pause:{...c.pause,contactOn:due.value||null}});
+        C.editPauseContact(s,t.clientId,due.value||null,note.value);
       }else{
-        C.editTask(s,t.id,title.value,due.value||null,goals.length?goal.value||null:undefined);
+        C.editTask(s,t.id,title.value,due.value||null,goals.length?goal.value||null:undefined,category.value||null);
         C.shareTaskWithAthlete(s,t.id,shared.checked);
       }
     });
@@ -1103,8 +1131,9 @@ function task(t){
   if(isAthlete(ui.role))return append(wrap,el('div',t.title,'task-title'),question&&el('div',question,'feature-copy'),
     t.due&&text(formatDate(t.due)));
   if(t.pauseContact)return append(wrap,el('div',t.title,'task-title'),text(formatDate(t.due)),
+    t.contactNote&&el('div',t.contactNote,'feature-copy'),
     row(ui.role==='superadmin'&&button('Возобновить',()=>accountingUI.resumeClient(state().clients[t.clientId]),'subtle'),
-      button('Перенести связь',()=>editTask(t),'subtle'),button('Оставить на паузе',()=>finishClientTask(t),'subtle')));
+      button('Дата и комментарий',()=>editTask(t),'subtle'),button('Оставить на паузе',()=>finishClientTask(t),'subtle')));
   if(question)return append(wrap,el('div','Вопрос спортсмена','task-title'),el('div',question,'feature-copy'),
     t.coachAnswer&&text(t.coachAnswer.text,'feature-copy'),
     row(button(t.coachAnswer?'Изменить ответ':'Ответить спортсмену',()=>replyToAthlete(t),'subtle')));
@@ -1223,6 +1252,13 @@ function renderHistory(c) {
       related&&button('К оставшейся задаче',()=>openClient(c.id,'task',merged.id),'subtle'),
       !athlete&&!t.mergedIntoTaskId&&button('Вернуть в работу',async()=>{await commit(s=>C.completeTask(s,t.id,false));focusCard('task',t.id);},'subtle')));
   }
+  if(!athlete){
+    const deleted=Object.values(state().tasks).filter(t=>t.clientId===c.id&&t.deletedAt&&visibleTask({...t,deletedAt:null}));
+    for(const t of deleted.sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt))){
+      history.append(append(el('li'),text('Задача удалена · '+formatDate(t.deletedAt,true)),el('div',t.title),
+        button('Восстановить',async()=>{await commit(s=>C.deleteTask(s,t.id,false));focusCard('task',t.id);},'subtle')));
+    }
+  }
   for(const f of features.values())if(f.active===false) {
     history.append(append(el('li'),text('Прежняя особенность'),el('div',f.text,'feature-copy'),
       !athlete&&button('Снова актуально',async()=>{await commit(s=>C.setFeatureActive(s,c.id,f.id,true));focusCard('feature',f.id);},'subtle')));
@@ -1234,7 +1270,7 @@ function renderHistory(c) {
   const events=state().events.filter(e=>e.clientId===c.id&&!isAccountEvent(e)&&!isGroupRecord(e)&&e.type!==COACH_CASH&&e.type!==PERSONAL_COMPLETION).slice().reverse()
     .filter(e=>{
       const task=state().tasks[e.entityId],record=state().records[e.entityId];
-      if(e.type==='task-closed'&&task?.phase==='done'||e.type==='feature-archived'&&features.get(e.entityId)?.active===false)return false;
+      if(task?.deletedAt||e.type==='task-deleted'||e.type==='task-closed'&&task?.phase==='done'||e.type==='feature-archived'&&features.get(e.entityId)?.active===false)return false;
       if(athlete)return athleteEvents.has(e.type)||record?.kind==='athlete-question'||task&&visibleTask(task);
       if(!coach)return true;
       if(task)return visibleTask(task);
@@ -1249,8 +1285,9 @@ function renderHistory(c) {
       record?.kind==='athlete-question'?'Вопрос тренеру':eventLabel(e.type)].filter(Boolean).join(' · ')),
       title&&el('div',title,f?'feature-copy':''));
     if(t&&t.phase!=='done')entry.append(button('К задаче',()=>focusCard('task',t.id),'subtle'));
+    if(!athlete&&e.type==='pause-contact-completed'&&e.contactNote)entry.append(el('div',e.contactNote,'feature-copy'));
     if(e===lastPause&&C.clientSection(c)==='paused'&&!c.pause?.contactOn&&C.validDate(e.due))entry.append(button('Вернуть напоминание',async()=>{
-      await commit(s=>{const current=s.clients[c.id];if(C.clientSection(current)==='paused'&&!current.pause?.contactOn)C.editClient(s,c.id,{pause:{...current.pause,contactOn:e.due}});});
+      await commit(s=>{const current=s.clients[c.id];if(C.clientSection(current)==='paused'&&!current.pause?.contactOn)C.editPauseContact(s,c.id,e.due,current.pause?.contactNote??e.contactNote??'');});
       focusCard('task',C.pauseTaskId(c.id));
     },'subtle'));
     history.append(entry);
@@ -1462,7 +1499,7 @@ function renderClient(clientId,targetType,targetId){
   }
   return page;
 }
-function eventLabel(type){return ({'birthday-greeted':'День рождения · поздравил','pause-contact-completed':'Связь после паузы отмечена','telegram-opened':'Открыта переписка в Telegram','profile-edited':'Обновлены сведения о клиенте','training-edited':'Обновлены тренировочные данные','record-created':'Запись Сергея','goal-created':'Цель добавлена','goal-edited':'Цель изменена','goal-deleted':'Цель удалена','goal-restored':'Цель восстановлена','task-created':'Задача создана','task-edited':'Задача изменена','telegram-linked':'Переписка привязана','telegram-unlinked':'Переписка отвязана','task-closed':'Задача закрыта','task-reopened':'Задача возвращена','outbound':'Исходящее сообщение','task-scheduled':'Разговор назначен','client-edited':'Данные клиента изменены','client-created':'Клиент добавлен','client-movement':'Статус сотрудничества изменён','feature-created':'Особенность добавлена','feature-edited':'Особенность изменена','feature-archived':'Особенность снята с актуального','feature-restored':'Особенность снова актуальна','contact':'Контакт с клиентом','source-note':'Сведения от Сергея'})[type]||'Изменение';}
+function eventLabel(type){return ({'birthday-greeted':'День рождения · поздравил','pause-contact-completed':'Связь после паузы отмечена','telegram-opened':'Открыта переписка в Telegram','profile-edited':'Обновлены сведения о клиенте','training-edited':'Обновлены тренировочные данные','record-created':'Запись Сергея','goal-created':'Цель добавлена','goal-edited':'Цель изменена','goal-deleted':'Цель удалена','goal-restored':'Цель восстановлена','task-created':'Задача создана','task-edited':'Задача изменена','task-restored':'Задача восстановлена','telegram-linked':'Переписка привязана','telegram-unlinked':'Переписка отвязана','task-closed':'Задача закрыта','task-reopened':'Задача возвращена','outbound':'Исходящее сообщение','task-scheduled':'Разговор назначен','client-edited':'Данные клиента изменены','client-created':'Клиент добавлен','client-movement':'Статус сотрудничества изменён','feature-created':'Особенность добавлена','feature-edited':'Особенность изменена','feature-archived':'Особенность снята с актуального','feature-restored':'Особенность снова актуальна','contact':'Контакт с клиентом','source-note':'Сведения от Сергея'})[type]||'Изменение';}
 function getDraft(clientId){return ui.drafts[clientId]||(ui.drafts[clientId]={text:'',kind:'record',needsReply:false,due:'',goalStatus:''});}
 function saveDraftSoon(){clearTimeout(draftTimer);draftTimer=setTimeout(()=>run(()=>saveDrafts()),500);}
 async function saveDrafts(){clearTimeout(draftTimer);if(!store)return;await commit(s=>{s.settings.drafts=C.clone(ui.drafts);},false);}
@@ -1795,6 +1832,7 @@ async function sendTelegramTemplate(c,template,taskId,{broadcast=false}={}){
     const operation=prepareTelegramAttempt(previous,c.telegram,{key:C.id('message'),text:template,taskId,kind});
     await commit(s=>{
       if(!sameTelegramDestination(s.clients[c.id]?.telegram,operation))throw Error('Получатель изменился. Открой его карточку заново');
+      if(taskId&&s.tasks[taskId]?.deletedAt)throw Error('Задача удалена');
       if(broadcast&&C.clientSection(s.clients[c.id])!=='active')throw Error('Клиент больше не активен');
       s.settings.pendingTelegram={...s.settings.pendingTelegram,[c.id]:operation};
     },false);

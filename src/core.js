@@ -14,6 +14,7 @@ import {goalProposal} from './goal-record.js';
 import {validateStoredTrainingWeek} from './training-week.js';
 import {validateTrainingAssignments} from './training-assignment.js';
 import {TRAINING_VENUE,validateTrainingVenues} from './training-venues.js';
+import {TASK_CATEGORIES} from './task-category.js';
 export { TIMEZONE, id, localDate, validDate, addDays } from './model-utils.js';
 
 export const SCHEMA=1;
@@ -262,15 +263,27 @@ export function linkCalendarTask(s, taskId, calendarEvent) {
   task.calendarEvent = {id, start, end, location, url,...(coachId&&{coachId})};
   completeTask(s, taskId);
 }
-export function editTask(s,taskId,title,due=null,linkedGoalId=undefined){
-  const t=s.tasks[taskId];if(!t)throw Error('Задача не найдена');
+export function editTask(s,taskId,title,due=null,linkedGoalId=undefined,category=undefined){
+  const t=s.tasks[taskId];if(!t||t.deletedAt)throw Error('Задача не найдена');
   if(typeof title!=='string'||!title.trim()||title.trim().length>1000)throw Error('Введи действие · не более 1000 символов');
   if(due!==null&&!validDate(due))throw Error('Проверь дату');
   if(linkedGoalId && s.goals[linkedGoalId]?.clientId!==t.clientId)throw Error('Выбери цель этого клиента');
-  title=title.trim();if(t.title===title&&t.due===due&&(linkedGoalId===undefined||linkedGoalId===t.linkedGoalId))return;
+  if(category!=null&&!Object.hasOwn(TASK_CATEGORIES,category))throw Error('Выбери вид задачи');
+  const changedCategory=category!==undefined&&category!==(t.category??null);
+  title=title.trim();if(t.title===title&&t.due===due&&!changedCategory&&(linkedGoalId===undefined||linkedGoalId===t.linkedGoalId))return;
   const before={title:t.title,due:t.due};t.title=title;t.due=due;t.updatedAt=stamp();
   if(linkedGoalId!==undefined)t.linkedGoalId=linkedGoalId;
-  event(s,'task-edited',t.clientId,t.id,{before,after:{title,due}});
+  if(changedCategory){before.category=t.category??null;t.category=category;}
+  event(s,'task-edited',t.clientId,t.id,{before,after:{title,due,...(changedCategory&&{category})}});
+}
+export function deleteTask(s,taskId,deleted=true){
+  const t=s.tasks[taskId];if(!t)throw Error('Задача не найдена');
+  if(Boolean(t.deletedAt)===deleted)return;
+  if(deleted&&s.settings.pendingTelegram?.[t.clientId]?.taskId===t.id)
+    throw Error('Сначала проверь отправку сообщения по этой задаче');
+  t.updatedAt=stamp();
+  t.deletedAt=deleted?t.updatedAt:null;
+  event(s,deleted?'task-deleted':'task-restored',t.clientId,t.id);
 }
 export function shareTaskWithAthlete(s,taskId,shared){
   const task=s.tasks[taskId];
@@ -313,7 +326,8 @@ export const pauseTaskId = clientId => 'pause-' + clientId;
 export function clientTasks(s,clientId=null){
   const tasks=openTasks(s,{clientId,lane:'all'}).filter(t=>s.clients[t.clientId]&&!s.clients[t.clientId].mergedInto);
   const followUps=pauseContacts(s).filter(c=>!clientId||c.id===clientId).map(c=>({
-    id:pauseTaskId(c.id),clientId:c.id,title:'Связаться после паузы',due:c.pause.contactOn,phase:'todo',needsReply:false,pauseContact:true
+    id:pauseTaskId(c.id),clientId:c.id,title:'Связаться после паузы',due:c.pause.contactOn,phase:'todo',needsReply:false,pauseContact:true,
+    contactNote:c.pause.contactNote
   }));
   return [...tasks,...followUps].sort((a,b)=>(taskDate(a)||'9999').localeCompare(taskDate(b)||'9999'));
 }
@@ -328,18 +342,26 @@ export function taskGoal(s,task){
   });
   return matches.length===1?matches[0]:null;
 }
+export function editPauseContact(s,clientId,contactOn,note){
+  const c=s.clients[clientId];
+  if(!c?.pause||clientSection(c)!=='paused')throw Error('Клиент уже сменил статус');
+  if(contactOn!==null&&!validDate(contactOn))throw Error('Проверь дату связи');
+  const contactNote=note.trim();
+  if(contactNote.length>1000)throw Error('Комментарий должен быть не длиннее 1000 символов');
+  editClient(s,clientId,{pause:{...c.pause,contactOn,contactNote}});
+}
 export function completePauseContact(s,clientId){
   const c=s.clients[clientId];
   if(!c?.pause?.contactOn)return;
-  const due=c.pause.contactOn;
+  const {contactOn:due,contactNote}=c.pause;
   c.pause.contactOn=null;
-  event(s,'pause-contact-completed',clientId,pauseTaskId(clientId),{text:'Связаться после паузы',due});
+  event(s,'pause-contact-completed',clientId,pauseTaskId(clientId),{text:'Связаться после паузы',due,...(contactNote&&{contactNote})});
 }
 export function markSent(s,taskId,at=stamp(),messageKey=null){const t=s.tasks[taskId];if(!t||t.phase==='done'||!t.needsReply)throw Error('Задача не ожидает переписки');if(messageKey&&s.events.some(e=>e.type==='outbound'&&e.messageKey===messageKey&&e.entityId===taskId))return;const previous=t.lastSentAt?Date.parse(t.lastSentAt):0;if(!messageKey&&Date.parse(at)-previous<2500)return;t.lastSentAt=at;t.phase='waiting';t.lane='current';t.outboundCount++;t.checkOn=addDays(localDate(new Date(at)),t.waitDays);event(s,'outbound',t.clientId,t.id,{at,messageKey,source:messageKey?'telegram':'coach-mark'});}
 export function scheduleTask(s,taskId,due){const t=s.tasks[taskId];if(!t||!validDate(due))throw Error('Выбери дату');t.due=due;t.lane='current';event(s,'task-scheduled',t.clientId,t.id,{due});}
 export function setWait(s,taskId,days,globalDefault=false){const t=s.tasks[taskId];if(!t||!Number.isInteger(days)||days<1||days>30)throw Error('Укажи от 1 до 30 дней');t.waitDays=days;if(t.phase==='waiting'&&t.lastSentAt)t.checkOn=addDays(localDate(new Date(t.lastSentAt)),days);if(globalDefault)s.settings.waitDays=days;event(s,'task-wait-edited',t.clientId,t.id,{days,globalDefault});}
 export function taskDate(t){return t.phase==='waiting'?t.checkOn:t.due;}
-export function openTasks(s,{filter='all',clientId=null,lane='current'}={}){return Object.values(s.tasks).filter(t=>t.phase!=='done'&&(lane==='all'||t.lane===lane)&&(!clientId||t.clientId===clientId)&&(filter==='all'||(filter==='reply')===t.needsReply)).sort((a,b)=>(taskDate(a)||'9999').localeCompare(taskDate(b)||'9999')||a.createdAt.localeCompare(b.createdAt));}
+export function openTasks(s,{filter='all',clientId=null,lane='current'}={}){return Object.values(s.tasks).filter(t=>!t.deletedAt&&t.phase!=='done'&&(lane==='all'||t.lane===lane)&&(!clientId||t.clientId===clientId)&&(filter==='all'||(filter==='reply')===t.needsReply)).sort((a,b)=>(taskDate(a)||'9999').localeCompare(taskDate(b)||'9999')||a.createdAt.localeCompare(b.createdAt));}
 export function taskWarning(t,today=localDate()){if(t.phase!=='waiting'||!t.checkOn||t.checkOn>today)return null;if(t.outboundCount>=3)return {level:'danger',text:'Задача остаётся открытой после нескольких сообщений · проверь переписку'};if(t.outboundCount>=2)return {level:'warning',text:'Повторная проверка переписки'};return null;}
 export function saveRecord(s,clientId,text,kind='record',recordId=id('record')){if(!s.clients[clientId]||!text?.trim()||text.length>16000)throw Error('Введи запись');if(s.records[recordId])return s.records[recordId];const r={id:recordId,clientId,text:text.trim(),kind,createdAt:stamp(),status:'saved',result:null};s.records[r.id]=r;event(s,'record-created',clientId,r.id);return r;}
 export function saveJournalEntry(s,clientId,values,recordId=id('record')){
