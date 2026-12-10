@@ -628,10 +628,6 @@ function renderCatalog(scope) {
   const searchField = append(el('div',null,'catalog-search'),search,clear);
   page.append(scope === 'active' ? activeCatalogFilters(searchField) : searchField);
   if (scope === 'paused') page.append(pauseFilters());
-  if(scope==='active'&&ui.role==='superadmin'){
-    const count=C.pauseCandidates(state()).size;
-    page.append(button('Кандидаты на паузу'+(count?' · '+count:''),()=>navigate('#clients/candidates'),'subtle'));
-  }
   if(scope==='candidates')page.append(text(`Неоплаченный абонемент от ${C.PAUSE_REVIEW_DAYS} дней после срока. Решение принимает суперадмин.`));
   const list = el('div',null,'client-directory');
   list.id = 'client-tiles';
@@ -747,7 +743,12 @@ function activeCatalogFilters(searchField) {
       render();
     },'subtle')
   );
-  return append(el('div',null,'stack catalog-options'),searchField,quick,section('Фильтры','catalog-filters',[advanced]));
+  const filter = section('Фильтры','catalog-filters',[quick,advanced]);
+  filter.classList.add('catalog-filter-fold');
+  const candidates = ui.role==='superadmin' ? C.pauseCandidates(state()).size : null;
+  const toolbar=append(el('div',null,'catalog-filter-toolbar'),filter,candidates!==null&&
+    button('Кандидаты на паузу'+(candidates?' · '+candidates:''),()=>navigate('#clients/candidates'),'subtle catalog-pause-link'));
+  return append(el('div',null,'stack catalog-options'),searchField,toolbar);
 }
 
 function filterControl(key,label,values) {
@@ -1438,7 +1439,8 @@ function renderClient(clientId,targetType,targetId){
   const reference=el('div',null,'reference-sections');
   const telegram=section('Сообщения в Telegram',c.id+'-telegram',[telegramPanel(c)]);
   telegram.id='telegram-client-panel';telegram.tabIndex=-1;
-  const profile=section('О клиенте',c.id+'-profile',detailsUI.profile(c,{coach}));
+  const profile=section('О клиенте',c.id+'-profile',[...detailsUI.profile(c,{coach}),
+    ui.role==='superadmin'&&c.role==='Клиент'&&section('Обычно тренируется',c.id+'-usual-group',[trainingVenuesUI.attendancePanel(c)])]);
   profile.id='profile-client-panel';profile.tabIndex=-1;
   const training=section('Тренировочные данные',c.id+'-zones',[
     c.athlete?.runProfile&&button('Пульсовые зоны',()=>navigate('#client/'+c.id+'/metric/zones'),'subtle'),

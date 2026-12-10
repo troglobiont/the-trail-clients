@@ -1,5 +1,6 @@
 import {CURRENCIES,accounting,activeService,saveOperation} from './accounting.js';
 import {addDays,localDate,TIMEZONE,validDate} from './model-utils.js';
+import {trainingVenues,venueForLocation} from './training-venues.js';
 
 export const GROUP_COMPLETION='coach-group-completion';
 export const GROUP_REPORT='coach-group-report';
@@ -104,26 +105,57 @@ function validAttendance(state,value) {
     &&timestamp(value.start)&&note(value.location,180);
 }
 
-const attendanceTime=new Intl.DateTimeFormat('en-GB',{timeZone:TIMEZONE,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+export const ATTENDANCE_TIMES={morning:'Утро',day:'День',evening:'Вечер',any:'Любое время'};
+const attendanceHour=new Intl.DateTimeFormat('en-GB',{timeZone:TIMEZONE,hour:'2-digit',hourCycle:'h23'});
+function attendancePeriod(date) {
+  const hour=Number(attendanceHour.format(date));
+  return hour<12?'morning':hour<17?'day':'evening';
+}
 const venueKey=value=>String(value||'').trim().toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[^\p{L}\p{N}]/gu,'');
+const preferenceKey=({venueId,time})=>venueId+'/'+time;
+function validAttendancePreferences(value,venueIds) {
+  return Array.isArray(value)&&value.length<=100&&
+    value.every(item=>item&&venueIds.has(item.venueId)&&Object.hasOwn(ATTENDANCE_TIMES,item.time))&&
+    new Set(value.map(preferenceKey)).size===value.length;
+}
+
+export function saveAttendancePreferences(state,clientId,preferences,expected) {
+  const client=state.clients[clientId],venueIds=new Set(trainingVenues(state).map(venue=>venue.id));
+  if(client?.role!=='Клиент'||client.mergedInto||!validAttendancePreferences(preferences,venueIds))
+    throw Error('Проверь клиента, места и время. Каждое сочетание можно добавить один раз.');
+  const current=client.attendancePreferences??[];
+  if(expected&&current.map(preferenceKey).join('|')!==expected.map(preferenceKey).join('|'))
+    throw Error('Подсказки уже изменились. Открой карточку заново.');
+  if(preferences.length)client.attendancePreferences=preferences.map(({venueId,time})=>({venueId,time}));
+  else delete client.attendancePreferences;
+}
+
 export function groupAttendanceSuggestions(state,event,limit=6) {
-  const day=localDate(new Date(event.start)),earliest=addDays(day,-90),time=attendanceTime.format(new Date(event.start));
-  const venue=venueKey(event.location),scores=new Map();
+  const date=new Date(event.start);
+  if(!Number.isFinite(date.getTime())||!event.location)return [];
+  const time=attendancePeriod(date),earliest=addDays(localDate(date),-90);
+  const place=location=>venueForLocation(state,location)?.id??venueKey(location);
+  const venue=place(event.location);
+  if(!venue)return [];
+  const active=client=>client?.role==='Клиент'&&client.status==='Активный'&&!client.mergedInto;
+  const compare=(a,b)=>a.name.localeCompare(b.name,'ru')||a.id.localeCompare(b.id);
+  const assigned=Object.values(state.clients).filter(client=>active(client)&&
+    client.attendancePreferences?.some(item=>item.venueId===venue&&(item.time===time||item.time==='any')));
+  if(assigned.length)return assigned.sort(compare).slice(0,limit);
+
+  const scores=new Map();
   for(const entry of groupRecords(state)){
-    if(entry.voided||!entry.attendance||entry.day<earliest||Date.parse(entry.attendance.start)>=Date.parse(event.start))continue;
-    const samePlace=Boolean(venue)&&venueKey(entry.attendance.location)===venue;
-    const sameTime=attendanceTime.format(new Date(entry.attendance.start))===time;
-    if(!samePlace&&!sameTime)continue;
-    const weight=samePlace&&sameTime?4:samePlace?2:1;
-    for(const storedId of entry.attendance.participantIds){
+    const attendance=entry.attendance;
+    if(entry.voided||!attendance||entry.day<earliest||Date.parse(attendance.start)>=date.getTime()||
+      place(attendance.location)!==venue||attendancePeriod(new Date(attendance.start))!==time)continue;
+    for(const storedId of attendance.participantIds){
       const id=state.clients[storedId]?.mergedInto||storedId;
       const client=state.clients[id];
-      if(client?.role==='Клиент'&&client.status==='Активный'&&!client.mergedInto)
-        scores.set(id,(scores.get(id)??0)+weight);
+      if(active(client)&&!client.attendancePreferences?.length)scores.set(id,(scores.get(id)??0)+1);
     }
   }
   return [...scores.keys()].sort((a,b)=>scores.get(b)-scores.get(a)||
-    state.clients[a].name.localeCompare(state.clients[b].name,'ru')).slice(0,limit).map(id=>state.clients[id]);
+    compare(state.clients[a],state.clients[b])).slice(0,limit).map(id=>state.clients[id]);
 }
 
 export function saveGroupCompletion(state,eventKey,event,coachId,context,voided=false,now=new Date(),attendance){
@@ -211,6 +243,11 @@ export function reviewCoachCash(state,requestId,expectedUpdatedAt,decision,value
 }
 
 export function validateCoachAccounting(state){
+  const venueIds=new Set(trainingVenues(state).map(venue=>venue.id));
+  for(const client of Object.values(state.clients)){
+    if(client.attendancePreferences!==undefined&&!validAttendancePreferences(client.attendancePreferences,venueIds))
+      throw Error('Некорректные подсказки посещаемости');
+  }
   const seen=new Set(),staffed=new Set();
   for(const e of state.events){
     if(e?.type===GROUP_STAFFING){

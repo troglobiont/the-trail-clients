@@ -711,7 +711,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const search=append(el('details',null,'fold'),el('summary','Отметить по именам'),
       append(el('div',null,'fold-body stack'),query,selected,matches));
     search.open=chosen.size>0;
-    const suggestions=groupAttendanceSuggestions(state(),event);
+    const suggestions=groupAttendanceSuggestions(state(),event,Infinity);
+    let suggestionLimit=6;
     function draw(){
       const current=[...chosen].map(id=>state().clients[id]).filter(Boolean);
       selected.replaceChildren(...current.map(client=>{
@@ -721,10 +722,14 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       }));
       const byName=query.value.trim();
       const source=byName?searchClients(byName):suggestions;
-      const options=source.filter(client=>!chosen.has(client.id)).slice(0,byName?12:6);
+      const available=source.filter(client=>!chosen.has(client.id));
+      const options=available.slice(0,byName?12:suggestionLimit);
       matches.replaceChildren(...(options.length?[
-        !byName&&text('Чаще бывают здесь или в это время'),
-        ...options.map(client=>button(client.name,()=>{chosen.add(client.id);query.value='';draw();query.focus();},'subtle'))
+        !byName&&text('Обычно здесь в это время'),
+        ...options.map(client=>button(client.name,()=>{chosen.add(client.id);query.value='';draw();query.focus();},'subtle')),
+        !byName&&available.length>suggestionLimit&&button('Показать ещё · '+(available.length-suggestionLimit),()=>{
+          suggestionLimit+=6;draw();
+        },'subtle')
       ].filter(Boolean):byName?[text('Совпадений нет')]:[]));
     }
     query.addEventListener('input',draw);draw();

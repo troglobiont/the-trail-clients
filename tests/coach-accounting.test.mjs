@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createClient,emptyState,mergeState,validateState} from '../src/core.js';
 import {accounting,clientAccountHistory,saveService} from '../src/accounting.js';
-import {GROUP_REPORT,groupAttendanceSuggestions,groupCancellations,groupCompletion,groupEventReference,groupStaffing,saveGroupCancellation,saveGroupCompletion,submitCoachCash,reviewCoachCash,coachCash,updateGroupStaffing} from '../src/coach-accounting.js';
+import {GROUP_REPORT,groupAttendanceSuggestions,groupCancellations,groupCompletion,groupEventReference,groupStaffing,saveAttendancePreferences,saveGroupCancellation,saveGroupCompletion,submitCoachCash,reviewCoachCash,coachCash,updateGroupStaffing} from '../src/coach-accounting.js';
+import {saveTrainingVenue} from '../src/training-venues.js';
 import {groupCoach,OWNER_COACH} from '../src/role-preview.js';
 import {athleteScheduleEntries} from '../src/calendar-ui.js';
 import {saveTeamEntry,saveTeamGroupRate,saveTeamProfile,saveTeamVisibility,teamEntries,teamMonthFinance,teamSummary} from '../src/team.js';
@@ -208,11 +209,11 @@ test('invited coaches keep their team history and calendar identity but cannot r
 test('group attendance stays optional, is by client ID and suggests from past time and venue',()=>{
   const {state,trainer,other,client,coach}=fixture();
   const alternate=createClient(state,{name:'Кристина Пример'},day);
-  const sameVenue={...group,id:'same-venue',url:'',start:day+'T14:00:00+01:00',end:day+'T15:00:00+01:00'};
+  const sameVenue={...group,id:'same-venue',url:'',start:day+'T07:00:00+01:00',end:day+'T08:00:00+01:00'};
   const target={...group,id:'new-group',url:'',start:'2026-11-25T16:00:00+01:00',end:'2026-11-25T17:15:00+01:00'};
   const performed=saveGroupCompletion(state,'group-attendance',group,trainer.id,coach,false,now,{count:2,participantIds:[client.id]});
   saveGroupCompletion(state,'same-venue',sameVenue,other.id,admin,false,now,{count:null,participantIds:[alternate.id]});
-  assert.deepEqual(groupAttendanceSuggestions(state,target).map(c=>c.id),[client.id,alternate.id]);
+  assert.deepEqual(groupAttendanceSuggestions(state,target).map(c=>c.id),[client.id]);
   assert.equal(performed.attendance.count,2);
   assert.throws(()=>saveGroupCompletion(state,performed.id,group,trainer.id,coach,false,later,{count:0,participantIds:[client.id]}),/количество/u);
   const corrected=saveGroupCompletion(state,performed.id,group,trainer.id,coach,false,later,{count:2,participantIds:[alternate.id]});
@@ -220,6 +221,26 @@ test('group attendance stays optional, is by client ID and suggests from past ti
   assert.equal(corrected.amount,performed.amount);
   assert.throws(()=>saveGroupCompletion(state,performed.id,group,other.id,{role:'coach',coachId:other.id},false,later,{count:2,participantIds:[]}),/суперадмин/u);
   assert.equal(teamMonthFinance(state,'2026-11',[]).trainers.reduce((sum,row)=>sum+row.groups,0),2);
+  validateState(state);
+});
+
+test('manual attendance suggestions allow several places and distinguish morning from evening',()=>{
+  const {state,client}=fixture();
+  const alternate=createClient(state,{name:'Альтернативный спортсмен'},day);
+  const venue=saveTrainingVenue(state,{name:'Старое название',kind:'outside',mapUrl:'https://maps.app.goo.gl/testVenue'});
+  const park=saveTrainingVenue(state,{...venue,name:'Парк'},venue.id);
+  const other=saveTrainingVenue(state,{name:'Второй парк',kind:'outside',mapUrl:'https://maps.app.goo.gl/testVenueTwo'});
+  saveAttendancePreferences(state,client.id,[{venueId:park.id,time:'morning'}]);
+  const alternatePlaces=[{venueId:park.id,time:'morning'},{venueId:park.id,time:'evening'},{venueId:other.id,time:'any'}];
+  saveAttendancePreferences(state,alternate.id,alternatePlaces);
+  const suggestions=(location,hour)=>groupAttendanceSuggestions(state,{location,start:'2026-11-25T'+hour+':00+01:00'}).map(c=>c.id);
+  assert.deepEqual(suggestions('Старое название','07:00'),[alternate.id,client.id]);
+  assert.deepEqual(suggestions('Парк','19:00'),[alternate.id]);
+  assert.deepEqual(suggestions('Второй парк','19:00'),[alternate.id]);
+  assert.deepEqual(suggestions('Второй парк','08:00'),[alternate.id]);
+  assert.deepEqual(suggestions('Парк','12:00'),[]);
+  assert.throws(()=>saveAttendancePreferences(state,client.id,[],[]),/изменились/u);
+  assert.throws(()=>saveAttendancePreferences(state,alternate.id,[alternatePlaces[0],alternatePlaces[0]]),/один раз/u);
   validateState(state);
 });
 
