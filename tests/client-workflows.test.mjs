@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import * as A from '../src/accounting.js';
 import { cloudData } from '../src/cloud-state.js';
-import { birthdayGreeting, birthdayReminders, instagramProfileLink, pingActivity, profileTelegramUsername, raceCatalog, raceCategory, raceParticipants, telegramReminders } from '../src/client-details.js';
+import { birthdayGreeting, birthdayReminders, instagramProfileLink, normalizeTelegramUsername, pingActivity, profileTelegramUsername, raceCatalog, raceCategory, raceParticipants, telegramReminders } from '../src/client-details.js';
 
 test('temporary online does not remove a client from the in-person list; archive and aliases preserve identity',()=>{
   const state=C.emptyState();
@@ -97,6 +97,10 @@ test('birthdays for paused and archived clients are separate from active reminde
 });
 
 test('social profile links resolve saved handles without opening arbitrary domains or posts',()=>{
+  assert.equal(normalizeTelegramUsername(' @ExampleRunner '),'ExampleRunner');
+  assert.equal(normalizeTelegramUsername('https://t.me/ExampleRunner/'),'ExampleRunner');
+  for(const rejected of ['https://t.me/share?url=https://example.test','https://t.me/ExampleRunner/32','https://t.me/+381611234567','Илона'])
+    assert.equal(normalizeTelegramUsername(rejected),undefined);
   assert.equal(profileTelegramUsername({profile:{telegram:'https://t.me/test_runner/?start=profile'}}),'test_runner');
   assert.equal(profileTelegramUsername({telegram:{username:'linked_runner'},profile:{telegram:'@other_runner'}}),'linked_runner');
   assert.equal(profileTelegramUsername({profile:{telegram:'https://example.test/test_runner'}}),undefined);

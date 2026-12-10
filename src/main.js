@@ -13,7 +13,7 @@ import {applyLedger, LEDGER_FORMAT, parseLedgerImport} from './ledger-import.js'
 import {createCloudAPI} from './cloud-api.js';
 import {createCloudSync} from './cloud-sync.js';
 import {createClientDetailsUI} from './client-details-ui.js';
-import {birthdayGreeting,birthdayReminders,pingActivity,profileTelegramUsername,telegramLink,telegramPeer,telegramReminders,GOAL_TYPES} from './client-details.js';
+import {birthdayGreeting,birthdayReminders,normalizeTelegramUsername,pingActivity,profileTelegramUsername,telegramLink,telegramPeer,telegramReminders,GOAL_TYPES} from './client-details.js';
 import {cloudConfig} from './cloud-config.js';
 import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_SECTION,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
@@ -870,13 +870,58 @@ function editBirthdayGreeting(client,day){
       }
       feedback.textContent='Поздравление скопировано';
     },'primary');
-    const hasChat=telegramPeer(client.telegram?.peerId)||profileTelegramUsername(client);
-    const openChat=hasChat&&button('Открыть Telegram',()=>{
+    const currentClient=()=>{
       const current=state().clients[client.id];
       if(!current||current.mergedInto)throw Error('Карточка клиента изменилась');
-      return detailsUI.openTelegram(current);
+      return current;
+    };
+    const hasChat=current=>telegramPeer(current.telegram?.peerId)||profileTelegramUsername(current);
+    const openChat=button('Открыть Telegram',()=>detailsUI.openTelegram(currentClient()),'subtle');
+    const contactSetup=el('div',null,'stack');
+    contactSetup.hidden=true;
+    const setup=ui.role==='superadmin'&&button('Привязать Telegram',()=>{
+      contactSetup.hidden=!contactSetup.hidden;
+      setup.setAttribute('aria-expanded',String(!contactSetup.hidden));
+      if(!contactSetup.hidden)contactSetup.querySelector('input').focus();
     },'subtle');
-    append(form,field('Текст поздравления',draft),row(copy,openChat),feedback);
+    function updateContact(){
+      const available=Boolean(hasChat(currentClient()));
+      openChat.hidden=!available;
+      if(setup)setup.hidden=available;
+      if(available)contactSetup.hidden=true;
+      return available;
+    }
+    if(setup){
+      setup.setAttribute('aria-expanded','false');
+      const handle=input('text','','@username или https://t.me/username');
+      handle.maxLength=120;handle.autocomplete='off';handle.spellcheck=false;
+      const saveContact=button('Сохранить контакт',async()=>{
+        const username=normalizeTelegramUsername(handle.value);
+        if(!username)throw Error('Введи @username или ссылку на профиль Telegram');
+        await commit(s=>{
+          const current=s.clients[client.id];
+          if(!current||current.mergedInto||hasChat(current))throw Error('Telegram-контакт изменился. Открой поздравление заново.');
+          if(Object.values(s.clients).some(other=>other.id!==current.id&&!other.mergedInto&&
+            profileTelegramUsername(other)?.toLowerCase()===username.toLowerCase()))
+            throw Error('Этот Telegram уже указан в другой карточке');
+          C.saveProfile(s,current.id,{...current.profile,telegram:'@'+username});
+        },false);
+        updateContact();
+        feedback.textContent='Telegram-контакт сохранён';
+        openChat.focus();
+      },'subtle');
+      handle.addEventListener('keydown',event=>{
+        if(event.key==='Enter'&&!event.isComposing){event.preventDefault();saveContact.click();}
+      });
+      append(contactSetup,field('Telegram клиента',handle),row(saveContact,
+        state().settings.serviceURL&&button('Выбрать переписку',async()=>{
+          ui.birthdayDrafts.set(key,draft.value);
+          await bindTelegram(currentClient(),()=>editBirthdayGreeting(currentClient(),day));
+        },'subtle')));
+    }
+    const available=updateContact();
+    append(form,field('Текст поздравления',draft),row(copy,openChat,setup),contactSetup,
+      !available&&!setup&&text('Telegram-контакт пока не указан'),feedback);
     return async()=>{
       await commit(s=>C.completeBirthday(s,client.id,day));
       ui.birthdayDrafts.delete(key);
@@ -1839,7 +1884,7 @@ async function unbindTelegram(c){
     await commit(s=>C.setTelegramBinding(s,c.id,previous));
   }});
 }
-async function bindTelegram(c){
+async function bindTelegram(c,onSaved){
   if(ui.busy.has('telegram-'+c.id))throw Error('Дождись завершения отправки');
   if(!state().settings.serviceURL)throw Error('Сначала подключи личный сервис в настройках');
   if(state().settings.pendingTelegram?.[c.id])throw Error('Сначала проверь предыдущую неподтверждённую отправку');
@@ -1886,7 +1931,7 @@ async function bindTelegram(c){
       await commit(s=>C.setTelegramBinding(s,c.id,{...selected,accountPeerId:status.account.peerId,verifiedAt:new Date().toISOString()}));
       message('Переписка привязана. Сообщений не отправлено.');
     };
-  });
+  },{onSaved});
 }
 function connectionCodePanel(){
   const panel=el('div',null,'stack'),code=input('password','','Вставь весь текст из QR-кода на Mac'),preview=text('');

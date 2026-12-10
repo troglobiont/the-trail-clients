@@ -14,10 +14,15 @@ export function telegramLink(binding) {
   return telegramUsername(binding?.username) ? 'https://t.me/' + binding.username : '';
 }
 
+export function normalizeTelegramUsername(value) {
+  const username = String(value || '').trim()
+    .replace(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/([^/?#]+)\/?(?:[?#].*)?$/i,'$1').replace(/^@/,'');
+  return telegramUsername(username) && !/^(?:addemoji|addlist|addstickers|addtheme|auction|confirmphone|contact|giftcode|invite|joinchat|login|privacy|proxy|settings|share|socks)$/i.test(username)
+    ? username : undefined;
+}
+
 export function profileTelegramUsername(client) {
-  return [client.telegram?.username,client.profile?.telegram,client.telegramHint].map(value=>
-    String(value || '').trim().replace(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/([^/?#]+)\/?(?:[?#].*)?$/i,'$1').replace(/^@/,'')
-  ).find(telegramUsername);
+  return [client.telegram?.username,client.profile?.telegram,client.telegramHint].map(normalizeTelegramUsername).find(Boolean);
 }
 
 export function instagramProfileLink(value) {
