@@ -127,6 +127,24 @@ test('monthly offsets and write-offs close only the chosen amount and keep recei
   assert.equal(A.monthlyCharge(state,adjustedService,'2026-11',date).remaining,750000);
 });
 
+test('a November write-off keeps an older unpaid month and a December payment intact',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-10-01');
+  const service=enrollment(state,client,{startsOn:'2026-10-01',day:7});
+  const date='2026-12-10',receipt=payment(state,'2026-12-08','RSD',800000,[credit(service,'2026-12',800000)]);
+  const debtAt=date=>A.openMonthlyPayments(state,'2026-12',date).find(entry=>entry.client.id===client.id);
+  const open=debtAt(date);
+  assert.deepEqual(open.prior.map(({month})=>month),['2026-10','2026-11']);
+  assert.deepEqual(open.charges,[]);
+  const november=open.prior[1];
+  const adjustment=A.saveDebtAdjustment(state,{serviceId:service.id,month:november.month,method:'waive',
+    amount:november.charge.remaining,expectedRemaining:november.charge.remaining,note:'Пропустила месяц'},date);
+  assert.equal(adjustment.month,'2026-11');
+  assert.equal(adjustment.date,date);
+  assert.deepEqual(debtAt(date).prior.map(({month})=>month),['2026-10']);
+  assert.deepEqual(A.accounting(state).operations[receipt.id],receipt);
+  assert.equal(A.monthlyCharge(state,service,'2026-12',date).lastPaidOn,'2026-12-08');
+});
+
 test('personal write-off is bound to the selected unpaid visit and retains real payments',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
   const service=enrollment(state,client,{...A.tariffTerms('personal-gym'),startsOn:'2026-11-01',
