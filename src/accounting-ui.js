@@ -26,6 +26,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   let includeOtherTariffs = false;
   const operationBatches = new Map();
   const historyFilters = new Map();
+  let billingReviewLimit = 6;
   const rates = createReceiptRates({storage:globalThis.localStorage});
   const book = () => A.accounting(state());
   const findService = id => book().services[id];
@@ -613,6 +614,51 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     });
   }
 
+  function editBillingGap({client,service,month:period,charge}) {
+    modal('Проверить начисление',(form,enable)=>{
+      const decision=inlineSelect(form.ownerDocument,[['','Выбрать решение'],
+        ['skip','Не начислять'],['charge','Начислить']],'','Решение');
+      const [reasonField,reason]=memo('Причина');
+      const imported=ledgerRows(state(),{clientId:client.id,period})
+        .some(entry=>entry.block===service.block&&['payment','shared','review'].includes(entry.kind));
+      const update=()=>enable(Boolean(decision.value&&reason.value.trim()));
+      decision.element.addEventListener('change',update);
+      reason.addEventListener('input',update);
+      append(form,text(client.name),line(serviceTitle(service)+' · '+monthLabel(period),'Начисление не создано'),
+        text('Первый месяц начислений · '+monthLabel(service.billingFrom)),
+        imported&&text('За этот месяц есть строка из бухгалтерии. Проверь её перед решением.','warning-text small'),
+        line('Если начислить','Срок '+formatDate(charge.due),A.money(charge.remaining,service.currency)),
+        decision.field,reasonField);
+      update();
+      return async ()=>{
+        const review=await commit(s=>A.reviewMonthlyBillingGap(s,{serviceId:service.id,month:period,decision:decision.value,
+          note:reason.value,expectedDue:charge.due,expectedRemaining:charge.remaining}));
+        message((review.decision==='charge'?'Начисление восстановлено · ':'Без начисления · ')+monthLabel(period),
+          false,{label:'Отменить',run:()=>commit(s=>A.undoMonthlyBillingReview(s,service.id,period,review))});
+      };
+    });
+  }
+
+  function billingGapLine(gap, showClient) {
+    const caption=serviceTitle(gap.service)+' · '+monthLabel(gap.month);
+    return line(showClient?gap.client.name:caption,showClient?caption:'Начисление не создано','›',()=>editBillingGap(gap));
+  }
+
+  function billingGapReview() {
+    const gaps=A.monthlyBillingGaps(state(),today()).filter(gap=>gap.month<=month);
+    if (!gaps.length) return null;
+    const list=el('div',null,'stack');
+    const more=button('',()=>{billingReviewLimit+=6;show();},'subtle');
+    const show=()=>{
+      list.replaceChildren(...gaps.slice(0,billingReviewLimit).map(gap=>billingGapLine(gap,true)));
+      more.hidden=gaps.length<=billingReviewLimit;
+      more.textContent='Показать ещё · '+(gaps.length-billingReviewLimit);
+    };
+    show();
+    return summaryFold('Начисления к проверке · '+gaps.length,'account-billing-review',[
+      text('Месяцы действия тарифа до начала начислений.'),list,more]);
+  }
+
   function reimbursementClientPicker() {
     modal('Расход за клиента', form => {
       const query = input('search','','Найти по имени или фамилии');
@@ -829,6 +875,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           currency:currency.value, rate:A.amountMinor(rate.value), day:personal ? null : usesSchedule() ? existing.day : Number(day.value),
           reminder:!personal && reminder.checked, place:terms.place,
           ...(!resume && !personal && existing?.paymentDays ? {paymentDays:existing.paymentDays} : {}),
+          ...(!resume && !personal && existing?.billingReviews ? {billingReviews:existing.billingReviews} : {}),
           ...(!resume && existing?.pauses ? {pauses:existing.pauses} : {}),
           ...(!resume && existing?.billingSwitch ? {billingSwitch:existing.billingSwitch} : {}),
           ...(personal && (restoreKey || !resume && existing?.returnState) ? {
@@ -1694,15 +1741,16 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },'Состояние оплаты');
     controls.classList.add('account-filter-three','account-payment-tabs');
     const debtButton=debtSummaryLine();
-    if (registerFilter!=='open') return [controls,debtButton,monthlyRegister()];
+    const review=billingGapReview();
+    if (registerFilter!=='open') return [controls,debtButton,review,monthlyRegister()];
     const scopes = tariffButtons([['monthly','Месячные'],['Зал','Зал'],['Улица','Улица']],openScope,value=>{
       openScope=openScope===value?'all':value;render();return openScope;
     },'Вид оплаты');
     scopes.classList.add('account-filter-three');
     const filterPanel=append(el('div',null,'account-payment-filter'),scopes);
     const header=append(el('div',null,'account-payment-controls'),controls,filterPanel);
-    if (openScope==='all') return [header,debtButton,monthlyRegister(),receivablesPage()];
-    return [header,debtButton,openScope==='monthly'?monthlyRegister():receivablesPage(openScope)];
+    if (openScope==='all') return [header,debtButton,review,monthlyRegister(),receivablesPage()];
+    return [header,debtButton,openScope==='monthly'?review:null,openScope==='monthly'?monthlyRegister():receivablesPage(openScope)];
   }
 
   function monthlyRegister() {
@@ -2016,6 +2064,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const historySection=section('История оплат и занятий', `${client.id}-account-history`, [clientHistory(history,client.id,historyByTariff)]);
     historySection.id='account-history-client-panel';
     historySection.tabIndex=-1;
+    const gaps=A.monthlyBillingGaps(state(),date,client.id);
     const panel=section('Оплаты и занятия', `${client.id}-account`, [
       client.billingNote && text(client.billingNote),
       ...active.map(currentStatus), !active.length && !client.billingNote &&
@@ -2026,6 +2075,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           ()=>modal('Проведено, к оплате',form=>form.append(receivableDetails(outstanding.get(service.id))),{saveLabel:null}));
       }),
       advanceLine,
+      gaps.length&&summaryFold('Начисления к проверке · '+gaps.length,client.id+'-billing-review',
+        gaps.map(gap=>billingGapLine(gap,false))),
       monthlyDebtPeriods(client.id).length>0&&button('Урегулировать долг',()=>editMonthlyDebt(client.id),'subtle account-move-date'),
       row(payments.length && button('Принять оплату',()=>quickEntry(client.id,null,false,{tariffs:payments}),'primary account-main-action'),
         button('Внести аванс',()=>editClientAdvance(client.id),'subtle')),
@@ -2247,6 +2298,19 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           return row;
         }
         if (item.type === 'ledger') return importedHistoryLine(item.row,readOnly);
+        if (item.type === 'billing-review') {
+          const {service,month,review}=item;
+          const status=review.decision==='charge'?'Начисление восстановлено':'Не начислено';
+          const title=monthLabel(month)+' · '+status;
+          return line(title,[serviceTitle(service),!readOnly&&review.note].filter(Boolean).join(' · '),'',
+            !readOnly&&(()=>modal(title,form=>{
+              append(form,text(review.note),button('Отменить решение',async()=>{
+                await commit(s=>A.undoMonthlyBillingReview(s,service.id,month,review));
+                form.closest('dialog').close();
+                message('Месяц возвращён на проверку');
+              },'subtle'));
+            },{saveLabel:null,cancelLabel:'Закрыть'})));
+        }
         if (item.type === 'debt-adjustment') {
           const entry = item.entry, service = findService(entry.serviceId);
           const status = A.DEBT_METHODS[entry.method];

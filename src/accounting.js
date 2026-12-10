@@ -104,6 +104,10 @@ function checkService(state, service) {
         !Object.keys(value).length || Object.entries(value).some(([key,day]) => !['once','from'].includes(key) || !validPaymentDay(day))))) {
     throw Error('Проверь график оплаты');
   }
+  if (service.billingReviews !== undefined && (kind === 'personal' || !objectMap(service.billingReviews) ||
+      Object.entries(service.billingReviews).some(([period,review]) => !validMonth(period) || !review ||
+        !['charge','skip'].includes(review.decision) || !validDate(review.date) ||
+        !validNote(review.note) || !review.note.trim()))) throw Error('Проверь решение по месяцу начисления');
 }
 
 export function saveService(state, values, serviceId = id('service')) {
@@ -1337,13 +1341,63 @@ function chargeFor(credits, service, month, { settle = false, recordCovered = fa
   if ((!recordCovered && covered) || received) {
     return { due, remaining:0, lastPaidOn:payment?.lastPaidOn, coverageOnly:!received,...advance };
   }
-  if (!settle && service.billingFrom && month < service.billingFrom) return null;
+  const decision = service.billingReviews?.[month]?.decision;
+  if (!settle && (decision === 'skip' ||
+      decision !== 'charge' && service.billingFrom && month < service.billingFrom)) return null;
   const adjusted = Math.min(service.rate - cash,payment?.adjusted ?? 0);
   return { due, remaining:service.rate - cash - adjusted, lastPaidOn:payment?.lastPaidOn,...advance, ...(adjusted && {adjusted}) };
 }
 
 export function monthlyCharge(state, service, month, today = localDate()) {
   return chargeFor(monthlyCredits(state, today), service, month);
+}
+
+export function monthlyBillingGaps(state, today = localDate(), clientId) {
+  const services = Object.values(accounting(state).services).filter(service => {
+    const client = state.clients[service.clientId];
+    return service.kind !== 'personal' && (!clientId || service.clientId === clientId) &&
+      client?.role === 'Клиент' && !client.mergedInto && service.billingFrom > service.startsOn.slice(0,7);
+  });
+  if (!services.length) return [];
+  const credits = monthlyCredits(state,today), movements = new Map(), result = [];
+  for (const service of services) {
+    if (!movements.has(service.clientId)) movements.set(service.clientId,clientMovements(state,service.clientId));
+    for (let month=service.startsOn.slice(0,7); month<service.billingFrom && month<=today.slice(0,7); month=nextMonth(month)) {
+      if (service.billingReviews?.[month]) continue;
+      const charge = chargeFor(credits,service,month,{settle:true});
+      if (charge?.remaining && charge.due<=today && activeOn(movements.get(service.clientId),charge.due)) {
+        result.push({client:state.clients[service.clientId],service,month,charge});
+      }
+    }
+  }
+  return result.sort((a,b)=>a.client.name.localeCompare(b.client.name,'ru') || b.month.localeCompare(a.month));
+}
+
+export function reviewMonthlyBillingGap(state, {serviceId,month,decision,note,expectedDue,expectedRemaining}, today = localDate()) {
+  const service = accounting(state).services[serviceId];
+  const gap = service && monthlyBillingGaps(state,today,service.clientId)
+    .find(item=>item.service.id===serviceId && item.month===month);
+  if (!gap || gap.charge.due!==expectedDue || gap.charge.remaining!==expectedRemaining) {
+    throw Error('Данные месяца изменились. Открой сверку заново');
+  }
+  const review = {decision,date:today,note:String(note??'').trim()};
+  saveService(state,{...service,billingReviews:{...service.billingReviews,[month]:review}},serviceId);
+  return review;
+}
+
+export function undoMonthlyBillingReview(state, serviceId, month, expected, today = localDate()) {
+  const service = accounting(state).services[serviceId];
+  const review = service?.billingReviews?.[month];
+  if (!review || ['decision','date','note'].some(key=>review[key]!==expected[key])) {
+    throw Error('Решение по месяцу изменилось. Открой историю заново');
+  }
+  if (review.decision==='charge' && (activeDebtAdjustments(state,today).some(entry=>entry.serviceId===serviceId && entry.month===month) ||
+      monthlyCharge(state,service,month,today)?.fromClientAdvance)) {
+    throw Error('По начислению уже есть корректировка или зачёт аванса');
+  }
+  const billingReviews = {...service.billingReviews};
+  delete billingReviews[month];
+  return saveService(state,{...service,billingReviews},serviceId);
 }
 
 export function tariffSwitchReceipts(state, source, terms, month) {
@@ -1589,6 +1643,9 @@ export function clientAccountHistory(state, clientId, today = localDate()) {
   }
   const credits = monthlyCredits(state,today);
   for (const service of clientServices(state,clientId)) {
+    for (const [month,review] of Object.entries(service.billingReviews??{})) {
+      if (review.date<=today) history.push({ type:'billing-review',date:review.date,service,month,review });
+    }
     const through = service.coveredThrough;
     if (!through || (credits.get(`${service.id}/${through}`)?.amount ?? 0) >= service.rate) continue;
     const period = today.slice(0,7);
@@ -1605,7 +1662,7 @@ export function filterClientAccountHistory(state, history, clientId, tariff = 'a
   const matches = service => service?.clientId === clientId && tariffKey(service) === tariff;
   const isPersonal = tariff === 'personal-gym' || tariff === 'personal-outside';
   return history.flatMap(item => {
-    if (item.type === 'coverage') return matches(item.service) ? [item] : [];
+    if (item.type === 'coverage' || item.type === 'billing-review') return matches(item.service) ? [item] : [];
     if (item.type === 'debt-adjustment') return matches(services[item.entry.serviceId]) ? [item] : [];
     if (item.type === 'operation') {
       const operation = item.operation;
@@ -1651,7 +1708,9 @@ export function paymentTiming(due, today) {
 
 function billingStart(service) {
   const starts = service.startsOn.slice(0,7);
-  return service.billingFrom > starts ? service.billingFrom : starts;
+  const first = service.billingFrom > starts ? service.billingFrom : starts;
+  return Object.entries(service.billingReviews??{}).reduce((earliest,[month,review])=>
+    review.decision==='charge' && month>=starts && month<earliest ? month : earliest,first);
 }
 
 function clientMovements(state, clientId) {

@@ -145,6 +145,48 @@ test('a November write-off keeps an older unpaid month and a December payment in
   assert.equal(A.monthlyCharge(state,service,'2026-12',date).lastPaidOn,'2026-12-08');
 });
 
+test('legacy cutover shows an unbilled November for review even after December is paid',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-10-01');
+  const service=enrollment(state,client,{startsOn:'2026-11-12',billingFrom:'2026-12',day:1});
+  const date='2026-12-10',receipt=payment(state,date,'RSD',800000,[credit(service,'2026-12',800000)]);
+  state.ledger={rows:[{kind:'payment',owners:[client.id],block:'belgrade',date:'2026-10-17',month:'2026-10',values:{RSD:800000}}]};
+  const pending=()=>A.monthlyBillingGaps(state,date,client.id);
+  const open=()=>A.overdueMonthlyPayments(state,date).map(({month})=>month);
+  const review=(decision)=>A.reviewMonthlyBillingGap(state,{serviceId:service.id,month:'2026-11',decision,
+    note:'Проверен месяц',expectedDue:'2026-11-12',expectedRemaining:800000},date);
+  assert.deepEqual(pending().map(({month,charge})=>[month,charge.remaining]),[['2026-11',800000]]);
+  assert.deepEqual(open(),[]);
+  const skipped=review('skip');
+  assert.deepEqual(open(),[]);
+  assert.deepEqual(pending(),[]);
+  assert.ok(A.clientHistoryByTariff(state,A.clientAccountHistory(state,client.id,date),client.id)
+    .get('belgrade').some(item=>item.type==='billing-review' && item.month==='2026-11' && item.review.decision==='skip'));
+  assert.throws(()=>review('charge'),/изменились/);
+  A.undoMonthlyBillingReview(state,service.id,'2026-11',skipped,date);
+  review('charge');
+  assert.deepEqual(open(),['2026-11']);
+  assert.equal(A.monthlyPaymentRegister(state,'2026-11',date).remaining.RSD,800000);
+  A.saveDebtAdjustment(state,{serviceId:service.id,month:'2026-11',method:'waive',amount:800000,note:'Закрыть'},date);
+  assert.deepEqual(open(),[]);
+  assert.deepEqual(A.accounting(state).operations[receipt.id],receipt);
+  assert.equal(A.monthlyCharge(state,A.accounting(state).services[service.id],'2026-12',date).lastPaidOn,date);
+});
+
+test('a review excludes months already paid, covered, or paused and charges only the confirmed month',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Другой клиент'},'2026-07-01');
+  const service=enrollment(state,client,{startsOn:'2026-07-01',billingFrom:'2026-12',day:17,
+    coveredThrough:'2026-07',pauses:[{from:'2026-08-01',until:'2026-09-01'}]});
+  payment(state,'2026-09-17','RSD',800000,[credit(service,'2026-09',800000)]);
+  const date='2026-12-10';
+  assert.deepEqual(A.monthlyBillingGaps(state,date).map(({month})=>month),['2026-11','2026-10']);
+  assert.throws(()=>A.reviewMonthlyBillingGap(state,{serviceId:service.id,month:'2026-10',decision:'charge',note:'Сверка',
+    expectedDue:'2026-10-17',expectedRemaining:700000},date),/изменились/);
+  A.reviewMonthlyBillingGap(state,{serviceId:service.id,month:'2026-10',decision:'charge',note:'Сверка',
+    expectedDue:'2026-10-17',expectedRemaining:800000},date);
+  assert.deepEqual(A.overdueMonthlyPayments(state,date).map(({month})=>month),['2026-10']);
+  assert.deepEqual(A.monthlyBillingGaps(state,date).map(({month})=>month),['2026-11']);
+});
+
 test('personal write-off is bound to the selected unpaid visit and retains real payments',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
   const service=enrollment(state,client,{...A.tariffTerms('personal-gym'),startsOn:'2026-11-01',
