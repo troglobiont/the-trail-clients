@@ -209,6 +209,80 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     }, { saveLabel:null });
   }
 
+  function editClientAdvance(clientId,existing) {
+    modal(existing?'Изменить аванс':'Внести аванс',(form,enable)=>{
+      const doc=form.ownerDocument;
+      const date=dateInput(existing?.date),amount=moneyInput(existing?.amount);
+      const defaultCurrency=existing?.currency??A.clientServices(state(),clientId)
+        .find(service=>A.activeService(service,today())&&service.kind==='personal')?.currency??'RSD';
+      const currency=inlineSelect(doc,currencyOptions,defaultCurrency,'Валюта');
+      const scope=inlineSelect(doc,Object.entries(A.ADVANCE_SCOPES),existing?.advance.scope??'personal','Назначение');
+      const note=el('textarea');
+      note.maxLength=300;
+      note.rows=2;
+      note.value=existing?.note??'';
+      const debtField=el('div'),part=moneyInput(existing?.allocations[0]?.part);
+      const partField=field('Сколько зачесть в долг',part);
+      const preview=text(''),scopeHint=text('');
+      preview.setAttribute('role','status');
+      let debts=[],debtSelection;
+      const previous=existing?.allocations[0];
+      const initialDebt=existing?.sessionId??(previous&&previous.serviceId+'/'+previous.month);
+      function selectedDebt(){
+        return debts.find(item=>item.key===debtSelection.value);
+      }
+      function show(){
+        const debt=selectedDebt();
+        partField.hidden=!debt;
+        scopeHint.textContent=scope.value==='any'?'Группа в день оплаты и проведённые персональные.':'Зал и улица после проведения занятия.';
+        enable(false);
+        preview.textContent='';
+        if(!amount.value.trim())return;
+        try{
+          const total=A.amountMinor(amount.value);
+          const applied=debt?A.amountMinor(part.value):0;
+          if(!validDate(date.value)||date.value>today())throw Error('Укажи фактическую дату получения');
+          if(debt&&applied>debt.remaining)throw Error('Зачёт больше остатка долга');
+          if(applied>=total)throw Error('Если вся сумма идёт в долг, запиши обычную оплату');
+          preview.textContent=[applied>0&&'В погашение '+A.money(applied,currency.value),
+            'В аванс '+A.money(total-applied,currency.value)].filter(Boolean).join(' · ');
+          enable(true);
+        }catch(error){preview.textContent=error.message;}
+      }
+      function loadDebts(){
+        const selected=debtSelection?.value??initialDebt??'';
+        debts=A.advanceDebtOptions(state(),clientId,currency.value,today(),existing?.id)
+          .filter(item=>item.due<=date.value);
+        debtSelection=inlineSelect(doc,[['','Без погашения долга'],...debts.map(item=>
+          [item.key,serviceTitle(item.service)+' · '+(item.month?monthLabel(item.month):formatDate(item.due))+
+            ' · '+A.money(item.remaining,currency.value)])],selected,'Зачесть в долг');
+        debtSelection.element.addEventListener('change',()=>{
+          const debt=selectedDebt();
+          part.value=debt?String(debt.remaining/100):'';
+          show();
+        });
+        debtField.replaceChildren(debtSelection.field);
+        show();
+      }
+      for(const control of [amount,part])control.addEventListener('input',show);
+      date.addEventListener('input',loadDebts);
+      currency.element.addEventListener('change',loadDebts);
+      scope.element.addEventListener('change',show);
+      append(form,text(clientName(clientId),'account-form-client'),field('Дата получения',date),
+        append(el('div',null,'account-fields'),field('Получено',amount),currency.field),
+        scope.field,scopeHint,debtField,partField,field('Комментарий',note),preview);
+      if(existing)correction(form,existing);
+      loadDebts();
+      return async()=>{
+        const selected=selectedDebt();
+        await commit(s=>A.saveClientAdvance(s,{clientId,date:recordedDate(date),amount:A.amountMinor(amount.value),currency:currency.value,
+          scope:scope.value,note:note.value,expected:existing,
+          debt:selected&&{key:selected.key,amount:A.amountMinor(part.value),expectedRemaining:selected.remaining}}));
+        message(existing?'Аванс обновлён':'Аванс внесён');
+      };
+    },{saveLabel:existing?'Сохранить':'Внести аванс'});
+  }
+
   function quickEntry(clientId, selection, fromAccount = false, {tariffs, scheduled} = {}) {
     const options = tariffs ?? (selection ? [selection] : quickOptions(clientId));
     if (!options.length) return noService(clientId);
@@ -348,6 +422,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         return [service.id,name];
       });
       append(form,text(clientName(clientId),'account-form-client'),
+        !selection&&!scheduled&&button('Внести аванс',()=>editClientAdvance(clientId),'subtle'),
         (!selection && (!scheduled || options.length>1)) && tariffButtons(labels,selected.service.id,id=>{
           if (selected.service.id === id) return id;
           selected = options.find(option => option.service.id === id);
@@ -1386,7 +1461,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     }
     const { names, tariffs, amount } = paymentBreakdown(operation);
     return line(names.join(', '),[status+formatDate(date),'Поступление',tariffs,note].filter(Boolean).join(' · '),A.money(amount,currency),
-      () => editPayment({existing:operation,fromAccount:true}));
+      () => operation.advance?editClientAdvance(operation.advance.clientId,operation):editPayment({existing:operation,fromAccount:true}));
   }
 
   function paymentBreakdown(operation, clientId, packageFilter = 'all') {
@@ -1394,7 +1469,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const service = findService(item.serviceId);
       return (!clientId || service.clientId === clientId) && (packageFilter === 'all' || A.tariffKey(service) === packageFilter);
     });
-    const names = [...new Set(items.map(item => clientName(findService(item.serviceId).clientId)))];
+    const advance = packageFilter==='all'&&operation.advance&&(!clientId||operation.advance.clientId===clientId) ? operation.advance : null;
+    const names = [...new Set([...items.map(item=>clientName(findService(item.serviceId).clientId)),...(advance?[clientName(advance.clientId)]:[])])];
     const byService = new Map();
     for (const item of items) {
       if (!byService.has(item.serviceId)) byService.set(item.serviceId,[]);
@@ -1413,7 +1489,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const included = ranges.map(([first,last]) => first === last ? monthLabel(first) : monthLabel(first) + ' — ' + monthLabel(last));
       return tariff + (clientId ? 'за ' : '') + included.join(', ');
     });
-    return {names,tariffs:[...new Set(details)].join(' / '),amount:items.reduce((sum,item)=>sum+item.part,0)};
+    if(advance)details.push('В аванс '+A.money(advance.amount,operation.currency)+' · '+A.ADVANCE_SCOPES[advance.scope].toLowerCase());
+    return {names,tariffs:[...new Set(details)].join(' / '),amount:items.reduce((sum,item)=>sum+item.part,advance?.amount??0)};
   }
 
   function todoItems(days,{clientId,reminderDays}={}) {
@@ -1531,12 +1608,15 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const {summary,team,entries} = monthFinance();
     const metrics = canManageTeam() ? receiptPanel(summary.receipts)
       : append(el('div', null, 'panel stack'), text('Получено за месяц'), totalDisplay(summary.receipts));
-    const byDirection = group('Источники поступлений', ...Object.entries(statementLabels).map(([key,label])=>line(label,'',totals(summary.blocks[key]||{}))));
+    const byDirection = group('Источники поступлений', ...Object.entries(statementLabels).map(([key,label])=>line(label,'',totals(summary.blocks[key]||{}))),
+      summary.blocks.advance&&line('Внесено на баланс клиентов','',totals(summary.blocks.advance)));
     const lastDay = addDays(A.nextMonth(month)+'-01',-1);
-    const balances = A.personalBalances(state(),lastDay);
+    const asOf=lastDay<today()?lastDay:today();
+    const balances=A.personalBalances(state(),asOf);
+    const clientAdvances=A.clientAdvanceSummary(state(),undefined,asOf).totals;
     const personal = summaryFold('Персональные занятия', 'account-personal-totals', [
       line('Проведено · '+summary.count, 'Стоимость проведённых занятий', totals(summary.sessions)),
-      line('Авансы клиентов', 'По учтённым занятиям и оплатам на конец месяца', totals(balances.advance)),
+      line('Авансы по персональным тарифам','',totals(balances.advance)),
       line('Клиенты должны', '', totals(balances.debt))
     ]);
     const ads = entries.filter(({kind,operation,row})=>kind==='expense'&&
@@ -1547,14 +1627,14 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       for (const [currency,amount] of Object.entries(amounts)) advertising[currency]=(advertising[currency]??0)+amount;
     }
     const source = sourceSummary(summary);
-    return [metrics,debtSummaryLine(),summaryFold('Возмещения','account-summary-reimbursements',[
+    return [metrics,debtSummaryLine(),Object.keys(clientAdvances).length>0&&line('Авансы на балансе клиентов','На '+formatDate(asOf),totals(clientAdvances)),summaryFold('Возмещения','account-summary-reimbursements',[
       reimbursementsPanel({manage:true,period:month})
     ]),byDirection,personal,group('Расходы и остаток',
       line('Фактические расходы','',totals(summary.expenses)),
       summaryFold('Реклама · '+(ads.length?totals(advertising):A.money(0,'RSD')),'account-ads',[
         ...ads.map(monthOperationLine),button('+ Расход на рекламу',()=>editExpense(undefined,true,'Реклама'),'subtle')
       ]),
-      line('Остаток по Белграду и персональным','Поступления по этим направлениям за вычетом фактических расходов',totals(summary.localBalance))),
+      line('Остаток по Белграду и персональным','Поступления по этим направлениям и авансы за вычетом фактических расходов',totals(summary.localBalance))),
       coachFinance(team),summaryFold('Движение клиентов','account-client-movement',movement()),source];
   }
 
@@ -1796,6 +1876,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   function clientPanel(client,{readOnly=false}={}) {
     const date = today();
     const services = A.clientServices(state(), client.id);
+    const advance=A.clientAdvanceSummary(state(),client.id,date);
     const active = services.filter(s => !s.oneOff && client.status === 'Активный' && A.activeService(s,date));
     const unpaidVisits = services.filter(s=>s.oneOff).map(s=>({service:s,debt:-A.serviceBalance(state(),s.id).balance})).filter(x=>x.debt>0);
     const history = A.clientAccountHistory(state(),client.id,today());
@@ -1848,6 +1929,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           value = A.money(s.rate, s.currency);
         }
       }
+      if(info.fromClientAdvance)detail=[detail,'Из аванса '+A.money(info.fromClientAdvance,s.currency)].filter(Boolean).join(' · ');
       const item = line(serviceCaption(s), '', value);
       append(item.firstElementChild,el('span',status,`payment-indicator payment-${tone}`),detail && el('small',detail));
       const previous = info.previous;
@@ -1864,8 +1946,12 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
             form.append(receivableDetails(outstanding.get(s.id)));
           },{saveLabel:null}),'subtle account-move-date')));
     };
+    const advanceScopes=Object.entries(A.ADVANCE_SCOPES).flatMap(([scope,label])=>
+      advance.scopes[scope]?[label+' · '+totals(advance.scopes[scope])]:[]);
+    const advanceLine=advance.receipts.size>0&&line('Баланс аванса',advanceScopes.join(' / '),
+      Object.keys(advance.totals).length?totals(advance.totals):'Исчерпан');
     if(readOnly)return append(el('div',null,'stack-lg account-page'),el('h1','Учёт'),
-      append(el('section',null,'stack account-section'),el('h2','Оплаты и занятия'),...active.map(currentStatus),
+      append(el('section',null,'stack account-section'),el('h2','Оплаты и занятия'),advanceLine,...active.map(currentStatus),
         ...unpaidVisits.map(({service,debt})=>line(serviceCaption(service),'К оплате',A.money(debt,service.currency))),
         !active.length&&!unpaidVisits.length&&text('Нет действующих услуг')),
       group('История оплат и занятий',clientHistory(history,client.id,historyByTariff,{readOnly:true})));
@@ -1921,7 +2007,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         return line(serviceCaption(service),formatDate(visit?.date || service.startsOn)+' · К оплате',A.money(debt,service.currency),
           ()=>modal('Проведено, к оплате',form=>form.append(receivableDetails(outstanding.get(service.id))),{saveLabel:null}));
       }),
-      payments.length && button('Принять оплату',()=>quickEntry(client.id,null,false,{tariffs:payments}),'primary account-main-action'),
+      advanceLine,
+      row(payments.length && button('Принять оплату',()=>quickEntry(client.id,null,false,{tariffs:payments}),'primary account-main-action'),
+        button('Внести аванс',()=>editClientAdvance(client.id),'subtle')),
       section('Тарифы', `${client.id}-tariffs`, [
         ...active.map(s=>tariffLine(s,()=>serviceActions(s))),
         (previous.length || previousFromHistory.length) && section('Ранее', `${client.id}-previous-tariffs`, [
@@ -1999,6 +2087,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const charged = visit && {label:'Стоимость занятия',amount:visit.amount,currency:visit.currency,received:false};
     let status;
     if (session) status = 'Проведено и оплачено';
+    else if (payment?.advance) status = payment.allocations.length ? 'Поступление · часть в аванс' : 'Получен аванс';
     else if (!visit) status = application?.advance > 0
       ? application.covered ? 'Поступление · часть в аванс' : 'Получен аванс' : 'Поступление';
     else if (!settlement) status = 'Проведено';
@@ -2014,18 +2103,26 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         application.advance>0 && application.covered>0 && 'В аванс '+A.money(application.advance,application.currency)].filter(Boolean).join(' · ');
     } else if (settlement && visit) {
       const shared = settlement.fromOtherAdvance || 0;
-      const own = settlement.fromAdvance - shared;
+      const clientAdvance=settlement.fromClientAdvance||0;
+      const own = settlement.fromAdvance - shared - clientAdvance;
       details = [own>0 && 'Зачтено из аванса '+A.money(own,visit.currency),
         shared>0 && 'Из аванса за другое место · '+A.money(shared,visit.currency),
+        clientAdvance>0 && 'С баланса аванса '+A.money(clientAdvance,visit.currency),
         settlement.adjusted>0 && 'Скорректировано '+A.money(settlement.adjusted,visit.currency),
         settlement.remaining>0 && 'К оплате '+A.money(settlement.remaining,visit.currency),
         !settlement.remaining && !settlement.adjusted && settlement.paidOn > visit.date && 'Оплачено '+formatDate(settlement.paidOn)].filter(Boolean).join(' · ');
     }
     const extra = !payment && settlement?.fromAdvance>0 ? () => {
-      const balance = settlement.fromOtherAdvance
+      const balance = settlement.fromOtherAdvance||settlement.fromClientAdvance
         ? A.availablePersonalAdvance(state(),book().services[visit.serviceId],visit.date,visit.place)
         : A.serviceBalance(state(),visit.serviceId,visit.date).balance;
       return line('Аванс на конец дня','',A.money(Math.max(0,balance),visit.currency));
+    } : payment?.advance ? ()=>{
+      const entry=A.clientAdvanceSummary(state(),clientId,today()).receipts.get(payment.id);
+      if(!entry)return null;
+      return append(el('div',null,'stack'),
+        ...entry.uses.map(use=>line(serviceTitle(findService(use.serviceId)),formatDate(use.date)+' · Списано из аванса',A.money(use.amount,payment.currency))),
+        line('Остаток от поступления','',A.money(entry.remaining,payment.currency)));
     } : null;
     const context = visit ? '' : info.tariffs;
     const amounts = [received,charged].filter(Boolean);
@@ -2036,7 +2133,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         (()=>editDebtAdjustment(findService(visit.serviceId),{session:visit},settlement.remaining)),
       notes:readOnly?[]:[...new Set([visit?.note,payment?.note])],voided,edit:readOnly?[]:[
         visit && ['Изменить занятие',()=>editSession({existing:visit})],
-        payment && ['Изменить оплату',()=>editPayment({existing:payment})]
+        payment && ['Изменить оплату',()=>payment.advance?editClientAdvance(payment.advance.clientId,payment):editPayment({existing:payment})]
       ].filter(Boolean)});
   }
 

@@ -887,3 +887,68 @@ test('keeping the old bill retains its due date and future prepayments require r
   assert.notEqual(restored.id,previous.id);
   assert.equal(A.monthlyCharge(state,previous,'2027-02','2027-02-09'),null);
 });
+
+test('unallocated personal advance pays held sessions at both venues without counting another receipt',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-12-01');
+  const personal={kind:'personal',block:'personal',startsOn:'2026-12-01',rate:500000,day:null,reminder:false};
+  const gym=enrollment(state,client,{...personal,place:'Зал'});
+  const outdoor=enrollment(state,client,{...personal,place:'Улица'});
+  const group=enrollment(state,client,{startsOn:'2026-12-01',day:9});
+  const topup=A.saveClientAdvance(state,{clientId:client.id,date:'2026-12-07',currency:'RSD',scope:'personal',amount:5000000},'2026-12-10');
+  assert.equal(topup.allocations.length,0);
+  const visit=(service,date)=>A.saveOperation(state,{kind:'session',serviceId:service.id,place:service.place,date,
+    amount:service.rate,currency:'RSD',note:''});
+  visit(outdoor,'2026-12-06');
+  visit(gym,'2026-12-08');
+  visit(outdoor,'2026-12-10');
+  assert.deepEqual(A.clientAdvanceSummary(state,client.id,'2026-12-10').totals,{RSD:4000000});
+  assert.equal(A.monthlyCharge(state,group,'2026-12','2026-12-10').remaining,800000);
+  const [unpaid]=A.personalReceivables(state,'2026-12-10',client.id);
+  assert.equal(unpaid.remaining,500000);
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{RSD:5000000});
+  assert.equal(A.combinedSummary(state,'2026-12').blocks.advance.RSD,5000000);
+  assert.equal(A.clientAccountHistory(state,client.id,'2026-12-10').filter(entry=>entry.operation?.kind==='payment').length,1);
+  assert.equal(A.availablePersonalAdvance(state,gym,'2026-12-10'),4000000);
+  assert.throws(()=>A.saveClientAdvance(state,{clientId:client.id,date:topup.date,currency:'RSD',scope:'personal',amount:topup.amount}),/уже записано/u);
+  A.validateAccounting(state);
+});
+
+test('an unrestricted advance can settle an older charge explicitly and then fund group and personal once',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const group=enrollment(state,client,{startsOn:'2026-11-01',day:9});
+  const gym=enrollment(state,client,{kind:'personal',block:'personal',startsOn:'2026-12-01',rate:500000,day:null,reminder:false,place:'Зал'});
+  const topup=A.saveClientAdvance(state,{clientId:client.id,date:'2026-12-08',currency:'RSD',scope:'any',amount:2000000,
+    debt:{key:group.id+'/2026-11',amount:800000,expectedRemaining:800000}},'2026-12-10');
+  assert.equal(topup.advance.amount,1200000);
+  assert.equal(A.monthlyCharge(state,group,'2026-11','2026-12-08').remaining,0);
+  assert.equal(A.monthlyCharge(state,group,'2026-12','2026-12-08').remaining,800000);
+  assert.deepEqual(A.clientAdvanceSummary(state,client.id,'2026-12-08').totals,{RSD:1200000});
+  assert.deepEqual(A.clientAdvanceSummary(state,client.id,'2026-12-09').totals,{RSD:400000});
+  assert.equal(A.monthlyCharge(state,group,'2026-12','2026-12-09').fromClientAdvance,800000);
+  const visit=A.saveOperation(state,{kind:'session',serviceId:gym.id,place:'Зал',date:'2026-12-09',amount:500000,currency:'RSD',note:''});
+  const result=A.personalVisitSettlements(state,client.id,'2026-12-10').get(visit.id);
+  assert.equal(result.remaining,100000);
+  assert.equal(result.fromClientAdvance,400000);
+  const summary=A.clientAdvanceSummary(state,client.id,'2026-12-10');
+  assert.deepEqual(summary.totals,{});
+  assert.deepEqual(summary.receipts.get(topup.id).uses.map(({month,amount})=>[month,amount]),[['2026-12',800000],[undefined,400000]]);
+  assert.deepEqual(A.outstandingClientDebts(state,'2026-12-10').totals,{RSD:100000});
+  assert.deepEqual(A.combinedSummary(state,'2026-12').receipts,{RSD:2000000});
+  assert.deepEqual(Object.keys(A.accounting(state).operations).length,2);
+  A.setVoided(state,topup.id,true);
+  assert.equal(A.monthlyCharge(state,group,'2026-12','2026-12-10').remaining,800000);
+  assert.equal(A.personalVisitSettlements(state,client.id,'2026-12-10').get(visit.id).remaining,500000);
+});
+
+test('group funding respects dates, currencies, pauses, and partial payment',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
+  const group=enrollment(state,client,{startsOn:'2026-11-01',day:9,pauses:[{from:'2027-01-01',until:'2027-02-01'}]});
+  A.saveClientAdvance(state,{clientId:client.id,date:'2026-12-07',currency:'EUR',scope:'any',amount:10000},'2026-12-10');
+  A.saveClientAdvance(state,{clientId:client.id,date:'2026-12-08',currency:'RSD',scope:'any',amount:300000},'2026-12-10');
+  A.saveClientAdvance(state,{clientId:client.id,date:'2026-12-10',currency:'RSD',scope:'any',amount:700000},'2026-12-10');
+  assert.equal(A.monthlyCharge(state,group,'2026-11','2026-12-10').remaining,800000);
+  assert.equal(A.monthlyCharge(state,group,'2026-12','2026-12-10').remaining,500000);
+  assert.equal(A.monthlyCharge(state,group,'2027-01','2027-01-10'),null);
+  assert.deepEqual(A.clientAdvanceSummary(state,client.id,'2027-01-10').totals,{RSD:700000,EUR:10000});
+  assert.equal(A.monthlyCharge(state,group,'2027-02','2027-02-09').remaining,100000);
+});
