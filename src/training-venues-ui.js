@@ -45,13 +45,17 @@ export function createTrainingVenuesUI({state,el,append,button,row,field,input,t
   function attendancePanel(client) {
     const venues=sorted(),names=new Map(venues.map(venue=>[venue.id,venue.name]));
     const current=client.attendancePreferences??[];
+    const currentSaturday=Boolean(client.attendanceSaturday);
     const label=({venueId,time})=>names.get(venueId)+' · '+ATTENDANCE_TIMES[time].toLowerCase();
     return append(el('div',null,'stack'),...current.map(item=>text(label(item))),
-      !current.length&&text('Используется история посещений.'),
-      venues.length&&canManage()&&button('Изменить места и время',()=>modal('Обычно тренируется',(form,enable)=>{
+      currentSaturday&&text('Суббота · любое место'),
+      !current.length&&!currentSaturday&&text('Используется история посещений.'),
+      canManage()&&button('Изменить места и время',()=>modal('Обычно тренируется',(form,enable)=>{
         const choices=new Map(current.map(item=>[item.venueId+'/'+item.time,item]));
         const location=inlineSelect(form.ownerDocument,[['','Выбери место'],...names],'','Место');
         const time=inlineSelect(form.ownerDocument,[['','Выбери время'],...Object.entries(ATTENDANCE_TIMES)],'','Время');
+        const saturday=input('checkbox');
+        saturday.checked=currentSaturday;
         const entries=el('div',null,'row');
         const pendingKey=()=>location.value&&time.value&&location.value+'/'+time.value;
         const add=el('button','Добавить','subtle');
@@ -72,11 +76,12 @@ export function createTrainingVenuesUI({state,el,append,button,row,field,input,t
         }
         location.element.addEventListener('change',draw);
         time.element.addEventListener('change',draw);
-        append(form,text(client.name),entries,location.field,time.field,add);
+        append(form,text(client.name),entries,venues.length&&location.field,venues.length&&time.field,venues.length&&add,
+          append(el('label',null,'checkbox'),saturday,el('span','По субботам · любое место')));
         draw();
         return ()=>commit(s=>{
           if(!canManage())throw Error('Подсказки меняет суперадмин.');
-          saveAttendancePreferences(s,client.id,[...choices.values()],current);
+          saveAttendancePreferences(s,client.id,[...choices.values()],current,{saturday:saturday.checked,expectedSaturday:currentSaturday});
         });
       }),'subtle'));
   }

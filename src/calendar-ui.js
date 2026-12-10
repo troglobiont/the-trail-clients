@@ -3,7 +3,7 @@ import {linkCalendarTask, normalizeSearch} from './core.js';
 import {accounting, activeService, availablePersonalAdvance, clientServices, money, personalVisitSettlements, serviceBalance, tariffLabel} from './accounting.js';
 import {createCalendarData} from './calendar-data.js';
 import {assignedCoach,calendarGroupCoach,coachContact,groupCoach,OWNER_COACH,previewCoaches,previewGroupScheduleVisible,previewScheduleVisible} from './role-preview.js';
-import {GROUP_REPORT,assignableGroupCoach,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
+import {GROUP_REPORT,assignableGroupCoach,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,isSaturdayTraining,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
 import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
 import {personalCopyRow,personalCopyStatus} from './personal-week-copy.js';
@@ -712,6 +712,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       append(el('div',null,'fold-body stack'),query,selected,matches));
     search.open=chosen.size>0;
     const suggestions=groupAttendanceSuggestions(state(),event,Infinity);
+    const suggestionLabel=isSaturdayTraining(event.start)?'Подсказки на субботу':'Обычно здесь в это время';
     let suggestionLimit=6;
     function draw(){
       const current=[...chosen].map(id=>state().clients[id]).filter(Boolean);
@@ -725,7 +726,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       const available=source.filter(client=>!chosen.has(client.id));
       const options=available.slice(0,byName?12:suggestionLimit);
       matches.replaceChildren(...(options.length?[
-        !byName&&text('Обычно здесь в это время'),
+        !byName&&text(suggestionLabel),
         ...options.map(client=>button(client.name,()=>{chosen.add(client.id);query.value='';draw();query.focus();},'subtle')),
         !byName&&available.length>suggestionLimit&&button('Показать ещё · '+(available.length-suggestionLimit),()=>{
           suggestionLimit+=6;draw();

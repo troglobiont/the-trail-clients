@@ -111,6 +111,10 @@ function attendancePeriod(date) {
   const hour=Number(attendanceHour.format(date));
   return hour<12?'morning':hour<17?'day':'evening';
 }
+export function isSaturdayTraining(start) {
+  const date=new Date(start);
+  return Number.isFinite(date.getTime())&&new Date(localDate(date)+'T12:00:00Z').getUTCDay()===6;
+}
 const venueKey=value=>String(value||'').trim().toLocaleLowerCase('ru').replace(/ё/gu,'е').replace(/[^\p{L}\p{N}]/gu,'');
 const preferenceKey=({venueId,time})=>venueId+'/'+time;
 function validAttendancePreferences(value,venueIds) {
@@ -119,35 +123,42 @@ function validAttendancePreferences(value,venueIds) {
     new Set(value.map(preferenceKey)).size===value.length;
 }
 
-export function saveAttendancePreferences(state,clientId,preferences,expected) {
+export function saveAttendancePreferences(state,clientId,preferences,expected,{saturday,expectedSaturday}={}) {
   const client=state.clients[clientId],venueIds=new Set(trainingVenues(state).map(venue=>venue.id));
-  if(client?.role!=='Клиент'||client.mergedInto||!validAttendancePreferences(preferences,venueIds))
+  if(client?.role!=='Клиент'||client.mergedInto||!validAttendancePreferences(preferences,venueIds)||
+    saturday!==undefined&&typeof saturday!=='boolean')
     throw Error('Проверь клиента, места и время. Каждое сочетание можно добавить один раз.');
   const current=client.attendancePreferences??[];
-  if(expected&&current.map(preferenceKey).join('|')!==expected.map(preferenceKey).join('|'))
+  if(expected&&current.map(preferenceKey).join('|')!==expected.map(preferenceKey).join('|')||
+    expectedSaturday!==undefined&&Boolean(client.attendanceSaturday)!==expectedSaturday)
     throw Error('Подсказки уже изменились. Открой карточку заново.');
   if(preferences.length)client.attendancePreferences=preferences.map(({venueId,time})=>({venueId,time}));
   else delete client.attendancePreferences;
+  if(saturday===true)client.attendanceSaturday=true;
+  else if(saturday===false)delete client.attendanceSaturday;
 }
 
 export function groupAttendanceSuggestions(state,event,limit=6) {
   const date=new Date(event.start);
-  if(!Number.isFinite(date.getTime())||!event.location)return [];
+  if(!Number.isFinite(date.getTime()))return [];
+  const saturday=isSaturdayTraining(event.start);
   const time=attendancePeriod(date),earliest=addDays(localDate(date),-90);
   const place=location=>venueForLocation(state,location)?.id??venueKey(location);
   const venue=place(event.location);
-  if(!venue)return [];
   const active=client=>client?.role==='Клиент'&&client.status==='Активный'&&!client.mergedInto;
   const compare=(a,b)=>a.name.localeCompare(b.name,'ru')||a.id.localeCompare(b.id);
-  const assigned=Object.values(state.clients).filter(client=>active(client)&&
-    client.attendancePreferences?.some(item=>item.venueId===venue&&(item.time===time||item.time==='any')));
+  const assigned=Object.values(state.clients).filter(client=>active(client)&&(saturday
+    ? client.attendanceSaturday
+    : client.attendancePreferences?.some(item=>item.venueId===venue&&(item.time===time||item.time==='any'))));
   if(assigned.length)return assigned.sort(compare).slice(0,limit);
+  if(!venue)return [];
 
   const scores=new Map();
   for(const entry of groupRecords(state)){
     const attendance=entry.attendance;
     if(entry.voided||!attendance||entry.day<earliest||Date.parse(attendance.start)>=date.getTime()||
-      place(attendance.location)!==venue||attendancePeriod(new Date(attendance.start))!==time)continue;
+      isSaturdayTraining(attendance.start)!==saturday||place(attendance.location)!==venue||
+      attendancePeriod(new Date(attendance.start))!==time)continue;
     for(const storedId of attendance.participantIds){
       const id=state.clients[storedId]?.mergedInto||storedId;
       const client=state.clients[id];
@@ -247,6 +258,8 @@ export function validateCoachAccounting(state){
   for(const client of Object.values(state.clients)){
     if(client.attendancePreferences!==undefined&&!validAttendancePreferences(client.attendancePreferences,venueIds))
       throw Error('Некорректные подсказки посещаемости');
+    if(client.attendanceSaturday!==undefined&&typeof client.attendanceSaturday!=='boolean')
+      throw Error('Некорректная субботняя отметка');
   }
   const seen=new Set(),staffed=new Set();
   for(const e of state.events){

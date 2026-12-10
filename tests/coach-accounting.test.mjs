@@ -244,6 +244,23 @@ test('manual attendance suggestions allow several places and distinguish morning
   validateState(state);
 });
 
+test('Saturday suggestions use their own list across venues and the Belgrade local date',()=>{
+  const {state,client}=fixture();
+  const saturday=createClient(state,{name:'Субботний спортсмен'},day);
+  const park=saveTrainingVenue(state,{name:'Парк',kind:'outside',mapUrl:'https://maps.app.goo.gl/testVenue'});
+  saveAttendancePreferences(state,client.id,[{venueId:park.id,time:'any'}]);
+  saveAttendancePreferences(state,saturday.id,[],[],{saturday:true,expectedSaturday:false});
+  const suggestions=(location,start)=>groupAttendanceSuggestions(state,{location,start}).map(c=>c.id);
+  assert.deepEqual(suggestions('Парк','2026-11-27T22:30:00Z'),[client.id]);
+  assert.deepEqual(suggestions('Парк','2026-11-27T23:30:00Z'),[saturday.id]);
+  assert.deepEqual(suggestions('Другая площадка','2026-11-28T17:00:00Z'),[saturday.id]);
+  assert.deepEqual(suggestions('','2026-11-28T17:00:00Z'),[saturday.id]);
+  assert.throws(()=>saveAttendancePreferences(state,saturday.id,[],[],{saturday:false,expectedSaturday:false}),/изменились/u);
+  saveAttendancePreferences(state,saturday.id,[],[],{saturday:false,expectedSaturday:true});
+  assert.deepEqual(suggestions('Парк','2026-11-28T17:00:00Z'),[]);
+  validateState(state);
+});
+
 test('an assigned coach can mark a past group as not held without creating a payable session',()=>{
   const {state,trainer,coach}=fixture();
   const entry=saveGroupCompletion(state,'not-held',group,trainer.id,coach,true,now);
