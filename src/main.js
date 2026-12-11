@@ -1028,6 +1028,7 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
   if(filter==='reimbursements'&&hasFinance(ui.role))return append(page,accountingUI.reimbursementsPanel({manage:true}));
   if(filter==='schedule'){
     if(scheduleToday)return append(page,calendarUI.todaySchedule(()=>{ui.scheduleKind=null;navigate(scheduleRoute);}));
+    if(reviewMonth)return append(page,calendarUI.schedule('group',{reviewMonth}));
     const kinds=person?athleteScheduleKinds(state(),person.id,today):canReadGroupWeek()?['group','gym','outside']:[];
     const selected=person?ui.athleteScheduleKinds.get(person.id):ui.scheduleKind;
     const kind=kinds.includes(selected)?selected:null;
@@ -1035,7 +1036,7 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
       const next=kind===value?null:value;
       if(person)ui.athleteScheduleKinds.set(person.id,next);else ui.scheduleKind=next;
     }));
-    return append(page,calendarUI.schedule(kind,{reviewMonth}));
+    return append(page,calendarUI.schedule(kind));
   }
   if(athlete&&!person)return append(page,text('Выбери карточку спортсмена в меню под логотипом.'));
   if(!Object.keys(state().clients).length&&!Object.keys(state().partners||{}).length)
@@ -2245,7 +2246,6 @@ function render(){
     const month=hash.slice(CALENDAR_REVIEW_ROUTE.length+1);
     if(!canReadGroupWeek()||!C.validDate(month+'-01')||month>C.localDate().slice(0,7))navigate(scheduleRoute);
     else{
-      ui.scheduleKind=null;
       ui.open.add(CALENDAR_REVIEW_SECTION);
       root.append(renderTodo('schedule',{reviewMonth:month}));
     }
