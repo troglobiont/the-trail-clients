@@ -703,6 +703,10 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 .athlete-summary>.fold-body{padding:6px 0 0}
 .athlete-today-workout{display:grid;gap:5px;text-align:left;min-height:84px;color:var(--text)}
 .athlete-today-workout strong{font-size:17px;overflow-wrap:anywhere}
+.athlete-answer-card{display:grid;gap:6px;width:100%;min-width:0;text-align:left;font-weight:400;color:var(--text)}
+.athlete-answer-card strong{min-width:0;overflow-wrap:anywhere}
+button.athlete-answer-unread{border-inline-start:3px solid var(--ink);background:var(--soft)}
+.coach-contact{gap:4px;justify-items:start}
 .athlete-shortcut{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:46px;
   padding:8px 0;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left}
 .athlete-shortcut>.stack{gap:3px}

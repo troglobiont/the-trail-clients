@@ -43,7 +43,9 @@ export function validateState(s){
   for(const [key,t] of Object.entries(s.tasks))if(!t||t.id!==key||!s.clients[t.clientId]||typeof t.title!=='string'||!t.title.trim()||!['todo','waiting','done'].includes(t.phase)||!['current','discussion'].includes(t.lane)||!Number.isInteger(t.waitDays)||t.waitDays<1||t.waitDays>30||!Number.isInteger(t.outboundCount)||t.outboundCount<0||t.due!==null&&!validDate(t.due)||t.checkOn!==null&&!validDate(t.checkOn))throw Error('Некорректная задача');
   for(const task of Object.values(s.tasks))if(task.coachAnswer!==undefined&&
     (task.kind!=='athlete-question'||typeof task.coachAnswer?.text!=='string'||!task.coachAnswer.text.trim()
-      ||task.coachAnswer.text.length>4000||!Number.isFinite(Date.parse(task.coachAnswer.at))))throw Error('Некорректный ответ тренера');
+      ||task.coachAnswer.text.length>4000||!Number.isFinite(Date.parse(task.coachAnswer.at))
+      ||task.coachAnswer.authorCoachId!==undefined&&(typeof task.coachAnswer.authorCoachId!=='string'
+        ||!/^[-a-zA-Z0-9_]{1,180}$/u.test(task.coachAnswer.authorCoachId))))throw Error('Некорректный ответ тренера');
   for(const [key,r] of Object.entries(s.records)){
     if(!r||r.id!==key||!s.clients[r.clientId]||typeof r.text!=='string'||r.text.length>16000)throw Error('Некорректная запись');
     if(r.kind==='journal'&&(!validDate(r.day)||typeof r.title!=='string'||!r.title.trim()||r.title.length>140
@@ -325,13 +327,16 @@ export function askCoach(s,clientId,coachId,question,recordId=id('record')){
   task.kind='athlete-question';
   return task;
 }
-export function answerCoachQuestion(s,taskId,answer){
+export function answerCoachQuestion(s,taskId,answer,authorCoachId){
   const task=s.tasks[taskId],record=s.records[task?.sourceRecordId];
   if(task?.kind!=='athlete-question'||record?.kind!=='athlete-question'||record.clientId!==task.clientId||s.clients[task.clientId]?.mergedInto)
     throw Error('Вопрос спортсмена не найден');
   const value=typeof answer==='string'?answer.trim():'';
   if(!value||value.length>4000)throw Error('Напиши ответ · до 4000 символов');
-  if(task.coachAnswer?.text!==value)task.coachAnswer={text:value,at:stamp()};
+  if(task.coachAnswer?.text!==value){
+    const at=new Date(Math.max(Date.now(),(Date.parse(task.coachAnswer?.at)||0)+1)).toISOString();
+    task.coachAnswer={text:value,at,...(authorCoachId&&{authorCoachId})};
+  }
   completeTask(s,taskId);
 }
 export function athleteQuestions(s,clientId){
@@ -340,6 +345,22 @@ export function athleteQuestions(s,clientId){
       const record=s.records[task.sourceRecordId];
       return record?.kind==='athlete-question'&&record.clientId===clientId?[{task,record}]:[];
     }).sort((a,b)=>b.record.createdAt.localeCompare(a.record.createdAt));
+}
+const answerReadEvent='coach-answer-read';
+export function athleteAnswers(s,clientId){
+  const read=new Set(s.events.filter(e=>e.type===answerReadEvent&&e.clientId===clientId)
+    .map(e=>e.entityId+'/'+e.answerAt));
+  return athleteQuestions(s,clientId).filter(({task})=>task.coachAnswer)
+    .map(({task})=>({task,unread:!read.has(task.id+'/'+task.coachAnswer.at)}))
+    .sort((a,b)=>b.task.coachAnswer.at.localeCompare(a.task.coachAnswer.at));
+}
+export function markCoachAnswerRead(s,clientId,taskId,answerAt){
+  const task=s.tasks[taskId],record=s.records[task?.sourceRecordId];
+  if(task?.kind!=='athlete-question'||task.clientId!==clientId||record?.kind!=='athlete-question'||record.clientId!==clientId
+    ||!task.coachAnswer||task.coachAnswer.at!==answerAt)return false;
+  if(s.events.some(e=>e.type===answerReadEvent&&e.clientId===clientId&&e.entityId===taskId&&e.answerAt===answerAt))return false;
+  event(s,answerReadEvent,clientId,taskId,{answerAt});
+  return true;
 }
 export const pauseTaskId = clientId => 'pause-' + clientId;
 export function clientTasks(s,clientId=null){

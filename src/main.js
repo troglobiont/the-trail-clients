@@ -1293,7 +1293,7 @@ function renderHistory(c) {
     'feature-created','feature-edited','feature-archived','feature-restored']);
   const coachEvents=new Set([...athleteEvents,'record-created','pause-contact-completed','contact','telegram-opened','telegram-linked','telegram-unlinked']);
   const related=Object.values(state().tasks).filter(task=>task.clientId===c.id);
-  const events=state().events.filter(e=>e.clientId===c.id&&!isAccountEvent(e)&&!isGroupRecord(e)&&e.type!==COACH_CASH&&e.type!==PERSONAL_COMPLETION).slice().reverse()
+  const events=state().events.filter(e=>e.clientId===c.id&&!isAccountEvent(e)&&!isGroupRecord(e)&&e.type!==COACH_CASH&&e.type!==PERSONAL_COMPLETION&&e.type!=='coach-answer-read').slice().reverse()
     .filter(e=>{
       const task=state().tasks[e.entityId],record=state().records[e.entityId];
       if(task?.deletedAt||e.type==='task-deleted'||e.type==='task-closed'&&task?.phase==='done'||e.type==='feature-archived'&&features.get(e.entityId)?.active===false)return false;
@@ -1339,21 +1339,27 @@ function restrictionCard(c,id){
     },'subtle'));
 }
 function contactCoach(client){
-  const coach=coachContact(state(),assignedCoach(state(),client));
-  const linked=coach&&coach.id!==client.id;
-  const binding=linked&&coach.telegram;
-  const href=linked&&telegramLink({username:profileTelegramUsername(coach)});
-  return section('Связь с тренером',client.id+'-coach-contact',[
-    linked&&text(coach.name),
-    binding?.peerId||href?button('Открыть переписку в Telegram',()=>detailsUI.openTelegram(coach,href,{recordOpen:false}),'primary')
-      :text('Telegram тренера пока не указан.')
-  ]);
+  const contacts=coachQuestionRecipients(state(),client).map(([id,name])=>{
+    const coach=coachContact(state(),id);
+    const href=coach&&coach.id!==client.id?telegramLink({username:profileTelegramUsername(coach)}):'';
+    const canOpen=coach&&coach.id!==client.id&&(href||telegramPeer(coach.telegram?.peerId));
+    const open=canOpen&&button('Открыть переписку в Telegram',()=>detailsUI.openTelegram(coach,href,{recordOpen:false}),'subtle');
+    if(open)open.setAttribute('aria-label','Открыть переписку в Telegram · '+name);
+    return append(el('div',null,'stack coach-contact'),el('strong',name),open||text('Telegram тренера пока не указан.'));
+  });
+  return section('Связь с тренером',client.id+'-coach-contact',contacts.length?contacts:[text('Контактов тренеров пока нет.')]);
 }
 const questionDrafts=new Map();
+function questionCoachName(id){
+  id||=OWNER_COACH;
+  return coachContact(state(),id)?.name??previewCoaches(state()).find(([key])=>key===id)?.[1];
+}
 function questionCoachLabel(task){
-  const id=task.coachId||OWNER_COACH;
-  const name=coachContact(state(),id)?.name??previewCoaches(state()).find(([key])=>key===id)?.[1];
+  const name=questionCoachName(task.coachId);
   return name?'Кому · '+name:'Тренер недоступен';
+}
+function answerCoachName(task){
+  return questionCoachName(task.coachAnswer.authorCoachId||task.coachId)||'Тренер';
 }
 function replyToAthlete(task){
   modal('Ответ спортсмену',form=>{
@@ -1363,7 +1369,7 @@ function replyToAthlete(task){
       const current=s.tasks[task.id];
       if(!['coach','superadmin'].includes(ui.role)||!current||!visibleTask(current))throw Error('Ответ доступен назначенному тренеру');
       if(current.coachAnswer?.at!==task.coachAnswer?.at)throw Error('Ответ уже изменился. Открой вопрос ещё раз.');
-      C.answerCoachQuestion(s,task.id,reply.value);
+      C.answerCoachQuestion(s,task.id,reply.value,ui.role==='superadmin'?OWNER_COACH:ui.previewCoachId);
     });
   },{saveLabel:'Сохранить ответ',onSaved:()=>message('Ответ доступен спортсмену')});
 }
@@ -1398,15 +1404,36 @@ function athleteLink(title,description,route){
   return append(button('',()=>navigate(route),'athlete-shortcut'),
     append(el('span',null,'stack'),el('strong',title),description&&text(description)),el('span','›','athlete-shortcut-chevron'));
 }
+async function acknowledgeAthleteAnswer(client,task){
+  if(!isAthlete(ui.role)||ownAthlete()?.id!==client.id)return;
+  const changed=await commit(s=>C.markCoachAnswerRead(s,client.id,task.id,task.coachAnswer.at),false);
+  if(changed&&isAthlete(ui.role)&&ownAthlete()?.id===client.id&&location.hash==='#todo')render();
+}
+function openAthleteAnswer(client,task,unread){
+  modal('Ответ тренера',form=>append(form,
+    el('strong',answerCoachName(task)),text(formatDate(task.coachAnswer.at,true)),
+    text(task.coachAnswer.text,'feature-copy'),text('Твой вопрос'),text(state().records[task.sourceRecordId]?.text,'feature-copy')),
+  {saveLabel:null,cancelLabel:'Закрыть'});
+  if(unread)return acknowledgeAthleteAnswer(client,task);
+}
 function athleteCoachPage(client){
   const questions=C.athleteQuestions(state(),client.id);
+  const unread=new Set(C.athleteAnswers(state(),client.id).filter(answer=>answer.unread).map(({task})=>task.id));
   return append(el('div',null,'stack-lg'),el('h1','Тренер'),athleteQuestion(client),
     ...(questions.length?[append(el('section',null,'stack'),el('h2','Мои вопросы'),
-      ...questions.map(({task,record})=>section(record.text.length>90?record.text.slice(0,89)+'…':record.text,'athlete-question-'+task.id,[
-        text(record.text,'feature-copy'),text(questionCoachLabel(task)),text(formatDate(record.createdAt,true)),
-        task.coachAnswer?append(el('div',null,'stack'),el('strong','Ответ тренера'),text(task.coachAnswer.text,'feature-copy'),
-          text(formatDate(task.coachAnswer.at,true))):text(task.phase==='done'?'Закрыт без ответа в приложении':'Ожидает ответа')
-      ])))]:[]),contactCoach(client));
+      ...questions.map(({task,record})=>{
+        const answer=task.coachAnswer;
+        const fold=section(record.text.length>90?record.text.slice(0,89)+'…':record.text,
+          'athlete-question-'+task.id+(answer?'-'+answer.at:''),[
+            text(record.text,'feature-copy'),text(questionCoachLabel(task)),text(formatDate(record.createdAt,true)),
+            answer?append(el('div',null,'stack'),el('strong',answerCoachName(task)),text(answer.text,'feature-copy'),
+              text(formatDate(answer.at,true))):text(task.phase==='done'?'Закрыт без ответа в приложении':'Ожидает ответа')
+          ]);
+        if(unread.has(task.id))fold.addEventListener('toggle',()=>{
+          if(fold.open&&fold.isConnected)void run(()=>acknowledgeAthleteAnswer(client,task));
+        });
+        return fold;
+      }))]:[]),contactCoach(client));
 }
 function athleteToday(client){
   const today=C.localDate(),start=athleteWeekStart(today);
@@ -1439,8 +1466,12 @@ function athleteToday(client){
   const tasks=C.clientTasks(state(),client.id).filter(visibleTask).filter(t=>!t.due||t.due<=today);
   const payments=accountingUI.todoItems(0,{clientId:client.id});
   if(tasks.length)page.append(section('Задачи от тренера · '+tasks.length,client.id+'-today-tasks',tasks.map(task)));
-  const answered=C.athleteQuestions(state(),client.id).find(({task})=>task.coachAnswer)?.task.coachAnswer;
-  if(answered)page.append(athleteLink('Ответ тренера',formatDate(answered.at,true),'#coach'));
+  const answers=C.athleteAnswers(state(),client.id).filter(({unread},index)=>unread||index===0);
+  if(answers.length)page.append(append(el('section',null,'stack'),el('h2','Ответы тренеров'),
+    ...answers.map(({task,unread})=>append(button('',()=>openAthleteAnswer(client,task,unread),
+      'panel athlete-answer-card'+(unread?' athlete-answer-unread':'')),
+      append(el('span',null,'row between'),el('strong',answerCoachName(task)),unread&&el('span','Новый ответ','chip attention')),
+      el('span',task.coachAnswer.text,'feature-copy')))));
   for(const item of payments.slice(0,1))page.append(athleteLink(item.title,formatDate(item.due)+' · '+item.next,'#account'));
   return append(page,!paused&&athleteLink('Прогресс','Нагрузка, восстановление и тренировочные данные','#progress'));
 }

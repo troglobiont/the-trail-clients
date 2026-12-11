@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {answerCoachQuestion,askCoach,athleteQuestions,createClient,createTask,emptyState,exportState,parseImport,shareTaskWithAthlete} from '../src/core.js';
+import {answerCoachQuestion,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,shareTaskWithAthlete} from '../src/core.js';
 import {assignedCoach,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService} from '../src/accounting.js';
 import {saveCoachClientAccess,saveTeamVisibility} from '../src/team.js';
@@ -93,6 +93,24 @@ test('coach answers close the linked task and stay in the correct athlete histor
   assert.equal(athleteQuestions(restored,athlete.id)[0].task.coachAnswer.text,'До воскресенья можно перенести.');
   assert.deepEqual(athleteQuestions(restored,owner.id),[]);
   assert.equal(restored.events.filter(event=>event.type==='task-closed'&&event.entityId===question.id).length,1);
+});
+
+test('opening a coach answer marks only that athlete and answer version as read',()=>{
+  const {state,owner,coach,athlete}=fixture();
+  const question=askCoach(state,athlete.id,coach.id,'Как перенести тренировку?');
+  answerCoachQuestion(state,question.id,'До воскресенья можно перенести.',OWNER_COACH);
+  const original=question.coachAnswer.at;
+  assert.equal(athleteAnswers(state,athlete.id)[0].unread,true);
+  assert.deepEqual(athleteAnswers(state,owner.id),[]);
+  assert.equal(markCoachAnswerRead(state,owner.id,question.id,original),false);
+  assert.equal(markCoachAnswerRead(state,athlete.id,question.id,original),true);
+  assert.equal(markCoachAnswerRead(state,athlete.id,question.id,original),false);
+  const restored=parseImport(exportState(state));
+  assert.equal(athleteAnswers(restored,athlete.id)[0].unread,false);
+  assert.equal(restored.tasks[question.id].coachAnswer.authorCoachId,OWNER_COACH);
+  answerCoachQuestion(restored,question.id,'Перенеси на понедельник.',coach.id);
+  assert.equal(markCoachAnswerRead(restored,athlete.id,question.id,original),false);
+  assert.equal(athleteAnswers(restored,athlete.id)[0].unread,true);
 });
 
 test('the existing calendar belongs to the owner and explicit coach assignments remain scoped',()=>{
