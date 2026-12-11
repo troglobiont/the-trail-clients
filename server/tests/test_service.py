@@ -5,9 +5,18 @@ import unittest
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
-from server.service import authorized, cached_operation, validate_result, telegram_send, transcribe, telegram_search, telegram_status, telegram_activity
+from server.service import Handler, TelegramHandler, authorized, cached_operation, validate_result, telegram_send, transcribe, telegram_search, telegram_status, telegram_activity
 
 class ServiceTests(unittest.TestCase):
+    def test_telegram_service_exposes_only_telegram_endpoints(self):
+        self.assertEqual(TelegramHandler.endpoints(), {
+            "/telegram/send": telegram_send,
+            "/telegram/status": telegram_status,
+            "/telegram/search": telegram_search,
+            "/telegram/activity": telegram_activity,
+        })
+        self.assertTrue({"/records/parse", "/audio/transcribe", "/calendar/list"}.issubset(Handler.endpoints()))
+
     def test_auth_never_accepts_unconfigured_service(self):
         self.assertFalse(authorized("Bearer ", ""))
         self.assertFalse(authorized("Bearer short", "short"))

@@ -396,6 +396,19 @@ def telegram_search(payload):
     return telegram_operation(search)
 
 class Handler(BaseHTTPRequestHandler):
+    telegram_only = False
+
+    @classmethod
+    def endpoints(cls):
+        telegram = {"/telegram/send": telegram_send, "/telegram/status": telegram_status,
+                    "/telegram/search": telegram_search, "/telegram/activity": telegram_activity}
+        if cls.telegram_only:
+            return telegram
+        return {**telegram, "/records/parse": parse_record, "/audio/transcribe": transcribe, "/agent/status": agent_status,
+                "/calendar/list": calendar_list, "/calendar/book": calendar_book, "/calendar/align": calendar_align,
+                "/calendar/change": calendar_change, "/calendar/gym-week": calendar_gym_week,
+                "/calendar/book-gym": calendar_book_gym, "/calendar/book-personal": calendar_book_personal}
+
     def log_message(self, *_):
         pass  # Never log client content, keys or Telegram session data.
 
@@ -415,32 +428,35 @@ class Handler(BaseHTTPRequestHandler):
         if not authorized(self.headers.get("Authorization"), os.environ.get("TRAIL_SERVICE_TOKEN", "")):
             self.reply(401, {"error": "Unauthorized"})
             return
+        handler = self.endpoints().get(self.path)
+        if handler is None:
+            self.reply(404, {"error": "Not found"})
+            return
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if size <= 0 or size > MAX_BODY:
                 self.reply(413, {"error": "Request too large"})
                 return
             payload = json.loads(self.rfile.read(size))
-            handlers = {"/records/parse": parse_record, "/audio/transcribe": transcribe, "/telegram/send": telegram_send,
-                        "/telegram/status": telegram_status, "/telegram/search": telegram_search, "/telegram/activity": telegram_activity, "/agent/status": agent_status,
-                        "/calendar/list": calendar_list, "/calendar/book": calendar_book, "/calendar/align": calendar_align,
-                        "/calendar/change": calendar_change, "/calendar/gym-week": calendar_gym_week,
-                        "/calendar/book-gym": calendar_book_gym, "/calendar/book-personal": calendar_book_personal}
-            if self.path not in handlers:
-                self.reply(404, {"error": "Not found"})
-                return
-            self.reply(200, handlers[self.path](payload))
+            self.reply(200, handler(payload))
         except (ValueError, TypeError, KeyError):
             self.reply(400, {"error": "Некорректный запрос; исходная запись сохранена"})
         except Exception:
             self.reply(503, {"error": "Подключение не настроено или временно недоступно"})
 
+class TelegramHandler(Handler):
+    telegram_only = True
+
 def main():
     if len(required("TRAIL_SERVICE_TOKEN")) < 24:
         raise RuntimeError("TRAIL_SERVICE_TOKEN must contain at least 24 characters")
     host, port = os.environ.get("TRAIL_HOST", "127.0.0.1"), int(os.environ.get("TRAIL_PORT", "8787"))
+    mode = os.environ.get("TRAIL_SERVICE_MODE", "full")
+    if mode not in ("full", "telegram"):
+        raise RuntimeError("TRAIL_SERVICE_MODE must be full or telegram")
+    handler = TelegramHandler if mode == "telegram" else Handler
     print("THE.TRAIL private service ready; bind it behind HTTPS before connecting the app.")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    ThreadingHTTPServer((host, port), handler).serve_forever()
 
 if __name__ == "__main__":
     main()

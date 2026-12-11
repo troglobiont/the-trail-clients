@@ -107,7 +107,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
         const h=hours.value.trim(),m=minutes.value.trim();
         if(kind.value==='work'&&(!/^\d{1,2}$/.test(h)||!/^\d{1,2}$/.test(m)||Number(m)>59))throw Error('Укажи часы и минуты');
         if(kind.value==='payout'&&(!validDate(period.value+'-01')||period.value>period.max))throw Error('Укажи месяц выплаты');
-        return commit(s=>saveTeamEntry(s,member.id,{...(entry?{id:entry.id}:{}),kind:kind.value,day:date.value,
+        return commit(s=>saveTeamEntry(s,member.id,{...(entry&&{id:entry.id,expectedUpdatedAt:entry.updatedAt}),kind:kind.value,day:date.value,
           minutes:kind.value==='work'?Number(h)*60+Number(m):null,amount:amount.value.trim()?amountMinor(amount.value):null,
           currency:currency.value,note:note.value,...(kind.value==='payout'&&{payoutPeriod:period.value})}));
       };
@@ -133,6 +133,16 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       return ()=>commit(s=>recordTeamPayout(s,member.id,{period,day:day.value,note:note.value,
         ...(mode.value==='month'?{expected:due}:{amount:amountMinor(amount.value),currency:currency.value})}));
     },{saveLabel:'Записать выплату'});
+  }
+  function editPayouts(member,period,entries){
+    if(entries.length===1)return editEntry(member,entries[0]);
+    modal('Выплаты за '+monthCaption(period),form=>{
+      for(const entry of entries){
+        form.append(append(button('',()=>editEntry(member,entry),'team-entry'),
+          append(el('div',null,'row between'),el('strong',money(entry.amount,entry.currency)),text(formatDate(entry.day))),
+          entry.note&&text(entry.note)));
+      }
+    },{saveLabel:null,cancelLabel:'Назад'});
   }
   function editRate(member){
     modal('Ставка за групповую',form=>{
@@ -170,8 +180,15 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
         totals.append(block);
       }
     }
-    if(manage)totals.append(row(button('Выплатить',()=>payout(member,period),'primary'),
-      button('+ Работа или расход',()=>editEntry(member),'subtle')));
+    if(manage){
+      const payouts=entries.filter(entry=>entry.kind==='payout');
+      const paid=payouts.length>0&&Object.keys(due).length===0;
+      const pay=paid?el('span','Выплачено','team-payout-settled'):button('Выплатить',()=>payout(member,period),'primary');
+      const work=button('+ Работа или расход',()=>editEntry(member),'subtle');
+      if(payouts.length)totals.append(append(el('div',null,'row between'),pay,
+        button('Изменить',()=>editPayouts(member,period,payouts),'subtle')),row(work));
+      else totals.append(row(pay,work));
+    }
     return totals;
   }
   function groupRows(entries){

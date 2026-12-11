@@ -75,6 +75,8 @@ export function saveTeamEntry(state,memberId,values){
   const member=memberFor(state,memberId),admin=member.teamAdmin||{notes:'',entries:{}};
   const old=values.id&&key(values.id)&&Object.hasOwn(admin.entries,values.id)?admin.entries[values.id]:null;
   if(values.id&&!old)throw Error('Запись не найдена');
+  if(values.expectedUpdatedAt!==undefined&&old?.updatedAt!==values.expectedUpdatedAt)
+    throw Error('Запись уже изменилась. Открой её заново');
   const payoutPeriod=values.payoutPeriod??old?.payoutPeriod;
   const next={id:old?.id||id('team-entry'),kind:values.kind,day:values.day,note:String(values.note||'').trim(),
     minutes:values.kind==='work'?values.minutes:null,amount:values.amount??null,
