@@ -80,8 +80,11 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       ...links(lead,'Ведущий тренер'),...links(extra,'Дополнительный тренер'),
       !lead.length&&!extra.length&&text('Список пока пуст.')
     ]);
+    assigned.classList.add('coach-access-assigned');
+    const scope=COACH_CLIENT_ACCESS[member.teamAdmin?.clientAccess??'all'];
     return sectionWithAction('Доступ к клиентам','team-access-'+member.id,[
-      text(COACH_CLIENT_ACCESS[member.teamAdmin?.clientAccess??'all']),assigned
+      append(el('div',null,'coach-access-body stack'),
+        append(el('div',null,'coach-access-scope'),text('Кого видит тренер'),el('strong',scope)),assigned)
     ],()=>editCoachAccess(member,eligible,extra),'доступ','Изменить');
   }
   function editCoachAccess(member,eligible,extra){
@@ -107,9 +110,10 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       });
       access.element.addEventListener('change',draw);
       draw();
-      append(form,access.field,el('h3','Дополнительные назначения'),
-        text('При дополнительном назначении у клиента сохраняется ведущий тренер.'),
-        eligible.length&&picker.field,assigned,hint);
+      append(form,append(el('div',null,'coach-access-body stack'),access.field,
+        append(el('div',null,'coach-access-assignments stack'),el('h3','Дополнительные назначения'),
+          text('При дополнительном назначении у клиента сохраняется ведущий тренер.'),
+          eligible.length&&picker.field,assigned,hint)));
       return ()=>commit(s=>{
         if(ui.role!=='superadmin')throw Error('Настройки меняет суперадмин');
         saveCoachClientAccess(s,member.id,access.value,[...chosen]);
