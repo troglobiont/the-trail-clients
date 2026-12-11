@@ -1,7 +1,7 @@
 import {teamMembers,teamRole,teamParticipation,teamEntries,teamEntryPeriod,teamSummary,teamMonthPayoutDue,recordTeamPayout,saveTeamEntry,saveTeamNotes,saveTeamVisibility,saveTeamGroupRate,saveTeamProfile,saveCoachClientAccess,sharesTeamProfile,COACH_CLIENT_ACCESS,TEAM_ENTRY_KINDS,TEAM_PARTICIPATION} from './team.js';
 import {amountMinor,money,CURRENCIES} from './accounting.js';
 import {addDays,localDate,validDate} from './model-utils.js';
-import {coachContact,hasFinance,isOwnerPerson} from './role-preview.js';
+import {assignedCoach,coachContact,hasFinance,isOwnerPerson,OWNER_COACH,previewAthletes} from './role-preview.js';
 import {GROUP_RATE} from './coach-accounting.js';
 import {inlineSelect} from './inline-select.js';
 import {saveTaskCategory,taskCategories} from './task-category.js';
@@ -12,12 +12,12 @@ const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'nume
 export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,openTraining,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
-  function sectionWithAdd(title,key,children,add,objectName){
+  function sectionWithAction(title,key,children,onAction,objectName,label='+ Добавить'){
     const fold=section(title,key,children);
-    if(!add)return fold;
-    const action=button('+ Добавить',add,'subtle admin-add-action');
-    action.setAttribute('aria-label','+ Добавить '+objectName);
-    return append(el('div',null,'admin-section-with-add'),fold,action);
+    if(!onAction)return fold;
+    const action=button(label,onAction,'subtle admin-section-action');
+    action.setAttribute('aria-label',label+' '+objectName);
+    return append(el('div',null,'admin-section-with-action'),fold,action);
   }
   function editTaskCategory(previous=null){
     modal(previous?'Изменить тип задачи':'Добавить тип задачи',form=>{
@@ -41,14 +41,14 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
         canManageTeam&&el('span','›','team-chevron')));
     }
     if(!members.length)list.append(text('Команда пока не добавлена.'));
-    const team=sectionWithAdd('Команда','admin-team',[list],canManageTeam&&addCoach,'тренера');
-    const partners=sectionWithAdd('Партнёры','admin-partners',[
+    const team=sectionWithAction('Команда','admin-team',[list],canManageTeam&&addCoach,'тренера');
+    const partners=sectionWithAction('Партнёры','admin-partners',[
       pausedBenefits?text('Партнёрские преимущества на паузе.'):partnersUI.page({embedded:true,readOnly:athlete})
     ],!athlete&&!pausedBenefits&&ui.role!=='coach'&&partnersUI.add,'партнёра');
     const tariffs=hasFinance(ui.role)&&section('Тарифы','admin-tariffs',[tariffsPanel()]);
-    const venues=(canManageTeam||ui.role==='coach')&&sectionWithAdd('Места тренировок','admin-training-venues',
+    const venues=(canManageTeam||ui.role==='coach')&&sectionWithAction('Места тренировок','admin-training-venues',
       [venuesUI.panel()],canManageTeam&&venuesUI.add,'место');
-    const types=canManageTeam&&sectionWithAdd('Типы задач','admin-task-types',[
+    const types=canManageTeam&&sectionWithAction('Типы задач','admin-task-types',[
       ...Object.entries(taskCategories(state())).map(([key,name])=>append(el('div',null,'row between'),
         el('span',name),button('Изменить',()=>editTaskCategory({key,name}),'subtle')))
     ],()=>editTaskCategory(),'тип задачи');
@@ -67,21 +67,67 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       return ()=>commit(s=>saveTeamProfile(s,member.id,{participation:participation.value,specialty:specialty.value}));
     });
   }
-  function editCoachAccess(member){
+  function coachAccessPanel(member){
+    const current=state(),coachId=isOwnerPerson(member)?OWNER_COACH:member.id;
+    const people=previewAthletes(current);
+    const lead=people.filter(client=>assignedCoach(current,client)===coachId);
+    const leadIds=new Set(lead.map(client=>client.id));
+    const eligible=people.filter(client=>!leadIds.has(client.id));
+    const extra=eligible.filter(client=>member.teamAdmin?.assignedClientIds?.includes(client.id));
+    const links=(clients,role)=>clients.map(client=>append(button('',()=>openClient(client.id),'team-tile'),
+      el('strong',client.name),text(role)));
+    const assigned=section('Назначенные клиенты · '+(lead.length+extra.length),'team-assigned-'+member.id,[
+      ...links(lead,'Ведущий тренер'),...links(extra,'Дополнительный тренер'),
+      !lead.length&&!extra.length&&text('Список пока пуст.')
+    ]);
+    return sectionWithAction('Доступ к клиентам','team-access-'+member.id,[
+      text(COACH_CLIENT_ACCESS[member.teamAdmin?.clientAccess??'all']),assigned
+    ],()=>editCoachAccess(member,eligible,extra),'доступ','Изменить');
+  }
+  function editCoachAccess(member,eligible,extra){
     modal('Доступ к клиентам',form=>{
       const access=inlineSelect(form.ownerDocument,Object.entries(COACH_CLIENT_ACCESS),member.teamAdmin?.clientAccess??'all','Кого видит тренер');
-      form.append(access.field);
+      const chosen=new Set(extra.map(client=>client.id));
+      const picker=inlineSelect(form.ownerDocument,[['','Выбери клиента'],...eligible.map(client=>[client.id,client.name])],
+        '','Добавить клиента',{search:'Фамилия или имя'});
+      const assigned=el('div',null,'stack'),hint=text('');
+      const draw=()=>{
+        assigned.replaceChildren(...eligible.filter(client=>chosen.has(client.id)).map(client=>{
+          const remove=button('Убрать',()=>{chosen.delete(client.id);draw();},'subtle');
+          remove.setAttribute('aria-label','Убрать '+client.name);
+          return append(el('div',null,'row between'),el('span',client.name),remove);
+        }));
+        hint.textContent=access.value==='group'&&chosen.size
+          ?'Чтобы тренер видел этих клиентов вместе с группой, выбери «Групповые и назначенные ему».':'';
+        hint.hidden=!hint.textContent;
+      };
+      picker.element.addEventListener('change',()=>{
+        if(!picker.value)return;
+        chosen.add(picker.value);picker.set('');draw();
+      });
+      access.element.addEventListener('change',draw);
+      draw();
+      append(form,access.field,el('h3','Дополнительные назначения'),
+        text('При дополнительном назначении у клиента сохраняется ведущий тренер.'),
+        eligible.length&&picker.field,assigned,hint);
       return ()=>commit(s=>{
         if(ui.role!=='superadmin')throw Error('Настройки меняет суперадмин');
-        saveCoachClientAccess(s,member.id,access.value);
+        saveCoachClientAccess(s,member.id,access.value,[...chosen]);
       });
     });
   }
-  function editNotes(member){
-    modal('Заметки · '+member.name,form=>{
+  const agreementsPrompt='Например, ведёт вечерние группы, отмечает посещаемость и подменяет по согласованию.';
+  function editAgreements(member,trainer){
+    modal('Договорённости · '+member.name,form=>{
+      const rate=input('text',String((member.teamAdmin?.groupRate??GROUP_RATE)/100));rate.inputMode='decimal';
       const notes=el('textarea');notes.rows=5;notes.maxLength=2000;notes.value=member.teamAdmin?.notes||'';
-      append(form,field('Зона ответственности и договорённости',notes));
-      return ()=>commit(s=>saveTeamNotes(s,member.id,notes.value));
+      notes.placeholder=agreementsPrompt;
+      append(form,trainer&&field('Ставка за групповую, RSD',rate),field('Зона ответственности и условия',notes),
+        trainer&&text('Новая ставка применяется к следующим отметкам о проведении.'));
+      return ()=>commit(s=>{
+        if(trainer)saveTeamGroupRate(s,member.id,amountMinor(rate.value));
+        saveTeamNotes(s,member.id,notes.value);
+      });
     });
   }
   function editEntry(member,entry=null){
@@ -153,13 +199,6 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
           entry.note&&text(entry.note)));
       }
     },{saveLabel:null,cancelLabel:'Назад'});
-  }
-  function editRate(member){
-    modal('Ставка за групповую',form=>{
-      const rate=input('text',String((member.teamAdmin?.groupRate??GROUP_RATE)/100));rate.inputMode='decimal';
-      append(form,field('Ставка, RSD за тренировку',rate),text('Новая ставка применяется к следующим отметкам о проведении.'));
-      return ()=>commit(s=>saveTeamGroupRate(s,member.id,amountMinor(rate.value)));
-    });
   }
   function monthTotals(member,period,entries,manage=false){
     const summary=teamSummary(state(),member.id,period);
@@ -268,19 +307,15 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       item.setAttribute('aria-label',[entry.group?'Групповая тренировка':TEAM_ENTRY_KINDS[entry.kind],formatDate(entry.day),entry.note,entry.source].filter(Boolean).join(' · '));
       history.append(item);
     }
-    const agreements=section('Договорённости','team-notes-'+member.id,[
-      trainer&&row(text('Ставка за групповую · '+money(member.teamAdmin?.groupRate??GROUP_RATE,'RSD')),
-        button('Изменить ставку',()=>editRate(member),'subtle')),
-      text(member.teamAdmin?.notes||'Договорённости пока не записаны.'),
-      button('Изменить договорённости',()=>editNotes(member),'subtle')
-    ]);
+    const agreements=sectionWithAction('Договорённости','team-notes-'+member.id,[
+      trainer&&row(text('Ставка за групповую'),el('strong',money(member.teamAdmin?.groupRate??GROUP_RATE,'RSD'))),
+      el('h3','Зона ответственности и условия'),
+      member.teamAdmin?.notes?el('div',member.teamAdmin.notes,'feature-copy'):text(agreementsPrompt)
+    ],()=>editAgreements(member,trainer),'договорённости','Изменить');
     return append(el('div',null,'stack-lg team-card'),button('← Админ',adminBack,'back subtle'),
       append(el('div',null,'page-title'),el('h1',member.name),el('span',teamRole(member),'chip')),
       picker,monthTotals(member,month,entries,true),
-      profile,trainer&&section('Доступ к клиентам','team-access-'+member.id,[
-        row(text(COACH_CLIENT_ACCESS[member.teamAdmin?.clientAccess??'all']),
-          button('Изменить доступ',()=>editCoachAccess(member),'subtle'))
-      ]),agreements,section('История','team-history-'+member.id,[history]));
+      profile,trainer&&coachAccessPanel(member),agreements,section('История','team-history-'+member.id,[history]));
   }
   return {page,card,myAccount};
 }

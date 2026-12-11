@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteQuestions,createClient,createTask,emptyState,exportState,parseImport,shareTaskWithAthlete} from '../src/core.js';
-import {assignedCoach,coachClientVisible,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible} from '../src/role-preview.js';
+import {assignedCoach,coachClientVisible,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService} from '../src/accounting.js';
 import {saveCoachClientAccess} from '../src/team.js';
 
@@ -24,6 +24,32 @@ test('group-only coach sees athletes with an active group service and excludes p
   assert.equal(coachClientVisible(saved,saved.clients[athlete.id],context,'2026-12-11'),true);
   assert.equal(coachClientVisible(saved,saved.clients[outside.id],context,'2026-12-11'),false);
   assert.equal(coachClientVisible(saved,saved.clients[outside.id],{role:'superadmin'},'2026-12-11'),true);
+});
+
+test('a coach can combine group access with additional clients without reassigning the lead coach',()=>{
+  const {state,coach,athlete}=fixture();
+  const group=createClient(state,{name:'Клиент группы'});
+  const extra=createClient(state,{name:'Персональный с дополнительным тренером'});
+  const other=createClient(state,{name:'Другой персональный'});
+  const context={role:'coach',coachId:coach.id};
+  saveService(state,{clientId:group.id,kind:'belgrade',block:'belgrade',startsOn:'2026-11-01',
+    endsOn:null,currency:'RSD',rate:800000,day:1,reminder:true,place:null});
+  saveCoachClientAccess(state,coach.id,'groupAndAssigned',[extra.id]);
+  const saved=parseImport(exportState(state));
+  const visible=client=>coachClientVisible(saved,saved.clients[client.id],context,'2026-12-11');
+  assert.equal(visible(group),true);
+  assert.equal(visible(extra),true);
+  assert.equal(visible(athlete),true);
+  assert.equal(visible(other),false);
+  assert.equal(assignedCoach(saved,saved.clients[extra.id]),OWNER_COACH);
+  assert.equal(previewTrainingVisible(saved,saved.clients[extra.id],context),true);
+  saveCoachClientAccess(saved,coach.id,'assigned');
+  assert.equal(visible(group),false);
+  assert.equal(visible(extra),true);
+  assert.throws(()=>saveCoachClientAccess(saved,coach.id,'assigned',[extra.id,extra.id]),/Список клиентов/u);
+  saveCoachClientAccess(saved,coach.id,'assigned',[]);
+  assert.equal(visible(extra),false);
+  assert.equal(visible(athlete),true);
 });
 
 test('role routes do not open hidden pages or another athlete card',()=>{

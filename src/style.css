@@ -487,11 +487,11 @@ button.athlete-row{position:relative;padding-inline-end:15px;color:var(--text);f
 .team-entry{display:grid;gap:8px;text-align:left;width:100%;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-weight:400}
 .team-payout-settled{display:inline-flex;align-items:center;min-height:44px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;color:var(--muted);font-size:14px}
 .team-currency+.team-currency{padding-top:12px;border-top:1px solid var(--line)}
-.admin-page>.fold>.fold-body>.stack-lg,.admin-section-with-add>.fold>.fold-body>.stack-lg{gap:12px}
-.admin-section-with-add{position:relative;min-width:0}
-.admin-section-with-add>.fold[open]>summary{padding-inline-end:105px;white-space:nowrap}
-.admin-add-action{position:absolute;inset-block-start:3px;inset-inline-end:0;white-space:nowrap}
-.admin-section-with-add>.fold:not([open])+.admin-add-action{display:none}
+.admin-page>.fold>.fold-body>.stack-lg,.admin-section-with-action>.fold>.fold-body>.stack-lg{gap:12px}
+.admin-section-with-action{position:relative;min-width:0}
+.admin-section-with-action>.fold[open]>summary{padding-inline-end:105px;white-space:nowrap}
+.admin-section-action{position:absolute;inset-block-start:3px;inset-inline-end:0;white-space:nowrap}
+.admin-section-with-action>.fold:not([open])+.admin-section-action{display:none}
 .gear-link{position:relative;display:grid;place-items:center;flex:none;min-width:44px;min-height:44px;border-radius:12px;color:var(--ink);text-decoration:none;font-size:25px}
 .gear-link:hover,.sync-indicator:hover{background:var(--soft)}
 .gear-link[aria-current=page]{background:var(--soft)}

@@ -242,7 +242,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     if(event.kind==='group')return previewGroupScheduleVisible(event,state(),context);
     if(context.role==='coach'){
       const access=coachContact(state(),context.coachId)?.teamAdmin?.clientAccess;
-      if(access==='group'||access==='assigned'&&!coachClientVisible(state(),client,context))return false;
+      if(access==='group'||['assigned','groupAndAssigned'].includes(access)&&!coachClientVisible(state(),client,context))return false;
     }
     return previewScheduleVisible(event,client,Object.values(state().tasks).find(task=>task.calendarEvent?.id===event.id),context);
   }
