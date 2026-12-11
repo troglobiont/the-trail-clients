@@ -147,7 +147,7 @@ const coachAccountingUI=createCoachAccountingUI({state,
   el,append,text,button,row,field,input,select,modal,commit,message,formatDate,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'})});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
-  tariffsPanel:accountingUI.tariffsPanel,venuesPanel:trainingVenuesUI.panel,addCoach:()=>editClient(null,'Тренер')});
+  tariffsPanel:accountingUI.tariffsPanel,venuesUI:trainingVenuesUI,addCoach:()=>editClient(null,'Тренер')});
 const logUI=createSportLogUI({el,append,button,row,text,section,modal,commit,input,select,field,navigate,formatDate,garminData});
 const athleteUI=createAthleteUI({ui,el,append,button,text,section,navigate,logUI,garminData,modal,input,select,field,commit,
   zoneTask:(clientId,id)=>{const task=state().tasks[id];return task?.clientId===clientId&&task.phase!=='done'&&visibleTask(task)?task:null;},
@@ -1075,21 +1075,22 @@ function renderTodo(filter='all',{scheduleToday=false}={}){
   };
   const ordinaryTasks=[...tasks.filter(task=>!task.pauseContact),...telegram,...partnerEntries];
   const contactToday=ordinaryTasks.filter(task=>task.category==='contact'&&task.due===today);
-  const groups=[
-    groupEntries('birthdays-today','ДР сегодня',birthdaysToday),
+  const todayGroups=[
     groupEntries('payments-today','Оплата сегодня',dueToday),
+    groupEntries('birthdays-today','ДР сегодня',birthdaysToday),
     groupEntries('returns-today','Возврат сегодня',returnsToday),
-    groupEntries('contact-today','Связаться сегодня',contactToday),
-    ...Object.entries(categories).map(([key,label])=>groupEntries(key,label,
-      ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today))))
+    groupEntries('contact-today','Связаться сегодня',contactToday)
   ].filter(Boolean);
-  if(!athlete&&period!==-1)page.append(calendarUI.todayNotice(()=>navigate(CALENDAR_TODAY_ROUTE)));
-  if(!athlete)page.append(calendarUI.reviewNotice(()=>{
+  const groups=Object.entries(categories).map(([key,label])=>groupEntries(key,label,
+    ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today)))).filter(Boolean);
+  const workouts=!athlete&&period!==-1&&calendarUI.todayNotice(()=>navigate(CALENDAR_TODAY_ROUTE));
+  const review=!athlete&&calendarUI.reviewNotice(()=>{
     ui.scheduleKind=null;
     ui.open.add(CALENDAR_REVIEW_SECTION);
     navigate(scheduleRoute);
-  }));
-  page.append(groups.length?append(el('div',null,'stack'),...groups):text(period===null?'Открытых задач в этом разделе нет.':
+  });
+  page.append(append(el('div',null,'stack'),workouts,...todayGroups,review,...groups));
+  if(!todayGroups.length&&!groups.length)page.append(text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
   return page;
 }

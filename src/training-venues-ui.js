@@ -36,7 +36,7 @@ export function createTrainingVenuesUI({state,el,append,button,row,field,input,t
   }
   function panel() {
     const venues=sorted();
-    return append(el('div',null,'stack'),canManage()&&button('+ Добавить место',()=>edit(),'subtle'),
+    return append(el('div',null,'stack'),
       ...venues.map(venue=>append(el('div',null,'panel stack'),
         append(el('div',null,'row between'),el('strong',venue.name),text(VENUE_KINDS[venue.kind])),
         row(mapsAnchor(el,venue.mapUrl),canManage()&&button('Изменить',()=>edit(venue),'subtle')))),
@@ -125,6 +125,6 @@ export function createTrainingVenuesUI({state,el,append,button,row,field,input,t
       return location;
     }};
   }
-  return {panel,picker,attendancePanel,link:location=>mapsAnchor(el,venueForLocation(state(),location)?.mapUrl),
+  return {panel,picker,attendancePanel,add:()=>edit(),link:location=>mapsAnchor(el,venueForLocation(state(),location)?.mapUrl),
     mapUrl:location=>venueForLocation(state(),location)?.mapUrl};
 }

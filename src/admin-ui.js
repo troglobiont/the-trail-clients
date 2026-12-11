@@ -9,9 +9,20 @@ import {saveTaskCategory,taskCategories} from './task-category.js';
 const duration=minutes=>[Math.floor(minutes/60)?Math.floor(minutes/60)+' ч':'',minutes%60?minutes%60+' мин':''].filter(Boolean).join(' ')||'0 ч';
 const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'numeric',timeZone:'UTC'})
   .format(new Date(period+'-01T12:00:00Z')).replace(/\s*г\.$/u,'');
-export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesPanel}){
+export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
+  function sectionWithAdd(title,key,children,add,objectName){
+    const fold=section(title,key,children);
+    if(!add)return fold;
+    const action=button('+ Добавить',()=>{
+      ui.open.add(key);
+      fold.open=true;
+      return add();
+    },'subtle admin-add-action');
+    action.setAttribute('aria-label','+ Добавить '+objectName);
+    return append(el('div',null,'admin-section-with-add'),fold,action);
+  }
   function editTaskCategory(previous=null){
     modal(previous?'Изменить тип задачи':'Добавить тип задачи',form=>{
       const name=input('text',previous?.name??'');name.maxLength=60;name.required=true;
@@ -34,15 +45,17 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
         canManageTeam&&el('span','›','team-chevron')));
     }
     if(!members.length)list.append(text('Команда пока не добавлена.'));
-    const team=section('Команда','admin-team',[canManageTeam&&row(button('+ Добавить тренера',addCoach,'subtle')),list]);
-    const partners=section('Партнёры','admin-partners',[pausedBenefits?text('Партнёрские преимущества на паузе.'):partnersUI.page({embedded:true,readOnly:athlete})]);
+    const team=sectionWithAdd('Команда','admin-team',[list],canManageTeam&&addCoach,'тренера');
+    const partners=sectionWithAdd('Партнёры','admin-partners',[
+      pausedBenefits?text('Партнёрские преимущества на паузе.'):partnersUI.page({embedded:true,readOnly:athlete})
+    ],!athlete&&!pausedBenefits&&partnersUI.add,'партнёра');
     const tariffs=hasFinance(ui.role)&&section('Тарифы','admin-tariffs',[tariffsPanel()]);
-    const venues=(canManageTeam||ui.role==='coach')&&section('Места тренировок','admin-training-venues',[venuesPanel()]);
-    const types=canManageTeam&&section('Типы задач','admin-task-types',[
+    const venues=(canManageTeam||ui.role==='coach')&&sectionWithAdd('Места тренировок','admin-training-venues',
+      [venuesUI.panel()],canManageTeam&&venuesUI.add,'место');
+    const types=canManageTeam&&sectionWithAdd('Типы задач','admin-task-types',[
       ...Object.entries(taskCategories(state())).map(([key,name])=>append(el('div',null,'row between'),
-        el('span',name),button('Изменить',()=>editTaskCategory({key,name}),'subtle'))),
-      button('+ Добавить тип',()=>editTaskCategory(),'subtle')
-    ]);
+        el('span',name),button('Изменить',()=>editTaskCategory({key,name}),'subtle')))
+    ],()=>editTaskCategory(),'тип задачи');
     return append(el('div',null,'stack-lg admin-page'),el('h1',athlete?'Ещё':'Админ'),
       canManageTeam&&row(button('Старты',()=>navigate('#admin/races'),'subtle')),
       ui.role==='coach'&&row(button('Мой учёт',()=>navigate('#admin/my-account'),'subtle')),partners,team,tariffs,venues,types,

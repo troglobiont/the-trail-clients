@@ -102,12 +102,12 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const preview=el('span',null,'athlete-pulse-preview');
     for(const [metric,label] of summaryMetrics){
       const {value,sleepMinimum}=athletePulseReading(c,metric,context);
+      const reading=value!=null?number(value):sleepMinimum!=null?'≈ '+number(sleepMinimum):'—';
       const labelAndValue=label+' · '+(value!=null?metricValue(metric,value):sleepMinimum!=null?'ночной минимум '+metricValue(metric,sleepMinimum):'нет данных');
-      const item=append(button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),
-        el('strong',value!=null?number(value):sleepMinimum!=null?'≈ '+number(sleepMinimum):'—'));
+      const item=append(button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),el('strong',reading));
       item.setAttribute('aria-label',labelAndValue);
       metrics.append(item);
-      preview.append(append(el('span'),el('span',label),el('strong',value!=null?number(value):'—')));
+      preview.append(append(el('span'),el('span',label),el('strong',reading)));
     }
     out.append(append(el('section',null,'athlete-pulse-summary'),
       append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics));

@@ -157,7 +157,7 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
           badge&&el('span',badge,'partner-tile-benefit')),arrow);
       list.append(tile);
     }
-    return append(page,(!embedded||!readOnly)&&append(el('div',null,'page-title'),!embedded&&el('h1','Партнёры'),
+    return append(page,!embedded&&append(el('div',null,'page-title'),el('h1','Партнёры'),
       !readOnly&&button('+ Добавить',()=>editPartner(),'subtle')),partners.length?list:text('Партнёров пока нет.'));
   }
 
@@ -242,5 +242,5 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
     if(taskId)queueMicrotask(()=>{const task=page.querySelector('[id="'+taskId+'"]');task?.scrollIntoView({block:'center'});task?.focus({preventScroll:true});});
     return page;
   }
-  return {page,card};
+  return {page,card,add:()=>editPartner()};
 }
