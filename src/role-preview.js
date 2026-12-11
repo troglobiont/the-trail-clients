@@ -1,6 +1,8 @@
 import {normalizeSearch} from './core.js';
 import {sharesTeamProfile} from './team.js';
 import {groupStaffing} from './coach-accounting.js';
+import {activeService,clientServices} from './accounting.js';
+import {localDate} from './model-utils.js';
 
 export const ROLES={superadmin:'Суперадмин',coach:'Тренер',accountant:'Бухгалтер',athlete:'Спортсмен'};
 export const OWNER_COACH='owner-coach';
@@ -34,6 +36,16 @@ export function assignedCoach(state,client){
 
 export function coachContact(state,id){
   return id===OWNER_COACH?Object.values(state.clients).find(client=>!client.mergedInto&&isOwnerPerson(client)):state.clients[id];
+}
+
+export function coachClientVisible(state,client,{role,coachId=OWNER_COACH},day=localDate()){
+  if(role!=='coach'||client?.role==='Тренер')return true;
+  if(!available(client))return false;
+  const access=coachContact(state,coachId)?.teamAdmin?.clientAccess;
+  if(access==='assigned')return assignedCoach(state,client)===coachId;
+  if(access==='group')return client.status==='Активный'&&clientServices(state,client.id)
+    .some(service=>service.kind==='belgrade'&&!service.oneOff&&activeService(service,day));
+  return true;
 }
 
 export const isPaymentText=value=>/(?:^|[^\p{L}])(?:оплат\p{L}*|плат[её]ж\p{L}*|долг(?:а|у|и|ом)?|задолженн\p{L}*|дебитор\p{L}*|аванс\p{L}*)(?![\p{L}])/iu.test(value||'');
@@ -79,11 +91,11 @@ export function previewGroupScheduleVisible(event,state,{role,coachId=OWNER_COAC
 export function previewTrainingVisible(state,client,{role,athleteId,coachId=OWNER_COACH}){
   if(!available(client))return false;
   return role==='superadmin'||role==='athlete'&&client.id===athleteId&&!athleteBenefitsPaused(client)
-    ||role==='coach'&&assignedCoach(state,client)===coachId;
+    ||role==='coach'&&coachClientVisible(state,client,{role,coachId})&&assignedCoach(state,client)===coachId;
 }
 
 export function sportProfilesVisible(state,client,{role,coachId=OWNER_COACH}){
-  return available(client)&&(role==='superadmin'||role==='coach'&&assignedCoach(state,client)===coachId);
+  return available(client)&&(role==='superadmin'||role==='coach'&&coachClientVisible(state,client,{role,coachId})&&assignedCoach(state,client)===coachId);
 }
 
 export function previewRoute(hash,{role,athleteId}){

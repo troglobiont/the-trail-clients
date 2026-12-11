@@ -4,6 +4,7 @@ import {countsGroupAccrual,groupRecords} from './coach-accounting.js';
 
 export const TEAM_ENTRY_KINDS={work:'Работа',accrual:'Начисление',payout:'Выплата',expense:'Расход'};
 export const TEAM_PARTICIPATION={regular:'Постоянный',guest:'Приглашённый'};
+export const COACH_CLIENT_ACCESS={all:'Все клиенты',group:'Только групповые',assigned:'Только назначенные ему'};
 const key=value=>typeof value==='string'&&/^[-a-zA-Z0-9_]{1,180}$/.test(value)&&!['__proto__','constructor','prototype'].includes(value);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const money=value=>Number.isSafeInteger(value)&&value>0&&value<=1e11;
@@ -40,6 +41,7 @@ export function validateTeam(state){
     if(!object(admin)||!note(admin.notes)||!object(admin.entries)||Object.keys(admin.entries).length>10000
       ||admin.role!==undefined&&admin.role!=='Тренер'||admin.visible!==undefined&&typeof admin.visible!=='boolean'
       ||admin.participation!==undefined&&!Object.hasOwn(TEAM_PARTICIPATION,admin.participation)
+      ||admin.clientAccess!==undefined&&!Object.hasOwn(COACH_CLIENT_ACCESS,admin.clientAccess)
       ||admin.specialty!==undefined&&(typeof admin.specialty!=='string'||admin.specialty.length>120||!admin.specialty.trim())
       ||admin.groupRate!==undefined&&!money(admin.groupRate))
       throw Error('Некорректные данные команды');
@@ -55,6 +57,11 @@ export function saveTeamProfile(state,memberId,{participation,specialty}){
   if(trimmed)admin.specialty=trimmed;
   else delete admin.specialty;
   member.teamAdmin=admin;
+}
+export function saveCoachClientAccess(state,memberId,access){
+  const member=memberFor(state,memberId);
+  if(teamRole(member)!=='Тренер'||!Object.hasOwn(COACH_CLIENT_ACCESS,access))throw Error('Выбери доступ тренера');
+  member.teamAdmin={notes:'',entries:{},...member.teamAdmin,clientAccess:access};
 }
 export function saveTeamVisibility(state,memberId,visible){
   const member=memberFor(state,memberId);

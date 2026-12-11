@@ -1,4 +1,4 @@
-import {teamMembers,teamRole,teamParticipation,teamEntries,teamEntryPeriod,teamSummary,teamMonthPayoutDue,recordTeamPayout,saveTeamEntry,saveTeamNotes,saveTeamVisibility,saveTeamGroupRate,saveTeamProfile,sharesTeamProfile,TEAM_ENTRY_KINDS,TEAM_PARTICIPATION} from './team.js';
+import {teamMembers,teamRole,teamParticipation,teamEntries,teamEntryPeriod,teamSummary,teamMonthPayoutDue,recordTeamPayout,saveTeamEntry,saveTeamNotes,saveTeamVisibility,saveTeamGroupRate,saveTeamProfile,saveCoachClientAccess,sharesTeamProfile,COACH_CLIENT_ACCESS,TEAM_ENTRY_KINDS,TEAM_PARTICIPATION} from './team.js';
 import {amountMinor,money,CURRENCIES} from './accounting.js';
 import {addDays,localDate,validDate} from './model-utils.js';
 import {coachContact,hasFinance,isOwnerPerson} from './role-preview.js';
@@ -9,7 +9,7 @@ import {saveTaskCategory,taskCategories} from './task-category.js';
 const duration=minutes=>[Math.floor(minutes/60)?Math.floor(minutes/60)+' ч':'',minutes%60?minutes%60+' мин':''].filter(Boolean).join(' ')||'0 ч';
 const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'numeric',timeZone:'UTC'})
   .format(new Date(period+'-01T12:00:00Z')).replace(/\s*г\.$/u,'');
-export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI}){
+export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,openTraining,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
   function sectionWithAdd(title,key,children,add,objectName){
@@ -44,7 +44,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     const team=sectionWithAdd('Команда','admin-team',[list],canManageTeam&&addCoach,'тренера');
     const partners=sectionWithAdd('Партнёры','admin-partners',[
       pausedBenefits?text('Партнёрские преимущества на паузе.'):partnersUI.page({embedded:true,readOnly:athlete})
-    ],!athlete&&!pausedBenefits&&partnersUI.add,'партнёра');
+    ],!athlete&&!pausedBenefits&&ui.role!=='coach'&&partnersUI.add,'партнёра');
     const tariffs=hasFinance(ui.role)&&section('Тарифы','admin-tariffs',[tariffsPanel()]);
     const venues=(canManageTeam||ui.role==='coach')&&sectionWithAdd('Места тренировок','admin-training-venues',
       [venuesUI.panel()],canManageTeam&&venuesUI.add,'место');
@@ -65,6 +65,16 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       const specialty=input('text',member.teamAdmin?.specialty||'','Например, бег или ОФП');specialty.maxLength=120;
       append(form,participation.field,field('Специализация',specialty),text('В обычном списке назначения доступны постоянные тренеры.'));
       return ()=>commit(s=>saveTeamProfile(s,member.id,{participation:participation.value,specialty:specialty.value}));
+    });
+  }
+  function editCoachAccess(member){
+    modal('Доступ к клиентам',form=>{
+      const access=inlineSelect(form.ownerDocument,Object.entries(COACH_CLIENT_ACCESS),member.teamAdmin?.clientAccess??'all','Кого видит тренер');
+      form.append(access.field);
+      return ()=>commit(s=>{
+        if(ui.role!=='superadmin')throw Error('Настройки меняет суперадмин');
+        saveCoachClientAccess(s,member.id,access.value);
+      });
     });
   }
   function editNotes(member){
@@ -194,7 +204,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
   function groupRows(entries){
     const list=el('div',null,'stack');
     for(const entry of entries){
-      list.append(append(el('div',null,'row between'),text([formatDate(entry.day),entry.note,entry.source].filter(Boolean).join(' · ')),
+      list.append(append(button('',()=>openTraining(entry),'team-entry'),text([formatDate(entry.day),entry.note,entry.source].filter(Boolean).join(' · ')),
         el('strong',money(entry.amount,entry.currency),'money-amount')));
     }
     return list;
@@ -223,6 +233,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
         archiveWeek.length&&append(el('div',null,'row between'),text('По архивным отчётам · '+archiveWeek.length),el('strong',money(archiveWeek.reduce((sum,e)=>sum+e.amount,0),'RSD'))),
         weekly.length&&groupRows(weekly)),
       field('Месяц учёта',monthInput),monthTotals(member,coachMonth,monthly),
+      button('Тренировки без отметки →',()=>navigate('#todo/schedule/review/'+coachMonth),'subtle'),
       monthlyGroups.length&&section('Даты проведённых тренировок','coach-month-groups-'+member.id,[groupRows(monthlyGroups)]),
       cashPanel());
   }
@@ -249,7 +260,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     const history=el('div',null,'stack');
     if(!entries.length)history.append(text('За этот месяц записей нет.'));
     for(const entry of entries){
-      const item=append(entry.group?el('div',null,'team-entry'):button('',()=>editEntry(member,entry),'team-entry'),
+      const item=append(button('',()=>entry.group?openTraining(entry):editEntry(member,entry),'team-entry'),
         append(el('div',null,'row between'),el('strong',entry.group?'Групповая тренировка':TEAM_ENTRY_KINDS[entry.kind]),text(formatDate(entry.day))),
         append(el('div',null,'row between'),entry.minutes&&text(duration(entry.minutes)),
           entry.amount!==null&&el('strong',money(entry.amount,entry.currency),'money-amount')),
@@ -266,7 +277,10 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     return append(el('div',null,'stack-lg team-card'),button('← Админ',adminBack,'back subtle'),
       append(el('div',null,'page-title'),el('h1',member.name),el('span',teamRole(member),'chip')),
       picker,monthTotals(member,month,entries,true),
-      profile,agreements,section('История','team-history-'+member.id,[history]));
+      profile,trainer&&section('Доступ к клиентам','team-access-'+member.id,[
+        row(text(COACH_CLIENT_ACCESS[member.teamAdmin?.clientAccess??'all']),
+          button('Изменить доступ',()=>editCoachAccess(member),'subtle'))
+      ]),agreements,section('История','team-history-'+member.id,[history]));
   }
   return {page,card,myAccount};
 }

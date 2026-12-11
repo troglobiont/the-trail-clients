@@ -1728,6 +1728,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const paid = {};
     for (const {teamEntry:{amount,currency}} of team.cash) paid[currency]=(paid[currency]??0)+amount;
     return summaryFold('Работа и выплаты команды','account-team-finance-'+month,[
+      canManageTeam()&&button('Тренировки без отметки →',()=>navigate('#todo/schedule/review/'+month),'subtle'),
       labor.length>0&&el('h3','Проведено и начислено'),...labor,
       line('Выплачено и потрачено по записям команды','Админ → Команда → карточка участника',totals(paid)),
       team.review.length>0&&text('Возможные совпадения выплат в разделе «Операции → Сверка» · '+team.review.length)

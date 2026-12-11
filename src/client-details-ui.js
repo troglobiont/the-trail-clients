@@ -348,13 +348,14 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     if(compact)fold.classList.add('athlete-goals-fold');
     return fold;
   }
-  function races({participantId}={}) {
+  function races({participantId,visibleClient=()=>true}={}) {
     const page=el('div',null,'race-page stack'),current=state();
     const catalog=raceCatalog(current,{includeRecommended:true}).map(race=>{
       const shortName=race.shortName || (/mitja marat[oó].*barcelona|barcelona.*half marathon/i.test(race.name)
         ? 'Барселона · полумарафон' : race.name);
       return {
-        race,shortName,...raceCategory(race),people:raceParticipants(current,race).filter(goal=>participantId===undefined||goal.clientId===participantId),
+        race,shortName,...raceCategory(race),people:raceParticipants(current,race)
+          .filter(goal=>(participantId===undefined||goal.clientId===participantId)&&visibleClient(current.clients[goal.clientId])),
         search:[race.name,race.place,shortName].map(C.normalizeSearch).join(' ')
       };
     });
@@ -362,7 +363,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     const yearMenu=el('details',null,'race-year');
     const yearLabel=el('summary');
     const yearOptions=el('div',null,'race-year-options');
-    let year=ui.raceYear??'';
+    let year=ui.raceYear??'2027';
     for(const [value,label] of [...years.map(value=>[value,value]),['','Все сезоны']]){
       const option=button(label,()=>{
         year=value;ui.raceYear=value;yearMenu.open=false;yearLabel.focus();refresh();
@@ -387,7 +388,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       const control=button(label,()=>{ui[key]=ui[key]===value?null:value;refresh();});
       controls.push([control,key,value]);container.append(control);
     }
-    const teamMode=()=>ui.raceTeam??(participantId===undefined);
+    const teamMode=()=>ui.raceTeam??false;
     let teamTap=null;
     const team=button('Мы бежим',()=>{
       const now=performance.now();
@@ -395,7 +396,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
         ui.raceTeam=false;
         ui.raceRegion=ui.raceDiscipline=null;
         ui.raceDetailed=false;
-        query.value='';year=ui.raceYear='';history.open=false;yearMenu.open=false;
+        query.value='';year=ui.raceYear='2027';history.open=false;yearMenu.open=false;
         teamTap=null;
         setView();
       }else{

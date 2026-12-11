@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteQuestions,createClient,createTask,emptyState,exportState,parseImport,shareTaskWithAthlete} from '../src/core.js';
-import {assignedCoach,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible} from '../src/role-preview.js';
+import {assignedCoach,coachClientVisible,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible} from '../src/role-preview.js';
+import {saveService} from '../src/accounting.js';
+import {saveCoachClientAccess} from '../src/team.js';
 
 function fixture(){
   const state=emptyState();
@@ -10,6 +12,19 @@ function fixture(){
   const athlete=createClient(state,{name:'Тестовый спортсмен',coachId:coach.id});
   return {state,owner,coach,athlete};
 }
+
+test('group-only coach sees athletes with an active group service and excludes personal-only athletes',()=>{
+  const {state,coach,athlete}=fixture();
+  const outside=createClient(state,{name:'Только на улице'});
+  const group={kind:'belgrade',block:'belgrade',startsOn:'2026-11-01',endsOn:null,currency:'RSD',rate:800000,day:1,reminder:true,place:null};
+  saveService(state,{...group,clientId:athlete.id});
+  saveService(state,{...group,kind:'personal',block:'personal',place:'Улица',day:null,reminder:false,clientId:outside.id});
+  saveCoachClientAccess(state,coach.id,'group');
+  const saved=parseImport(exportState(state)),context={role:'coach',coachId:coach.id};
+  assert.equal(coachClientVisible(saved,saved.clients[athlete.id],context,'2026-12-11'),true);
+  assert.equal(coachClientVisible(saved,saved.clients[outside.id],context,'2026-12-11'),false);
+  assert.equal(coachClientVisible(saved,saved.clients[outside.id],{role:'superadmin'},'2026-12-11'),true);
+});
 
 test('role routes do not open hidden pages or another athlete card',()=>{
   const {state,owner,athlete}=fixture();

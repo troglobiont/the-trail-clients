@@ -23,7 +23,7 @@ export const isGroupRecord=entry=>entry?.type===GROUP_COMPLETION||entry?.type===
 export const countsGroupAccrual=entry=>entry.type===GROUP_COMPLETION||entry.type===GROUP_REPORT&&entry.payConfirmed===true;
 export const groupCompletion=(state,eventKey,calendarRef)=>
   state.events.find(e=>e.type===GROUP_REPORT&&calendarRef&&e.calendarRef===calendarRef)
-  ?? state.events.find(e=>isGroupRecord(e)&&e.id===eventKey);
+  ?? state.events.find(e=>isGroupRecord(e)&&(e.id===eventKey||calendarRef&&e.calendarRef===calendarRef));
 
 export function groupRecords(state){
   const reports=new Set(state.events.filter(e=>e.type===GROUP_REPORT&&e.calendarRef).map(e=>e.calendarRef));
