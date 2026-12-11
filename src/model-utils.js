@@ -1,6 +1,8 @@
 export const TIMEZONE = 'Europe/Belgrade';
 export const id = prefix => prefix + '-' + crypto.randomUUID();
 
+export function normalizeSearch(text){const map={а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'i',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'shch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'};return String(text||'').toLowerCase().replace(/[а-яё]/g,c=>map[c]).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/kh/g,'h').replace(/ya|ia/g,'a').replace(/iy|ii|yi|y|j/g,'i').replace(/[^a-z0-9]/g,'');}
+
 export function localDate(at = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit'

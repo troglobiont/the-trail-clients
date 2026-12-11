@@ -35,7 +35,7 @@ import {createSportLogUI} from './sport-log-ui.js';
 import {inlineSelect} from './inline-select.js';
 import {goalProposal} from './goal-record.js';
 import {garminSnapshot,mergeGarminSnapshot} from './garmin-data.js';
-import {assignedCoach,athleteBenefitsPaused,coachClientVisible,coachContact,hasFinance,isAthlete,isOwnerPerson,isPaymentText,OWNER_COACH,previewAthlete,
+import {assignedCoach,athleteBenefitsPaused,coachClientVisible,coachContact,coachQuestionRecipients,hasFinance,isAthlete,isOwnerPerson,isPaymentText,OWNER_COACH,previewAthlete,
   previewAthletes,previewCoaches,previewRoute,previewTaskVisible,previewTrainingVisible,sportProfilesVisible,ROLES} from './role-preview.js';
 const VERSION=__APP_VERSION__;
 const root=document.getElementById('app'),notice=document.getElementById('notice'),dialog=document.getElementById('editor');
@@ -573,6 +573,7 @@ function closePageFolds(folds) {
 function resetPage(hash) {
   if (hash === '#clients') clearCatalogSearch();
   closePageFolds(root.querySelectorAll('details[open]'));
+  if (hash === '#tg' && ui.role === 'superadmin') void run(telegramUI.resetChats);
   window.scrollTo({top:0,behavior:'instant'});
 }
 
@@ -953,16 +954,17 @@ function todoTiles(entries,today){
   const list=el('div',null,'stack');
   for(const item of entries){
     const b=button('',item.open,item.birthday?'task-tile birthday-tile':'task-tile');
-    const due=item.review?'На проверке':item.due===today?'Сегодня':item.due?formatDate(item.due):'Без срока';
+    const due=item.review?'На проверке':item.due===today?'Сегодня':item.due?formatDate(item.due):item.question?'':'Без срока';
     const overdue=item.payment&&item.due&&item.due<today;
     if(overdue)b.classList.add('task-tile-overdue');
     const title=item.birthday
       ? append(el('span',null,'task-title birthday-action'),el('span','Поздравить'),el('span','›','birthday-arrow'))
-      : el('span',item.title,'task-title');
+      : el('span',item.title,item.question?'task-title feature-copy':'task-title');
+    const metadata=[overdue&&'Просрочено',due,item.next].filter(Boolean).join(' · ');
     if(item.birthday)title.lastElementChild.setAttribute('aria-hidden','true');
     append(b,append(el('span',null,'task-tile-top'),el('span',item.name,'task-client-name'),
       item.partner&&el('span','Партнёр','chip'),item.payment&&el('span','$ Оплата','chip payment-chip'),item.birthday&&el('span','🎂 ДР','chip birthday-chip')),
-      title,text([overdue&&'Просрочено',due,item.next].filter(Boolean).join(' · '),overdue?'danger-text small':undefined));
+      title,metadata&&text(metadata,overdue?'danger-text small':undefined));
     if(item.warning)b.append(text(item.warning.text,item.warning.level==='danger'?'danger-text small':'warning-text small'));
     list.append(b);
   }
@@ -997,12 +999,13 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
   const birthdayFrom=C.addDays(today,-7);
   const missedBirthdays=birthdayEntries(6,'active',birthdayFrom).length+ birthdayEntries(6,'other',birthdayFrom).length;
   const categories=taskCategories(state());
-  const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>({
-    name:state().clients[t.clientId].name,title:t.title,due:C.taskDate(t),
-    next:t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),reply:!athlete&&t.needsReply,
-    warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,
-    category:taskCategory(t,categories),open:()=>openClient(t.clientId,'task',t.id)
-  }));
+  const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>{
+    const question=t.kind==='athlete-question';
+    return {name:state().clients[t.clientId].name,title:question?(state().records[t.sourceRecordId]?.text||t.title):t.title,
+      due:C.taskDate(t),question,next:question?(coach?'':questionCoachLabel(t)):t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),
+      reply:!athlete&&t.needsReply,warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,
+      category:taskCategory(t,categories),open:()=>openClient(t.clientId,'task',t.id)};
+  });
   const returns=tasks.filter(task=>task.pauseContact);
   const returnsToday=returns.filter(task=>task.due===today);
   const missedReturns=returns.filter(task=>task.due<today);
@@ -1157,7 +1160,7 @@ function task(t){
     t.contactNote&&el('div',t.contactNote,'feature-copy'),
     row(ui.role==='superadmin'&&button('Возобновить',()=>accountingUI.resumeClient(state().clients[t.clientId]),'subtle'),
       button('Дата и комментарий',()=>editTask(t),'subtle'),button('Оставить на паузе',()=>finishClientTask(t),'subtle')));
-  if(question)return append(wrap,el('div','Вопрос спортсмена','task-title'),el('div',question,'feature-copy'),
+  if(question)return append(wrap,el('div',question,'task-title feature-copy'),ui.role==='superadmin'&&text(questionCoachLabel(t)),
     t.coachAnswer&&text(t.coachAnswer.text,'feature-copy'),
     row(button(t.coachAnswer?'Изменить ответ':'Ответить спортсмену',()=>replyToAthlete(t),'subtle')));
   if(t.phase==='done'){
@@ -1295,9 +1298,10 @@ function renderHistory(c) {
       const task=state().tasks[e.entityId],record=state().records[e.entityId];
       if(task?.deletedAt||e.type==='task-deleted'||e.type==='task-closed'&&task?.phase==='done'||e.type==='feature-archived'&&features.get(e.entityId)?.active===false)return false;
       if(athlete)return athleteEvents.has(e.type)||record?.kind==='athlete-question'||task&&visibleTask(task);
+      if(task?.kind==='athlete-question')return visibleTask(task);
+      if(record?.kind==='athlete-question')return related.some(task=>task.sourceRecordId===record.id&&visibleTask(task));
       if(!coach)return true;
       if(task)return visibleTask(task);
-      if(record?.kind==='athlete-question')return related.some(task=>task.sourceRecordId===record.id&&visibleTask(task));
       return coachEvents.has(e.type)&&!isPaymentText(e.text||record?.text);
     }).slice(0,100);
   const lastPause=events.find(e=>e.type==='pause-contact-completed');
@@ -1346,6 +1350,11 @@ function contactCoach(client){
   ]);
 }
 const questionDrafts=new Map();
+function questionCoachLabel(task){
+  const id=task.coachId||OWNER_COACH;
+  const name=coachContact(state(),id)?.name??previewCoaches(state()).find(([key])=>key===id)?.[1];
+  return name?'Кому · '+name:'Тренер недоступен';
+}
 function replyToAthlete(task){
   modal('Ответ спортсмену',form=>{
     const reply=el('textarea');reply.rows=4;reply.maxLength=4000;reply.value=task.coachAnswer?.text||'';
@@ -1359,16 +1368,30 @@ function replyToAthlete(task){
   },{saveLabel:'Сохранить ответ',onSaved:()=>message('Ответ доступен спортсмену')});
 }
 function athleteQuestion(client){
-  let draft=questionDrafts.get(client.id)||{text:'',id:C.id('record')};
+  const choices=coachQuestionRecipients(state(),client);
+  if(!choices.length)return text('Сейчас некому отправить вопрос в приложении.');
+  const draft=questionDrafts.get(client.id)||{text:'',id:C.id('record'),coachId:''};
   const form=el('form',null,'compose'),note=el('textarea');
   note.rows=3;note.maxLength=4000;note.value=draft.text;
-  note.addEventListener('input',()=>{draft.text=note.value;questionDrafts.set(client.id,draft);});
+  const recipient=choices.length>1?inlineSelect(document,[['','Выбери тренера'],...choices],draft.coachId,'Кому задать вопрос'):null;
   const send=button('Отправить тренеру',async()=>{
-    await commit(s=>C.askCoach(s,client.id,assignedCoach(s,s.clients[client.id]),note.value,draft.id),false);
+    const coachId=recipient?recipient.value:choices[0][0];
+    await commit(s=>{
+      if(!isAthlete(ui.role)||ownAthlete()?.id!==client.id)throw Error('Открой свою карточку спортсмена');
+      C.askCoach(s,client.id,coachId,note.value,draft.id);
+    },false);
     questionDrafts.delete(client.id);render();message('Вопрос отправлен тренеру');
   },'primary');
+  const update=()=>{
+    draft.text=note.value;draft.coachId=recipient?recipient.value:choices[0][0];
+    questionDrafts.set(client.id,draft);
+    send.disabled=!draft.text.trim()||!draft.coachId;
+  };
+  note.addEventListener('input',update);
+  recipient?.element.addEventListener('change',update);
+  send.disabled=!note.value.trim()||Boolean(recipient&&!recipient.value);
   form.addEventListener('submit',event=>{event.preventDefault();send.click();});
-  return append(form,field('Вопрос тренеру',note),send);
+  return append(form,recipient?recipient.field:text('Кому · '+choices[0][1]),field('Вопрос тренеру',note),send);
 }
 
 function athleteLink(title,description,route){
@@ -1380,7 +1403,7 @@ function athleteCoachPage(client){
   return append(el('div',null,'stack-lg'),el('h1','Тренер'),athleteQuestion(client),
     ...(questions.length?[append(el('section',null,'stack'),el('h2','Мои вопросы'),
       ...questions.map(({task,record})=>section(record.text.length>90?record.text.slice(0,89)+'…':record.text,'athlete-question-'+task.id,[
-        text(record.text,'feature-copy'),text(formatDate(record.createdAt,true)),
+        text(record.text,'feature-copy'),text(questionCoachLabel(task)),text(formatDate(record.createdAt,true)),
         task.coachAnswer?append(el('div',null,'stack'),el('strong','Ответ тренера'),text(task.coachAnswer.text,'feature-copy'),
           text(formatDate(task.coachAnswer.at,true))):text(task.phase==='done'?'Закрыт без ответа в приложении':'Ожидает ответа')
       ])))]:[]),contactCoach(client));

@@ -99,6 +99,13 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     }finally{refreshing=false;}
   }
 
+  async function resetChats(){
+    guard();
+    mode='dialogs';selectedId='';query='';limit=20;
+    render();
+    if(canConnect())await refreshActivity();
+  }
+
   function dialogs(){
     const search=input('search',query,'Найти клиента');search.setAttribute('aria-label','Поиск переписки');
     const list=el('div',null,'stack tg-dialog-list');
@@ -118,7 +125,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
         button('Карточка клиента',()=>openClient(selected.id,'telegram'),'subtle'));
     }
     search.addEventListener('input',()=>{query=search.value;limit=20;draw();});draw();
-    return append(area,row(button('Обновить из Telegram',refreshActivity,'subtle')),search,list);
+    return append(area,search,list);
   }
 
   function confirmBroadcast(group,entries){
@@ -214,5 +221,5 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     },'subtle'));
     return append(el('div',null,'stack tg-page'),header,mode==='broadcast'?broadcast():dialogs());
   }
-  return {page,addressing};
+  return {page,addressing,resetChats};
 }

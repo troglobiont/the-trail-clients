@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteQuestions,createClient,createTask,emptyState,exportState,parseImport,shareTaskWithAthlete} from '../src/core.js';
-import {assignedCoach,coachClientVisible,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
+import {assignedCoach,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService} from '../src/accounting.js';
-import {saveCoachClientAccess} from '../src/team.js';
+import {saveCoachClientAccess,saveTeamVisibility} from '../src/team.js';
+import {taskCategory} from '../src/task-category.js';
 
 function fixture(){
   const state=emptyState();
@@ -118,15 +119,39 @@ test('questions create a single assigned coach task and sharing with each athlet
   assert(previewTaskVisible(privateTask,context));
   assert(!previewTaskVisible(privateTask,{...context,athleteId:owner.id}));
   const task=askCoach(state,athlete.id,assignedCoach(state,athlete),'Как перенести тренировку?','record-question');
-  assert.equal(task.title,'Разобрать вопрос клиента');
+  assert.equal(task.title,'Как перенести тренировку?');
   assert.equal(task.coachId,coach.id);
-  assert.equal(askCoach(state,athlete.id,OWNER_COACH,'Как перенести тренировку?','record-question').id,task.id);
+  assert.equal(askCoach(state,athlete.id,coach.id,'Как перенести тренировку?','record-question').id,task.id);
+  assert.throws(()=>askCoach(state,athlete.id,OWNER_COACH,'Как перенести тренировку?','record-question'),/уже отправлен/u);
   assert.equal(task.coachId,coach.id);
   assert(previewTaskVisible(task,{role:'coach',coachId:coach.id}));
   assert(!previewTaskVisible(task,{role:'coach',coachId:OWNER_COACH}));
   assert(previewTaskVisible(task,{role:'superadmin'}));
+  assert(!previewTaskVisible(task,{role:'accountant'}));
   assert(!previewTaskVisible(createTask(state,athlete.id,'Уточнить оплату'),{role:'coach'}));
   const restored=parseImport(exportState(state));
+  assert.equal(taskCategory({...task,title:'Разобрать вопрос клиента',category:'contact'}),'athlete-question');
   assert.equal(restored.tasks[task.id].sourceRecordId,'record-question');
   assert.equal(restored.records['record-question'].text,'Как перенести тренировку?');
+});
+
+test('question recipients include the lead, available group coach and point assignments',()=>{
+  const {state,coach}=fixture();
+  const athlete=createClient(state,{name:'Спортсмен группы'});
+  const additional=createClient(state,{name:'Дополнительный тренер',role:'Тренер'});
+  const other=createClient(state,{name:'Другой тренер',role:'Тренер'});
+  const recipients=()=>coachQuestionRecipients(state,athlete,'2026-12-11').map(([id])=>id);
+  saveCoachClientAccess(state,coach.id,'group');
+  saveCoachClientAccess(state,additional.id,'assigned',[athlete.id]);
+  assert.deepEqual(recipients(),[OWNER_COACH,additional.id]);
+  saveService(state,{clientId:athlete.id,kind:'belgrade',block:'belgrade',startsOn:'2026-01-01',
+    endsOn:null,currency:'RSD',rate:800000,day:1,reminder:true,place:null});
+  assert.deepEqual(recipients(),[OWNER_COACH,additional.id,coach.id]);
+  const task=askCoach(state,athlete.id,coach.id,'Кому перечислить оплату?');
+  assert(previewTaskVisible(task,{role:'coach',coachId:coach.id}));
+  assert(!previewTaskVisible(task,{role:'coach',coachId:OWNER_COACH}));
+  assert.throws(()=>askCoach(state,athlete.id,other.id,'Тест','unavailable-recipient'),/актуального списка/u);
+  assert.equal(state.records['unavailable-recipient'],undefined);
+  saveTeamVisibility(state,additional.id,false);
+  assert.deepEqual(recipients(),[OWNER_COACH,coach.id]);
 });

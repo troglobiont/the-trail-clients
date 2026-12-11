@@ -1,8 +1,7 @@
-import {normalizeSearch} from './core.js';
 import {sharesTeamProfile} from './team.js';
 import {groupStaffing} from './coach-accounting.js';
 import {activeService,clientServices} from './accounting.js';
-import {localDate} from './model-utils.js';
+import {localDate,normalizeSearch} from './model-utils.js';
 
 export const ROLES={superadmin:'Суперадмин',coach:'Тренер',accountant:'Бухгалтер',athlete:'Спортсмен'};
 export const OWNER_COACH='owner-coach';
@@ -54,13 +53,26 @@ export function coachClientVisible(state,client,{role,coachId=OWNER_COACH},day=l
   return true;
 }
 
+export function coachQuestionRecipients(state,client,day=localDate()){
+  if(!available(client))return [];
+  const lead=assignedCoach(state,client),coaches=previewCoaches(state,{includeHidden:false});
+  const choices=coaches.filter(([coachId])=>{
+    const access=coachContact(state,coachId)?.teamAdmin?.clientAccess;
+    return (isCoachAssigned(state,client,coachId)||access==='group'||access==='groupAndAssigned')
+      &&coachClientVisible(state,client,{role:'coach',coachId},day);
+  });
+  if(!choices.length&&coachClientVisible(state,client,{role:'coach',coachId:OWNER_COACH},day))return [coaches[0]];
+  return choices.sort(([a,nameA],[b,nameB])=>Number(b===lead)-Number(a===lead)||nameA.localeCompare(nameB,'ru'));
+}
+
 export const isPaymentText=value=>/(?:^|[^\p{L}])(?:оплат\p{L}*|плат[её]ж\p{L}*|долг(?:а|у|и|ом)?|задолженн\p{L}*|дебитор\p{L}*|аванс\p{L}*)(?![\p{L}])/iu.test(value||'');
 
 export function previewTaskVisible(task,{role,athleteId,coachId=OWNER_COACH}){
   if(task.deletedAt)return false;
+  if(task.kind==='athlete-question')return role==='superadmin'||role==='coach'&&(task.coachId||OWNER_COACH)===coachId;
   if(isAthlete(role))return task.clientId===athleteId&&task.sharedWithAthlete===true;
   if(role==='coach')return (!task.coachId||task.coachId===coachId)&&!task.payment
-    &&(task.kind==='athlete-question'||!isPaymentText(task.title));
+    &&!isPaymentText(task.title);
   return true;
 }
 

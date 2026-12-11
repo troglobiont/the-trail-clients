@@ -1,4 +1,4 @@
-import { addDays, id, localDate, validDate } from './model-utils.js';
+import { addDays, id, localDate, normalizeSearch, validDate } from './model-utils.js';
 import { activeService, clientServices, isAccountEvent, mergeAccounting, overdueMonthlyPayments, paidServicePeriodEnd, saveTariffPause, validateAccounting } from './accounting.js';
 import { nameKey, validateStoredLedger } from './ledger-import.js';
 import { validateCloudState } from './cloud-state.js';
@@ -15,7 +15,8 @@ import {validateStoredTrainingWeek} from './training-week.js';
 import {validateTrainingAssignments} from './training-assignment.js';
 import {TRAINING_VENUE,validateTrainingVenues} from './training-venues.js';
 import {TASK_CATEGORY_EVENT,taskCategories,validateTaskCategories} from './task-category.js';
-export { TIMEZONE, id, localDate, validDate, addDays } from './model-utils.js';
+import {coachQuestionRecipients} from './role-preview.js';
+export { TIMEZONE, id, localDate, normalizeSearch, validDate, addDays } from './model-utils.js';
 
 export const SCHEMA=1;
 export const STATUSES=['Активный','На паузе','Завершил','Ожидает старта','Нужно уточнить'];
@@ -33,7 +34,6 @@ export const JOURNAL_STATUSES={
 const stamp=()=>new Date().toISOString();
 export function emptyState(){return {schemaVersion:SCHEMA,revision:0,clients:{},goals:{},tasks:{},records:{},events:[],settings:{waitDays:2},createdAt:stamp(),updatedAt:stamp()};}
 export function clone(value){return JSON.parse(JSON.stringify(value));}
-export function normalizeSearch(text){const map={а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'i',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'shch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'};return String(text||'').toLowerCase().replace(/[а-яё]/g,c=>map[c]).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/kh/g,'h').replace(/ya|ia/g,'a').replace(/iy|ii|yi|y|j/g,'i').replace(/[^a-z0-9]/g,'');}
 export function validateState(s){
   if(!s||s.schemaVersion!==SCHEMA||!Number.isSafeInteger(s.revision)||s.revision<0)throw Error('Неподдерживаемая версия базы');
   for(const name of ['clients','goals','tasks','records'])if(!s[name]||typeof s[name]!=='object'||Array.isArray(s[name])||Object.keys(s[name]).length>50000||Object.keys(s[name]).some(key=>!/^[-a-zA-Z0-9_]{1,180}$/.test(key)||['__proto__','constructor','prototype'].includes(key)))throw Error('Некорректная база: '+name);
@@ -311,11 +311,16 @@ export function askCoach(s,clientId,coachId,question,recordId=id('record')){
   if(!client||client.role!=='Клиент'||client.mergedInto)throw Error('Карточка спортсмена не найдена');
   const value=typeof question==='string'?question.trim():'';
   if(!value||value.length>4000)throw Error('Напиши вопрос · до 4000 символов');
+  const saved=s.records[recordId];
+  if(saved&&(saved.clientId!==clientId||saved.kind!=='athlete-question'||saved.text!==value))throw Error('Этот вопрос уже был изменён');
+  const existing=saved&&Object.values(s.tasks).find(task=>task.sourceRecordId===recordId&&task.kind==='athlete-question');
+  if(existing){
+    if(existing.coachId!==coachId)throw Error('Этот вопрос уже отправлен другому тренеру');
+    return existing;
+  }
+  if(!coachQuestionRecipients(s,client).some(([id])=>id===coachId))throw Error('Выбери тренера из актуального списка');
   const record=saveRecord(s,clientId,value,'athlete-question',recordId);
-  if(record.clientId!==clientId||record.kind!=='athlete-question'||record.text!==value)throw Error('Этот вопрос уже был изменён');
-  const existing=Object.values(s.tasks).find(task=>task.sourceRecordId===record.id&&task.kind==='athlete-question');
-  if(existing)return existing;
-  const task=createTask(s,clientId,'Разобрать вопрос клиента',{sourceRecordId:record.id});
+  const task=createTask(s,clientId,value,{sourceRecordId:record.id});
   task.coachId=coachId;
   task.kind='athlete-question';
   return task;
