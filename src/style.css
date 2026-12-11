@@ -488,8 +488,9 @@ button.athlete-row{position:relative;padding-inline-end:15px;color:var(--text);f
 .team-currency+.team-currency{padding-top:12px;border-top:1px solid var(--line)}
 .admin-page>.fold>.fold-body>.stack-lg,.admin-section-with-add>.fold>.fold-body>.stack-lg{gap:12px}
 .admin-section-with-add{position:relative;min-width:0}
-.admin-section-with-add>.fold>summary{padding-inline-end:105px;white-space:nowrap}
+.admin-section-with-add>.fold[open]>summary{padding-inline-end:105px;white-space:nowrap}
 .admin-add-action{position:absolute;inset-block-start:3px;inset-inline-end:0;white-space:nowrap}
+.admin-section-with-add>.fold:not([open])+.admin-add-action{display:none}
 .gear-link{position:relative;display:grid;place-items:center;flex:none;min-width:44px;min-height:44px;border-radius:12px;color:var(--ink);text-decoration:none;font-size:25px}
 .gear-link:hover,.sync-indicator:hover{background:var(--soft)}
 .gear-link[aria-current=page]{background:var(--soft)}

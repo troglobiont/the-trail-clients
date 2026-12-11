@@ -15,11 +15,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
   function sectionWithAdd(title,key,children,add,objectName){
     const fold=section(title,key,children);
     if(!add)return fold;
-    const action=button('+ Добавить',()=>{
-      ui.open.add(key);
-      fold.open=true;
-      return add();
-    },'subtle admin-add-action');
+    const action=button('+ Добавить',add,'subtle admin-add-action');
     action.setAttribute('aria-label','+ Добавить '+objectName);
     return append(el('div',null,'admin-section-with-add'),fold,action);
   }

@@ -575,21 +575,30 @@ let pendingNavigationReset;
 function bindNavigationTaps() {
   let previousTap;
   document.addEventListener('click',event=>{
-    const link = event.target.closest?.('.app-nav a, .gear-link');
+    const link = event.target.closest?.('.app-nav a, .gear-link, [data-todo-all]');
     if (!link || link.hidden || event.detail === 0 || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       previousTap = undefined;
       return;
     }
-    const hash = link.hash;
-    if (previousTap?.hash !== hash || event.timeStamp - previousTap.time > NAV_DOUBLE_TAP_MS) {
+    const todoAll = link.hasAttribute('data-todo-all');
+    const hash = todoAll ? '#todo' : link.hash;
+    const key = todoAll ? 'todo-all' : hash;
+    if (previousTap?.key !== key || event.timeStamp - previousTap.time > NAV_DOUBLE_TAP_MS) {
       const folds=link.getAttribute('aria-current')==='page' ? root.querySelectorAll('details[open]') : [];
-      previousTap = {hash,time:event.timeStamp,folds};
+      previousTap = {key,time:event.timeStamp,folds};
       return;
     }
-    closePageFolds(previousTap.folds);
+    const {folds}=previousTap;
     previousTap = undefined;
     event.preventDefault();
+    if(todoAll){
+      ui.taskPeriod=null;
+      if(location.hash===hash&&renderedPage===hash)render();
+      else navigate(hash);
+      return;
+    }
+    closePageFolds(folds);
     if (hash === location.hash && renderedPage === hash) resetPage(hash);
     else {
       pendingNavigationReset = hash;
@@ -1001,6 +1010,7 @@ function renderTodo(filter='all',{scheduleToday=false}={}){
     if(athlete&&value==='returns')continue;
     if(value==='reimbursements'&&!hasFinance(ui.role))continue;
     const b=button(label,()=>navigate(value==='all'?'#todo':'#todo/'+value));
+    if(value==='all')b.dataset.todoAll='';
     if(value==='birthdays')b.setAttribute('aria-label','ДР · Дни рождения');
     if(value==='payments'&&(dueToday.length||filter!==value&&debts.length))markUnread(b,dueToday.length?'Есть оплаты сегодня':'Есть долги');
     if(value==='birthdays'&&(birthdaysToday.length||filter!==value&&missedBirthdays))markUnread(b,birthdaysToday.length?'День рождения сегодня':'Есть пропущенные поздравления');
@@ -1324,14 +1334,8 @@ function contactCoach(client){
   const href=linked&&telegramLink({username:profileTelegramUsername(coach)});
   return section('Связь с тренером',client.id+'-coach-contact',[
     linked&&text(coach.name),
-    binding?.peerId||href?button('Открыть переписку в Telegram',async()=>{
-      if(binding?.peerId){
-        try{if((await window.TrailNative?.openTelegram?.(binding))?.opened)return;}
-        catch(error){if(!href)throw error;}
-      }
-      if(!href)throw Error('Не удалось открыть чат тренера');
-      if(window.TrailNative?.native)window.location.assign(href);else window.open(href,'_blank','noopener');
-    },'primary'):text('Telegram тренера пока не указан.')
+    binding?.peerId||href?button('Открыть переписку в Telegram',()=>detailsUI.openTelegram(coach,href,{recordOpen:false}),'primary')
+      :text('Telegram тренера пока не указан.')
   ]);
 }
 const questionDrafts=new Map();

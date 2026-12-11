@@ -253,14 +253,19 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     return section('Журнал',c.id+'-journal',[!readOnly&&button('+ Запись',()=>editJournal(c),'subtle'),
       ...(items.length?items:[text('Записей пока нет')])]);
   }
-  async function openTelegram(c,href=telegramLink({username:profileTelegramUsername(c)})) {
+  async function openTelegram(c,href=telegramLink({username:profileTelegramUsername(c)}),{recordOpen=true}={}) {
     const binding=c.telegram;
     const linked=telegramPeer(binding?.peerId);
     if(!linked&&!href)throw Error('Сначала привяжи переписку');
-    const result=linked&&await window.TrailNative?.openTelegram?.(binding);
+    let result;
+    try{
+      if(linked&&(recordOpen||!href))result=await window.TrailNative?.openTelegram?.(recordOpen?binding:{...binding,accountPeerId:null});
+    }catch(error){if(!href)throw error;}
     if(result?.opened){
-      await commit(s=>C.noteTelegramOpen(s,c.id,binding.peerId),false);
-      render();
+      if(recordOpen){
+        await commit(s=>C.noteTelegramOpen(s,c.id,binding.peerId),false);
+        render();
+      }
     }else if(href){
       if(window.TrailNative?.native) window.location.assign(href);
       else window.open(href,'_blank','noopener');

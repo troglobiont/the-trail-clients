@@ -46,6 +46,21 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             telegram_send({"peerId": "123", "accountPeerId": "wrong", "text": "Привет! Как дела?"})
 
+    def test_personalized_templates_use_the_same_idempotent_send_as_regular_templates(self):
+        payload = {"peerId": "123", "accountPeerId": "456", "idempotencyKey": "message-abc"}
+        allowed = ["Привет! Как дела?", "Катя, привет, как дела?", "Анна Мария, привет, как самочувствие?",
+                   "Юля, привет, как прошла тренировка?"]
+        with patch('server.service.cached_operation', return_value={"messageId": "789"}) as operation:
+            for text in allowed:
+                self.assertEqual(telegram_send({**payload, "text": text}), {"messageId": "789"})
+                self.assertEqual(operation.call_args.args[:2], ("telegram-message-abc",
+                    {"peerId": "123", "accountPeerId": "456", "text": text}))
+            for text in [", привет, как дела?", "Катя\nБ, привет, как дела?", "А" * 46 + ", привет, как дела?",
+                         "Катя, привет, произвольный текст?", "Катя, привет, как дела? Дописка"]:
+                with self.assertRaises(ValueError):
+                    telegram_send({**payload, "text": text})
+            self.assertEqual(operation.call_count, len(allowed))
+
     def test_broadcast_requires_verified_account_and_bounded_personal_payload(self):
         payload = {"peerId": "123", "accountPeerId": "456", "kind": "broadcast", "text": "Саша, привет!",
                    "idempotencyKey": "message-12345678-1234-1234-1234-123456789012"}

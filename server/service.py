@@ -21,6 +21,7 @@ from server.calendar_sync import (
 )
 
 TEMPLATES = {"Привет! Как дела?", "Привет! Как самочувствие?", "Привет! Как прошла тренировка?"}
+NAMED_TEMPLATE_SUFFIXES = tuple(", привет, " + template.removeprefix("Привет! ").lower() for template in TEMPLATES)
 CANCELLATION_TITLES = {"Групповая тренировка отменена.", "Персональная тренировка отменена."}
 GOAL_STATUSES = {"Желание клиента", "Согласовано", "Предложение тренера", "Рабочая цель тренера"}
 MAX_BODY = 9 * 1024 * 1024
@@ -187,13 +188,24 @@ def agent_status(_payload):
             "label": "Codex на Mac · вход через ChatGPT" if backend == "codex" else "OpenAI API",
             "voiceLabel": "Whisper на Mac" if voice == "local" else "OpenAI API"}
 
+def telegram_template(text):
+    if not isinstance(text, str):
+        return False
+    if text in TEMPLATES:
+        return True
+    for suffix in NAMED_TEMPLATE_SUFFIXES:
+        if text.endswith(suffix):
+            name = text[:-len(suffix)]
+            return 1 <= len(name) <= 45 and name == name.strip() and all(char.isprintable() for char in name)
+    return False
+
 def telegram_send(payload):
     peer_id = str(payload.get("peerId", ""))
     expected_account = payload.get("accountPeerId")
     text = payload.get("text")
     key = str(payload.get("idempotencyKey", ""))
     kind = payload.get("kind")
-    valid_text = isinstance(text, str) and kind is None and text in TEMPLATES
+    valid_text = kind is None and telegram_template(text)
     if kind == "broadcast":
         valid_text = (isinstance(text, str) and 1 <= len(text.strip()) <= 1000 and len(text) <= 1000
                       and "\x00" not in text and expected_account is not None
