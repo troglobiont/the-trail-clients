@@ -1048,7 +1048,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       content.replaceChildren(el('h1','Групповая тренировка'),append(el('section',null,'panel stack calendar-detail'),
         stored.note&&el('h2',stored.note),text(formatDate(stored.day)),text(state().clients[stored.clientId]?.name),
         el('span',stored.voided?'Не проведена':'Проведена','chip'),stored.minutes&&text(stored.minutes+' мин'),
-        stored.source&&text(stored.source),!stored.voided&&attendanceDetails(stored.attendance,stored.id)));
+        stored.source&&text(stored.source),!stored.voided&&attendanceDetails(stored.attendance,stored.id)),
+        ...(!stored.voided?[groupProtocol(stored.day)]:[]));
     }
     content.append(text('Загружаю тренировку…'));
     const snapshot = month ? dataSource.historySnapshot(month) : dataSource.snapshot();
