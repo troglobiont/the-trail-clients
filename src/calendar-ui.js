@@ -790,6 +790,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     count.min=0;count.max=500;count.step=1;
     const trials=input('number',existing?.trialCount??'');
     trials.min=0;trials.max=500;trials.step=1;
+    const trialNames=input('text',existing?.trialNames?.join(', ')??'','Вася, Петя');
+    trialNames.maxLength=2000;
     const query=input('search','','Фамилия или имя');
     query.setAttribute('aria-label','Поиск участников');
     const selected=el('div',null,'row'),matches=el('div',null,'stack');
@@ -839,15 +841,21 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     }
     query.addEventListener('input',drawMatches);
     drawMatches();drawSelected();
-    append(form,field('Количество участников · необязательно',count),field('Из них пробных · необязательно',trials),search);
+    append(form,field('Количество участников · необязательно',count),field('Из них пробных · необязательно',trials),
+      field('Имена пробных через запятую',trialNames),search);
     return ()=>{
       const value=count.value===''?null:Number(count.value);
-      const trialCount=trials.value===''?undefined:Number(trials.value);
+      const names=trialNames.value.split(',').map(name=>name.trim()).filter(Boolean);
+      const enteredTrials=trials.value===''?undefined:Number(trials.value);
+      const trialCount=names.length?Math.max(enteredTrials??0,names.length):enteredTrials;
       if(count.validity.badInput||value!==null&&(!Number.isInteger(value)||value<chosen.size||value>500))
         throw Error('Количество участников должно быть не меньше числа выбранных имён');
-      if(trials.validity.badInput||trialCount!==undefined&&(!Number.isInteger(trialCount)||trialCount<0||trialCount>(value??500)))
+      if(trials.validity.badInput||enteredTrials!==undefined&&(!Number.isInteger(enteredTrials)||enteredTrials<0)||
+        trialCount!==undefined&&trialCount>(value??500))
         throw Error('Пробных участников должно быть не больше общего количества');
-      return {count:value,participantIds:[...chosen],...(trialCount!==undefined&&{trialCount})};
+      if(names.some(name=>name.length>120))throw Error('Имя пробного участника должно быть не длиннее 120 символов');
+      return {count:value,participantIds:[...chosen],...(trialCount!==undefined&&{trialCount}),
+        ...(names.length>0&&{trialNames:names})};
     };
   }
 
@@ -864,9 +872,13 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       const current=state();
       const present=(attendance?.participantIds??[]).map(id=>current.clients[id])
         .filter(client=>client&&coachClientVisible(current,client,context));
+      const trialNames=attendance?.trialNames??[];
+      const namedCount=present.length+trialNames.length;
       return section(count===null?'Посещаемость':'Посещаемость · '+count,'calendar-attendance-'+id,[
-        attendance?.trialCount!==undefined&&text('Пробных · '+attendance.trialCount),
-        ...present.map(client=>text(client.name)),count>present.length&&text('По именам отмечено · '+present.length),edit
+        attendance?.trialCount!==undefined&&append(el('div',null,'stack'),
+          text('Пробных · '+attendance.trialCount),
+          trialNames.length>0&&text(trialNames.join(', '))),
+        ...present.map(client=>text(client.name)),count>namedCount&&text('По именам отмечено · '+namedCount),edit
       ]);
     }
     const display = async (event, ids, mode) => {

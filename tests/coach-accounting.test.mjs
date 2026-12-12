@@ -174,6 +174,23 @@ test('trial participants can be recorded with an unknown total and cannot exceed
   validateState(state);
 });
 
+test('trial names are stored in attendance without adding client records',()=>{
+  const {state,trainer,coach,client}=fixture();
+  const clients=Object.keys(state.clients);
+  const attendance={count:null,trialCount:3,trialNames:['Вася','Петя'],participantIds:[client.id]};
+  const saved=saveGroupCompletion(state,'trial-names',group,trainer.id,coach,false,now,attendance);
+  assert.deepEqual(teamEntries(state,trainer.id)[0].attendance.trialNames,['Вася','Петя']);
+  assert.deepEqual(Object.keys(state.clients),clients);
+  assert.deepEqual(attendanceSummary(saved.attendance),{count:null,named:1});
+  assert.throws(()=>saveGroupCompletion(state,saved.id,group,trainer.id,coach,false,later,
+    {...attendance,trialCount:1}),/Проверь участников/u);
+  validateState(state);
+  const {trialNames,...countOnly}=attendance;
+  const updated=saveGroupCompletion(state,saved.id,group,trainer.id,coach,false,later,countOnly);
+  assert.equal(updated.attendance.trialNames,undefined);
+  assert.equal(updated.attendance.trialCount,3);
+});
+
 test('administrator drafts take effect in the schedule and requests still require approval',()=>{
   const {state,trainer,other,client}=fixture();
   client.coachId=trainer.id;

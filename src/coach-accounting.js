@@ -32,7 +32,7 @@ export function groupRecords(state){
 }
 export function attendanceSummary(attendance){
   const named=attendance?.participantIds?.length??0;
-  return {count:attendance?.count??(named||null),named};
+  return {count:attendance?.count??(attendance?.trialCount>0?null:named||null),named};
 }
 export function groupEventReference(event){
   try{ return new URL(event.url).searchParams.get('eid')||event.id; }
@@ -108,6 +108,9 @@ function validAttendance(state,value) {
     &&value.participantIds.every(id=>key(id)&&Boolean(staff(state,id)))
     &&(value.count===null||Number.isInteger(value.count)&&value.count>=value.participantIds.length&&value.count<=500)
     &&(value.trialCount===undefined||Number.isInteger(value.trialCount)&&value.trialCount>=0&&value.trialCount<=(value.count??500))
+    &&(value.trialNames===undefined||Array.isArray(value.trialNames)&&value.trialNames.length>0
+      &&value.trialNames.length<=value.trialCount
+      &&value.trialNames.every(name=>note(name,120)&&name.length>0&&name===name.trim()&&!name.includes(',')))
     &&timestamp(value.start)&&note(value.location,180);
 }
 

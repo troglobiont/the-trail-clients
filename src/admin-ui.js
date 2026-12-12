@@ -307,8 +307,9 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       const training=entry.group||entry.reportKind==='personal';
       const {count,named}=attendanceSummary(entry.attendance);
       const trials=entry.attendance?.trialCount;
-      const label=[count===null?'Участники не отмечены':'Участников: '+count,named&&'есть список поимённо',trials!==undefined&&'Пробных: '+trials].filter(Boolean).join(' · ');
-      const attendance=training&&el('span',[String(count??'?'),named&&'Поимённо',trials!==undefined&&'Пробных '+trials].filter(Boolean).join(' · '),
+      const hasNames=named>0||entry.attendance?.trialNames?.length>0;
+      const label=[count===null?'Участники не отмечены':'Участников: '+count,hasNames&&'есть список поимённо',trials!==undefined&&'Пробных: '+trials].filter(Boolean).join(' · ');
+      const attendance=training&&el('span',[String(count??'?'),hasNames&&'Поимённо',trials!==undefined&&'Пробных '+trials].filter(Boolean).join(' · '),
         'chip'+(count===null?' attention':''));
       if(attendance)attendance.title=label;
       const control=entry.reportKind?el('article',null,'team-entry'):
