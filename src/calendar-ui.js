@@ -775,31 +775,51 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     query.setAttribute('aria-label','Поиск участников');
     const selected=el('div',null,'row'),matches=el('div',null,'stack');
     const search=append(el('details',null,'fold'),el('summary','Отметить по именам'),
-      append(el('div',null,'fold-body stack'),query,selected,matches));
+      append(el('div',null,'fold-body stack'),query,matches,selected));
     search.open=chosen.size>0;
     const suggestions=groupAttendanceSuggestions(state(),event,Infinity);
     const suggestionLabel=isSaturdayTraining(event.start)?'Подсказки на субботу':'Обычно здесь в это время';
+    const visibleChecks=new Map();
     let suggestionLimit=6;
-    function draw(){
+    function drawSelected(){
       const current=[...chosen].map(id=>state().clients[id]).filter(client=>client&&coachClientVisible(state(),client,context));
       selected.replaceChildren(...current.map(client=>{
-        const remove=button(client.name+' ×',()=>{chosen.delete(client.id);draw();},'subtle');
+        const remove=button(client.name+' ×',()=>{
+          chosen.delete(client.id);
+          const check=visibleChecks.get(client.id);
+          if(check)check.checked=false;
+          drawSelected();
+        },'subtle');
         remove.setAttribute('aria-label','Убрать '+client.name);
         return remove;
       }));
+      selected.hidden=!current.length;
+    }
+    function drawMatches(){
       const byName=query.value.trim();
       const source=byName?searchClients(byName):suggestions;
-      const available=source.filter(client=>!chosen.has(client.id)&&coachClientVisible(state(),client,context));
+      const available=source.filter(client=>coachClientVisible(state(),client,context));
       const options=available.slice(0,byName?12:suggestionLimit);
+      visibleChecks.clear();
       matches.replaceChildren(...(options.length?[
         !byName&&text(suggestionLabel),
-        ...options.map(client=>button(client.name,()=>{chosen.add(client.id);query.value='';draw();query.focus();},'subtle')),
+        ...options.map(client=>{
+          const check=input('checkbox');
+          check.checked=chosen.has(client.id);
+          check.addEventListener('change',()=>{
+            if(check.checked)chosen.add(client.id);else chosen.delete(client.id);
+            drawSelected();
+          });
+          visibleChecks.set(client.id,check);
+          return append(el('label',null,'checkbox'),check,el('span',client.name));
+        }),
         !byName&&available.length>suggestionLimit&&button('Показать ещё · '+(available.length-suggestionLimit),()=>{
-          suggestionLimit+=6;draw();
+          suggestionLimit+=6;drawMatches();
         },'subtle')
       ].filter(Boolean):byName?[text('Совпадений нет')]:[]));
     }
-    query.addEventListener('input',draw);draw();
+    query.addEventListener('input',drawMatches);
+    drawMatches();drawSelected();
     append(form,field('Количество участников · необязательно',count),search);
     return ()=>{
       const value=count.value===''?null:Number(count.value);
