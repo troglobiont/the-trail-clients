@@ -352,31 +352,49 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     return page;
   }
 
+  function reviewPanel(context,kind,month){
+    const reviewList=el('div',null,'stack');
+    const current=localDate().slice(0,7),previous=addDays(current+'-01',-1).slice(0,7);
+    const months=[...new Set([current,previous,...(month?[month]:[])])];
+    const options=months.map(period=>{
+      const label=monthFormat.format(new Date(period+'-15T12:00:00Z')).replace(/\s*г\.$/u,'');
+      return [period,label[0].toUpperCase()+label.slice(1)];
+    });
+    const picker=inlineSelect(reviewList.ownerDocument,[['','Недавние'],...options],month||'','Период проверки');
+    picker.field.classList.add('calendar-review-period');
+    picker.element.addEventListener('change',()=>navigate(picker.value?CALENDAR_REVIEW_ROUTE+'/'+picker.value:'#todo/schedule'));
+    const scope=month?'Групповые тренировки за выбранный месяц.':
+      'С начала прошлого месяца. Чтобы проверить групповые за конкретный месяц, выбери его в списке.';
+    const review=section('Тренировки без отметки',CALENDAR_REVIEW_SECTION,[
+      picker.field,text(scope),reviewList]);
+    reviewList.append(text('Загружаю отметки…'));
+    review.classList.add('calendar-history','calendar-review');
+    const draw=watchReview(review,context,kind,entries=>{
+      review.firstElementChild.textContent='Тренировки без отметки'+(entries.length?' · '+entries.length:'');
+      reviewList.replaceChildren(...(entries.length?[
+        text('Открой тренировку и отметь, состоялась ли она.'),
+        calendarEntries(entries,true,undefined,month?CALENDAR_REVIEW_ROUTE:undefined)
+      ]:[text('В этом периоде тренировок без отметки нет.')]));
+    },{month,onError:error=>reviewList.replaceChildren(text(error.message))});
+    return {node:review,draw};
+  }
+
   function schedule(kind,{reviewMonth}={}) {
     const context=roleContext();
+    const review=canReview(context)&&reviewPanel(context,kind,reviewMonth);
+    if(reviewMonth&&review){
+      queueMicrotask(()=>review.draw(null));
+      return append(el('section',null,'stack'),button('← К расписанию',()=>navigate('#todo/schedule'),'back subtle'),review.node);
+    }
     const list = el('div', null, 'stack'), status = text('','muted small calendar-load-status'), box = el('section', null, 'stack');
     const archive = pastSchedule(kind,context);
-    const reviewList=el('div',null,'stack');
-    const monthPicker=input('month',reviewMonth||'');
-    monthPicker.max=localDate().slice(0,7);
-    monthPicker.addEventListener('change',()=>{
-      if(validDate(monthPicker.value+'-01')&&monthPicker.value<=monthPicker.max)navigate(CALENDAR_REVIEW_ROUTE+'/'+monthPicker.value);
-      else if(!monthPicker.value)navigate('#todo/schedule');
-    });
-    const review=canReview(context)&&section('Тренировки без отметки',CALENDAR_REVIEW_SECTION,[
-      row(field('Групповые за месяц',monthPicker),reviewMonth&&button('Недавние',()=>navigate('#todo/schedule'),'subtle')),reviewList]);
-    if(review){reviewList.append(text('Загружаю отметки…'));review.classList.add('calendar-history','calendar-review');}
-    const drawReview=review&&watchReview(review,context,kind,entries=>{
-      review.firstElementChild.textContent='Тренировки без отметки'+(entries.length?' · '+entries.length:'');
-      reviewList.replaceChildren(entries.length?calendarEntries(entries,true):text('Тренировок без отметки нет.'));
-    },{month:reviewMonth,onError:error=>reviewList.replaceChildren(text(error.message))});
     const upcomingSection = section('Ближайшие тренировки',CALENDAR_UPCOMING_SECTION,[list]);
     status.setAttribute('role', 'status');
     const display = async data => {
         const upcoming = scheduleEntries(data.events.filter(event=>!hasEnded(event)),kind,context);
         status.textContent = modeHint(data);
         archive.display(data);
-        if(drawReview)drawReview(data);
+        if(review)review.draw(data);
         list.replaceChildren();
         const empty = {group:'групповых тренировок',gym:'тренировок в зале',outside:'тренировок на улице'};
         append(list,upcoming.length ? calendarEntries(upcoming) :
@@ -436,8 +454,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       try{await refresh();}finally{pull.hidden=true;}
     },{passive:true});
     append(box,append(el('div',null,'page-title calendar-heading'),el('h2','Тренировки'),newTraining),
-      staffing,pull,status,append(el('div'),review,archive.fold,upcomingSection));
-    if(reviewMonth&&drawReview)drawReview(null);
+      staffing,pull,status,append(el('div'),review&&review.node,archive.fold,upcomingSection));
     void update(false);
     return box;
   }
@@ -647,7 +664,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     return {fold,display(data){current=data;void draw();}};
   }
 
-  function calendarEntries(entries, past = false, upcomingRoute = '#todo/schedule') {
+  function calendarEntries(entries, past = false, upcomingRoute = '#todo/schedule',pastRoute=CALENDAR_ARCHIVE_ROUTE) {
     const list = el('div',null,'stack');
     const context=roleContext(),athlete=context.role==='athlete';
     const completed=new Map(groupRecords(state()).filter(e=>e.calendarRef).map(e=>[e.calendarRef,e]));
@@ -662,7 +679,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
         coachContact(state(),groupCoach(event,state()))?.name||event.coachName||'требует уточнения');
       const title = group ? (event.location?'Групповая · '+event.location:'Групповая тренировка') :
         athlete?'Персональная · '+TRAINING_KIND_LABELS[kind]:client?.name || calendarName(event);
-      const route = past ? CALENDAR_ARCHIVE_ROUTE+'/'+day.slice(0,7) : upcomingRoute;
+      const route = past ? pastRoute+'/'+day.slice(0,7) : upcomingRoute;
       const card = button('',()=>navigate(route+'/'+encodeURIComponent(event.id)),'panel calendar-event');
       if (kind) card.dataset.kind = kind;
       const mark=group&&(completion?.voided||groupStaffing(state(),event)?.cancellation)||skipped?'Не проведена':
@@ -833,7 +850,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const context=roleContext();
     const athlete=context.role==='athlete', restricted=athlete||context.role==='coach';
     const content = el('section',null,'stack-lg');
-    const backLabel=back.startsWith('#admin')?'← К учёту тренера':month?'← К прошлым тренировкам':'← К расписанию';
+    const backLabel=back.startsWith('#admin')?'← К учёту тренера':back.startsWith(CALENDAR_REVIEW_ROUTE)?'← К тренировкам без отметки':
+      month?'← К прошлым тренировкам':'← К расписанию';
     const page = append(el('div',null,'stack-lg'),button(backLabel,()=>navigate(back),'back subtle'),content);
     const display = async (event, ids, mode) => {
       const s = state(), date = localDate(new Date(event.start));

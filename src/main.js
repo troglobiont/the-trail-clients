@@ -2297,8 +2297,13 @@ function render(){
   else if(hash==='#todo/reimbursements')root.append(renderTodo('reimbursements'));
   else if(hash===scheduleRoute||hash===CALENDAR_TODAY_ROUTE)root.append(renderTodo('schedule',{scheduleToday:hash===CALENDAR_TODAY_ROUTE}));
   else if(hash.startsWith(CALENDAR_REVIEW_ROUTE+'/')){
-    const month=hash.slice(CALENDAR_REVIEW_ROUTE.length+1);
-    if(!canReadGroupWeek()||!C.validDate(month+'-01')||month>C.localDate().slice(0,7))navigate(scheduleRoute);
+    const [month,eventId,extra]=hash.slice(CALENDAR_REVIEW_ROUTE.length+1).split('/');
+    if(extra!==undefined||!canReadGroupWeek()||!C.validDate(month+'-01')||month>C.localDate().slice(0,7))navigate(scheduleRoute);
+    else if(eventId){
+      const back=CALENDAR_REVIEW_ROUTE+'/'+month;
+      try{root.append(calendarUI.session(decodeURIComponent(eventId),month,back));}
+      catch{navigate(back);}
+    }
     else{
       ui.open.add(CALENDAR_REVIEW_SECTION);
       root.append(renderTodo('schedule',{reviewMonth:month}));
