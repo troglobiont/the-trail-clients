@@ -3,7 +3,7 @@ import {linkCalendarTask, normalizeSearch} from './core.js';
 import {accounting, activeService, availablePersonalAdvance, clientServices, money, personalVisitSettlements, serviceBalance, tariffLabel} from './accounting.js';
 import {createCalendarData} from './calendar-data.js';
 import {assignedCoach,calendarGroupCoach,coachClientVisible,coachContact,groupCoach,OWNER_COACH,previewCoaches,previewGroupScheduleVisible,previewScheduleVisible} from './role-preview.js';
-import {GROUP_REPORT,assignableGroupCoach,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,isSaturdayTraining,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
+import {GROUP_REPORT,assignableGroupCoach,attendanceSummary,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,isSaturdayTraining,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
 import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
 import {personalCopyRow,personalCopyStatus} from './personal-week-copy.js';
@@ -853,6 +853,16 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const backLabel=back.startsWith('#admin')?'← К учёту тренера':back.startsWith(CALENDAR_REVIEW_ROUTE)?'← К тренировкам без отметки':
       month?'← К прошлым тренировкам':'← К расписанию';
     const page = append(el('div',null,'stack-lg'),button(backLabel,()=>navigate(back),'back subtle'),content);
+    function attendanceDetails(attendance,id,edit){
+      if(!attendance&&!edit)return null;
+      const {count}=attendanceSummary(attendance);
+      const current=state();
+      const present=(attendance?.participantIds??[]).map(id=>current.clients[id])
+        .filter(client=>client&&coachClientVisible(current,client,context));
+      return section(count===null?'Посещаемость':'Посещаемость · '+count,'calendar-attendance-'+id,[
+        ...present.map(client=>text(client.name)),count>present.length&&text('По именам отмечено · '+present.length),edit
+      ]);
+    }
     const display = async (event, ids, mode) => {
       const s = state(), date = localDate(new Date(event.start));
       if (athlete && !athleteScheduleEntries(s,context.athleteId,[event]).length) {
@@ -882,9 +892,6 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
         });
         const canManage=context.role==='superadmin';
         const attendance=entry?.attendance;
-        const attendanceCount=attendance?.count??(attendance?.participantIds.length||null);
-        const present=attendance?.participantIds.map(id=>state().clients[id])
-          .filter(client=>client&&coachClientVisible(s,client,context))??[];
         const correct=(voided=false,onlyAttendance=false)=>modal(voided?'Тренировка не состоялась':
           onlyAttendance?'Посещаемость':entry&&!entry.voided?'Исправить проведение':'Подтвердить проведение',form=>{
           const choices=previewCoaches(state()).flatMap(([id,name])=>{
@@ -909,13 +916,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
           !entry&&button('Не состоялась',()=>correct(true),'subtle'),
           canManage&&entry&&button(entry.voided?'Подтвердить проведение':'Исправить проведение',()=>correct(),'subtle'),
           canManage&&entry&&!entry.voided&&button('Снять отметку',()=>correct(true),'subtle'));
-        const attendancePanel=entry&&!entry.voided&&!athlete&&(attendance||canEditAttendance)&&
-          section(attendanceCount!=null?'Посещаемость · '+attendanceCount:'Посещаемость',
-            'calendar-attendance-'+event.id,[
-              ...present.map(client=>text(client.name)),attendanceCount>present.length&&
-                text('По именам отмечено · '+present.length),canEditAttendance&&
-                button(attendance?'Изменить посещаемость':'Указать участников',()=>correct(false,true),'subtle')
-            ]);
+        const attendancePanel=entry&&!entry.voided&&!athlete&&attendanceDetails(attendance,event.id,
+          canEditAttendance&&button(attendance?'Изменить посещаемость':'Указать участников',()=>correct(false,true),'subtle'));
         content.replaceChildren(el('h1','Групповая тренировка'),append(el('section',null,'panel stack calendar-detail'),
           event.location&&el('h2',event.location),text('Ответственный · '+(actual?.name||event.coachName||'требует уточнения')),
           entry&&el('span',entry.voided?'Не проведена':entry.type===GROUP_REPORT?'Проведена · отчёт':'Проведена','chip'),
@@ -1027,8 +1029,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     function displayStored(){
       content.replaceChildren(el('h1','Групповая тренировка'),append(el('section',null,'panel stack calendar-detail'),
         stored.note&&el('h2',stored.note),text(formatDate(stored.day)),text(state().clients[stored.clientId]?.name),
-        el('span',stored.voided?'Не проведена':'Проведена','chip'),text(stored.minutes+' мин'),
-        stored.source&&text(stored.source)));
+        el('span',stored.voided?'Не проведена':'Проведена','chip'),stored.minutes&&text(stored.minutes+' мин'),
+        stored.source&&text(stored.source),!stored.voided&&attendanceDetails(stored.attendance,stored.id)));
     }
     content.append(text('Загружаю тренировку…'));
     const snapshot = month ? dataSource.historySnapshot(month) : dataSource.snapshot();

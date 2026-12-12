@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createClient,emptyState,mergeState,validateState} from '../src/core.js';
 import {accounting,clientAccountHistory,saveService} from '../src/accounting.js';
-import {GROUP_REPORT,groupAttendanceSuggestions,groupCancellations,groupCompletion,groupEventReference,groupStaffing,saveAttendancePreferences,saveGroupCancellation,saveGroupCompletion,submitCoachCash,reviewCoachCash,coachCash,updateGroupStaffing} from '../src/coach-accounting.js';
+import {GROUP_REPORT,attendanceSummary,groupAttendanceSuggestions,groupCancellations,groupCompletion,groupEventReference,groupStaffing,saveAttendancePreferences,saveGroupCancellation,saveGroupCompletion,submitCoachCash,reviewCoachCash,coachCash,updateGroupStaffing} from '../src/coach-accounting.js';
 import {saveTrainingVenue} from '../src/training-venues.js';
 import {groupCoach,OWNER_COACH} from '../src/role-preview.js';
 import {athleteScheduleEntries} from '../src/calendar-ui.js';
@@ -140,6 +140,25 @@ test('group reports retain dates without inventing duration or affecting the liv
   assert.equal(teamEntries(state,trainer.id).length,1);
   assert.deepEqual(teamSummary(state,trainer.id,'2026-11').currencies,{});
   validateState(state);
+});
+
+test('history distinguishes club events and personal visits from group reports and shows recorded attendance',()=>{
+  const {state,trainer,client,coach}=fixture();
+  const live=saveGroupCompletion(state,'calendar-group',group,trainer.id,coach,false,now,{count:null,participantIds:[client.id]});
+  const report={...live,type:GROUP_REPORT,calendarRef:null,source:'Архивный отчёт',minutes:null};
+  delete report.attendance;
+  state.events.push({...report,id:'personal-report',reportKind:'personal'},{...report,id:'club-report',reportKind:'club-event'});
+  validateState(state);
+  const history=teamEntries(state,trainer.id,'2026-11');
+  assert.equal(history.filter(entry=>entry.group).length,1);
+  assert.equal(history.filter(entry=>entry.historical).length,2);
+  assert.equal(groupCompletion(state,'personal-report'),undefined);
+  assert.equal(teamMonthFinance(state,'2026-11',[]).trainers[0].groups,1);
+  assert.equal(teamSummary(state,trainer.id,'2026-11').currencies.RSD.accrued,live.amount);
+  assert.deepEqual(attendanceSummary(),{count:null,named:0});
+  assert.deepEqual(attendanceSummary({count:0,participantIds:[]}),{count:0,named:0});
+  assert.deepEqual(attendanceSummary(live.attendance),{count:1,named:1});
+  assert.deepEqual(attendanceSummary({...live.attendance,count:6}),{count:6,named:1});
 });
 
 test('administrator drafts take effect in the schedule and requests still require approval',()=>{

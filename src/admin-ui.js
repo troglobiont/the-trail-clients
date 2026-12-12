@@ -2,7 +2,7 @@ import {teamMembers,teamRole,teamParticipation,teamEntries,teamEntryPeriod,teamS
 import {amountMinor,money,CURRENCIES} from './accounting.js';
 import {addDays,localDate,validDate} from './model-utils.js';
 import {assignedCoach,coachContact,hasFinance,isOwnerPerson,OWNER_COACH,previewAthletes} from './role-preview.js';
-import {GROUP_RATE} from './coach-accounting.js';
+import {attendanceSummary,COACH_REPORT_KINDS,GROUP_RATE} from './coach-accounting.js';
 import {inlineSelect} from './inline-select.js';
 import {saveTaskCategory,taskCategories} from './task-category.js';
 
@@ -303,12 +303,20 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     const history=el('div',null,'stack');
     if(!entries.length)history.append(text('За этот месяц записей нет.'));
     for(const entry of entries){
-      const item=append(button('',()=>entry.group?openTraining(entry):editEntry(member,entry),'team-entry'),
-        append(el('div',null,'row between'),el('strong',entry.group?'Групповая тренировка':TEAM_ENTRY_KINDS[entry.kind]),text(formatDate(entry.day))),
+      const title=COACH_REPORT_KINDS[entry.reportKind]||(entry.group?'Групповая тренировка':TEAM_ENTRY_KINDS[entry.kind]);
+      const training=entry.group||entry.reportKind==='personal';
+      const {count,named}=attendanceSummary(entry.attendance);
+      const label=count===null?'Участники не отмечены':'Участников: '+count+(named?' · есть список поимённо':'');
+      const attendance=training&&el('span',count===null?'?':String(count)+(named?' · Поимённо':''),'chip'+(count===null?' attention':''));
+      if(attendance)attendance.title=label;
+      const control=entry.reportKind?el('article',null,'team-entry'):
+        button('',()=>entry.group?openTraining(entry):editEntry(member,entry),'team-entry');
+      const item=append(control,
+        append(el('div',null,'row between'),el('strong',title),row(text(formatDate(entry.day)),attendance)),
         append(el('div',null,'row between'),entry.minutes&&text(duration(entry.minutes)),
-          entry.amount!==null&&el('strong',money(entry.amount,entry.currency),'money-amount')),
+          !entry.reportKind&&entry.amount!==null&&el('strong',money(entry.amount,entry.currency),'money-amount')),
         entry.payoutPeriod&&text('За '+monthCaption(entry.payoutPeriod)),entry.note&&text(entry.note),entry.source&&text(entry.source));
-      item.setAttribute('aria-label',[entry.group?'Групповая тренировка':TEAM_ENTRY_KINDS[entry.kind],formatDate(entry.day),entry.note,entry.source].filter(Boolean).join(' · '));
+      item.setAttribute('aria-label',[title,formatDate(entry.day),training&&label,entry.note,entry.source].filter(Boolean).join(' · '));
       history.append(item);
     }
     const agreements=sectionWithAction('Договорённости','team-notes-'+member.id,[

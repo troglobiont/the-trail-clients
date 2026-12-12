@@ -7,6 +7,7 @@ export const GROUP_REPORT='coach-group-report';
 export const GROUP_STAFFING='coach-group-staffing';
 export const COACH_CASH='coach-cash';
 export const GROUP_RATE=200000;
+export const COACH_REPORT_KINDS={personal:'Персональная тренировка','club-event':'Клубное событие'};
 export const CASH_STATUS={pending:'На проверке',returned:'Нужно уточнить',approved:'Подтверждено'};
 
 const key=value=>typeof value==='string'&&/^[-a-zA-Z0-9_]{1,180}$/u.test(value)&&!['__proto__','constructor','prototype'].includes(value);
@@ -22,12 +23,16 @@ export const assignableGroupCoach=person=>Boolean(trainer(person)&&person.teamAd
 export const isGroupRecord=entry=>entry?.type===GROUP_COMPLETION||entry?.type===GROUP_REPORT;
 export const countsGroupAccrual=entry=>entry.type===GROUP_COMPLETION||entry.type===GROUP_REPORT&&entry.payConfirmed===true;
 export const groupCompletion=(state,eventKey,calendarRef)=>
-  state.events.find(e=>e.type===GROUP_REPORT&&calendarRef&&e.calendarRef===calendarRef)
-  ?? state.events.find(e=>isGroupRecord(e)&&(e.id===eventKey||calendarRef&&e.calendarRef===calendarRef));
+  state.events.find(e=>e.type===GROUP_REPORT&&!e.reportKind&&calendarRef&&e.calendarRef===calendarRef)
+  ?? state.events.find(e=>isGroupRecord(e)&&!e.reportKind&&(e.id===eventKey||calendarRef&&e.calendarRef===calendarRef));
 
 export function groupRecords(state){
   const reports=new Set(state.events.filter(e=>e.type===GROUP_REPORT&&e.calendarRef).map(e=>e.calendarRef));
-  return state.events.filter(e=>e.type===GROUP_REPORT||e.type===GROUP_COMPLETION&&!reports.has(e.calendarRef));
+  return state.events.filter(e=>e.type===GROUP_REPORT&&!e.reportKind||e.type===GROUP_COMPLETION&&!reports.has(e.calendarRef));
+}
+export function attendanceSummary(attendance){
+  const named=attendance?.participantIds?.length??0;
+  return {count:attendance?.count??(named||null),named};
 }
 export function groupEventReference(event){
   try{ return new URL(event.url).searchParams.get('eid')||event.id; }
@@ -288,6 +293,7 @@ export function validateCoachAccounting(state){
       if(!validDate(e.day)||!amount(e.amount)||e.currency!=='RSD'||typeof e.voided!=='boolean'||!note(e.note,180)
         ||!(hasDuration||report&&e.minutes===null)||!(hasCalendarRef||report&&e.calendarRef===null)
         ||e.payConfirmed!==undefined&&(!report||typeof e.payConfirmed!=='boolean'||e.payConfirmed&&(!hasDuration||!hasCalendarRef))
+        ||e.reportKind!==undefined&&(!report||!Object.hasOwn(COACH_REPORT_KINDS,e.reportKind)||hasCalendarRef||e.payConfirmed===true)
         ||report&&(!e.source||!note(e.source,180))
         ||e.attendance!==undefined&&!validAttendance(state,e.attendance))
         throw Error('Некорректная отметка о групповой тренировке');

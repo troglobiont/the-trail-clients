@@ -1,6 +1,6 @@
 import {id,localDate,validDate} from './model-utils.js';
 import {CURRENCIES} from './accounting.js';
-import {countsGroupAccrual,groupRecords} from './coach-accounting.js';
+import {countsGroupAccrual,groupRecords,GROUP_REPORT} from './coach-accounting.js';
 
 export const TEAM_ENTRY_KINDS={work:'Работа',accrual:'Начисление',payout:'Выплата',expense:'Расход'};
 export const TEAM_PARTICIPATION={regular:'Постоянный',guest:'Приглашённый'};
@@ -110,7 +110,9 @@ export function teamEntries(state,memberId,month=null){
   const manual=Object.values(memberFor(state,memberId).teamAdmin?.entries||{});
   const calendar=groupRecords(state).filter(e=>e.clientId===memberId&&!e.voided)
     .map(e=>({...e,kind:'work',createdAt:e.at,group:true,historical:!countsGroupAccrual(e)}));
-  return [...manual,...calendar]
+  const otherReports=state.events.filter(e=>e.type===GROUP_REPORT&&e.reportKind&&e.clientId===memberId&&!e.voided)
+    .map(e=>({...e,kind:'work',createdAt:e.at,historical:true}));
+  return [...manual,...calendar,...otherReports]
     .filter(e=>!month||teamEntryPeriod(e)===month)
     .sort((a,b)=>b.day.localeCompare(a.day)||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id));
 }
