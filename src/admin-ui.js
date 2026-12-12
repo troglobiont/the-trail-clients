@@ -306,8 +306,10 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
       const title=COACH_REPORT_KINDS[entry.reportKind]||(entry.group?'Групповая тренировка':TEAM_ENTRY_KINDS[entry.kind]);
       const training=entry.group||entry.reportKind==='personal';
       const {count,named}=attendanceSummary(entry.attendance);
-      const label=count===null?'Участники не отмечены':'Участников: '+count+(named?' · есть список поимённо':'');
-      const attendance=training&&el('span',count===null?'?':String(count)+(named?' · Поимённо':''),'chip'+(count===null?' attention':''));
+      const trials=entry.attendance?.trialCount;
+      const label=[count===null?'Участники не отмечены':'Участников: '+count,named&&'есть список поимённо',trials!==undefined&&'Пробных: '+trials].filter(Boolean).join(' · ');
+      const attendance=training&&el('span',[String(count??'?'),named&&'Поимённо',trials!==undefined&&'Пробных '+trials].filter(Boolean).join(' · '),
+        'chip'+(count===null?' attention':''));
       if(attendance)attendance.title=label;
       const control=entry.reportKind?el('article',null,'team-entry'):
         button('',()=>entry.group?openTraining(entry):editEntry(member,entry),'team-entry');

@@ -107,6 +107,7 @@ function validAttendance(state,value) {
     &&new Set(value.participantIds).size===value.participantIds.length
     &&value.participantIds.every(id=>key(id)&&Boolean(staff(state,id)))
     &&(value.count===null||Number.isInteger(value.count)&&value.count>=value.participantIds.length&&value.count<=500)
+    &&(value.trialCount===undefined||Number.isInteger(value.trialCount)&&value.trialCount>=0&&value.trialCount<=(value.count??500))
     &&timestamp(value.start)&&note(value.location,180);
 }
 

@@ -161,6 +161,19 @@ test('history distinguishes club events and personal visits from group reports a
   assert.deepEqual(attendanceSummary({...live.attendance,count:6}),{count:6,named:1});
 });
 
+test('trial participants can be recorded with an unknown total and cannot exceed a recorded total',()=>{
+  const {state,trainer,coach,client}=fixture();
+  const attendance={count:null,trialCount:1,participantIds:[client.id]};
+  const recorded=saveGroupCompletion(state,'trial-group',group,trainer.id,coach,false,now,attendance);
+  assert.equal(recorded.attendance.trialCount,1);
+  assert.equal(recorded.attendance.count,null);
+  assert.throws(()=>saveGroupCompletion(state,recorded.id,group,trainer.id,coach,false,later,
+    {...attendance,count:1,trialCount:2}),/Проверь участников/u);
+  assert.equal(teamEntries(state,trainer.id)[0].attendance.trialCount,1);
+  assert.equal(teamMonthFinance(state,'2026-11',[]).trainers[0].groups,1);
+  validateState(state);
+});
+
 test('administrator drafts take effect in the schedule and requests still require approval',()=>{
   const {state,trainer,other,client}=fixture();
   client.coachId=trainer.id;

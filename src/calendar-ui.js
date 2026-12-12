@@ -788,6 +788,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const chosen=new Set((existing?.participantIds??[]).map(id=>state().clients[id]?.mergedInto||id));
     const count=input('number',existing?.count??'');
     count.min=0;count.max=500;count.step=1;
+    const trials=input('number',existing?.trialCount??'');
+    trials.min=0;trials.max=500;trials.step=1;
     const query=input('search','','Фамилия или имя');
     query.setAttribute('aria-label','Поиск участников');
     const selected=el('div',null,'row'),matches=el('div',null,'stack');
@@ -837,12 +839,15 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     }
     query.addEventListener('input',drawMatches);
     drawMatches();drawSelected();
-    append(form,field('Количество участников · необязательно',count),search);
+    append(form,field('Количество участников · необязательно',count),field('Из них пробных · необязательно',trials),search);
     return ()=>{
       const value=count.value===''?null:Number(count.value);
+      const trialCount=trials.value===''?undefined:Number(trials.value);
       if(count.validity.badInput||value!==null&&(!Number.isInteger(value)||value<chosen.size||value>500))
         throw Error('Количество участников должно быть не меньше числа выбранных имён');
-      return {count:value,participantIds:[...chosen]};
+      if(trials.validity.badInput||trialCount!==undefined&&(!Number.isInteger(trialCount)||trialCount<0||trialCount>(value??500)))
+        throw Error('Пробных участников должно быть не больше общего количества');
+      return {count:value,participantIds:[...chosen],...(trialCount!==undefined&&{trialCount})};
     };
   }
 
@@ -860,6 +865,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       const present=(attendance?.participantIds??[]).map(id=>current.clients[id])
         .filter(client=>client&&coachClientVisible(current,client,context));
       return section(count===null?'Посещаемость':'Посещаемость · '+count,'calendar-attendance-'+id,[
+        attendance?.trialCount!==undefined&&text('Пробных · '+attendance.trialCount),
         ...present.map(client=>text(client.name)),count>present.length&&text('По именам отмечено · '+present.length),edit
       ]);
     }
@@ -906,7 +912,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
           return ()=>{
             const id=choice?.value||actual?.id;
             const value=details&&details();
-            return complete(id,voided,value&&(onlyAttendance||value.count!==null||value.participantIds.length)?value:undefined);
+            return complete(id,voided,value&&(onlyAttendance||value.count!==null||value.participantIds.length||value.trialCount!==undefined)?value:undefined);
           };
         },{saveLabel:voided?'Не состоялась':onlyAttendance?'Сохранить':'Провёл'});
         const canComplete=mode==='live'&&hasEnded(event)&&!groupStaffing(s,event)?.cancellation&&!athlete;
