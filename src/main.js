@@ -534,7 +534,8 @@ function editClient(clientId=null,initialRole='Клиент',{openPause=false}={
       const action=button(pauseForm.label(),async()=>{await pauseForm.save();dialog.close();},'primary');
       pauseForm.day.addEventListener('change',()=>{action.textContent=pauseForm.label();});
       form.append(section(c.plannedPause?'Запланированная пауза':'Поставить на паузу',c.id+'-edit-pause',[
-        pauseForm.element,action,c.plannedPause&&button('Отменить план паузы',()=>cancelPausePlan(c),'subtle')]));
+        pauseForm.element,c.plannedPause?
+          row(action,button('Отменить план паузы',()=>cancelPausePlan(c),'subtle')):action]));
     }
     const classification=el('div',null,'stack');
     if(c?.status==='На паузе'){
@@ -1295,11 +1296,17 @@ function renderFeatures(client,{embedded=false}={}) {
 function pauseDetails(client) {
   const category = C.clientSection(client);
   const plan=client.plannedPause;
-  if(client.status==='Активный'&&plan)return append(el('section',null,'stack'),
-    append(el('div',null,'row between'),el('strong','Пауза запланирована с '+formatDate(plan.from)),
-      ui.role==='superadmin'&&button(plan.from<=C.localDate()?'Подтвердить':'Изменить план',()=>reviewScheduledPause(client),'subtle')),
-    plan.contactOn&&text('Связаться · '+formatDate(plan.contactOn)),
-    ui.role==='superadmin'&&plan.from>C.localDate()&&button('Отменить план паузы',()=>cancelPausePlan(client),'subtle'));
+  if(client.status==='Активный'&&plan){
+    const fold=section('Пауза запланирована с '+formatDate(plan.from),client.id+'-planned-pause',[
+      plan.contactOn&&text('Связаться · '+formatDate(plan.contactOn)),
+      plan.reason&&text(plan.reason),
+      ui.role==='superadmin'&&append(el('div',null,'pause-plan-actions'),
+        button(plan.from<=C.localDate()?'Подтвердить':'Изменить план',()=>reviewScheduledPause(client),'subtle'),
+        button('Отменить план паузы',()=>cancelPausePlan(client),'subtle danger'))
+    ]);
+    fold.classList.add('client-pause-plan');
+    return fold;
+  }
   if (!['paused','archive'].includes(category)) return null;
   return append(el('section',null,'stack'),
     client.pause?.returnWindow&&text('Ориентир возврата · '+client.pause.returnWindow),

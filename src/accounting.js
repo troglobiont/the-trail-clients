@@ -1517,16 +1517,17 @@ export function monthlyPaymentRegister(state, month, today = localDate(), tariff
 }
 
 export function monthlySubscriptionForecast(state,month,today=localDate()) {
-  const expected={}, paused=[];
+  const expected={}, excluded={}, paused=[];
   for(const {client,charges} of monthlyPaymentRegister(state,month,today).clients){
     for(const {service,charge} of charges){
       if(!charge.remaining)continue;
       if(client.status==='Активный'&&client.plannedPause?.from<=charge.due){
         paused.push({client,service,charge});
+        addTotal(excluded,service.currency,charge.remaining);
       } else if(charge.due>=today)addTotal(expected,service.currency,charge.remaining);
     }
   }
-  return {expected,paused};
+  return {expected,excluded,paused};
 }
 
 export function openMonthlyPayments(state,month,today=localDate(),tariff='all'){

@@ -45,6 +45,7 @@ test('a planned pause affects the forecast first and requires confirmation befor
   scheduleClientPause(state,client.id,scope,undefined,today);
   const first=client.plannedPause.id;
   assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).expected,{});
+  assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).excluded,{RSD:800000});
   assert.equal(A.monthlySubscriptionForecast(state,'2026-11',today).paused[0].charge.remaining,800000);
   assert.equal(A.monthlyCharge(state,tariff,'2026-11',today).remaining,800000);
   assert.equal(client.status,'Активный');
@@ -53,6 +54,7 @@ test('a planned pause affects the forecast first and requires confirmation befor
   assert.throws(()=>confirmScheduledPause(state,client.id,first,today),/можно с/);
   cancelScheduledPause(state,client.id,first);
   assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).expected,{RSD:800000});
+  assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).excluded,{});
   scheduleClientPause(state,client.id,scope,undefined,today);
   assert.throws(()=>confirmScheduledPause(state,client.id,first,mustConfirm),/изменился/);
   assert.deepEqual(pausesToConfirm(state,mustConfirm),[client]);
@@ -63,6 +65,20 @@ test('a planned pause affects the forecast first and requires confirmation befor
   assert.equal(A.activeService(A.accounting(state).services[tariff.id],mustConfirm),false);
   assert.deepEqual(A.outstandingClientDebts(state,'2026-11-21').totals,{RSD:800000});
   assert.deepEqual(pausesToConfirm(state,'2026-11-21'),[]);
+});
+
+test('the pause total adds unpaid balances separately by currency for the selected month',()=>{
+  const state=emptyState(), a=createClient(state,{name:'Первый спортсмен'},'2026-11-01');
+  const b=createClient(state,{name:'Второй спортсмен'},'2026-11-01');
+  const first=enrollment(state,a,{startsOn:'2026-11-01',day:20});
+  enrollment(state,b,{startsOn:'2026-11-01',day:20});
+  enrollment(state,b,{startsOn:'2026-11-01',day:20,kind:'online',block:'online',currency:'EUR',rate:8000});
+  payment(state,'2026-12-12','RSD',200000,[credit(first,'2026-12',200000)]);
+  for(const client of [a,b])scheduleClientPause(state,client.id,{from:'2026-12-20'},undefined,'2026-12-13');
+  const forecast=A.monthlySubscriptionForecast(state,'2026-12','2026-12-13');
+  assert.deepEqual(forecast.excluded,{RSD:1400000,EUR:8000});
+  assert.equal(forecast.paused.length,3);
+  assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11','2026-12-13').excluded,{});
 });
 
 test('the debt balance excludes an invoice due today and counts a separate currency independently',()=>{

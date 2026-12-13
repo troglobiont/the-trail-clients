@@ -1689,6 +1689,14 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           serviceTitle(service)+' · срок '+formatDate(charge.due),A.money(charge.remaining,service.currency),
           ()=>openClient(client.id)))]:[])
     ]);
+    if(forecast){
+      const heading=forecast.firstElementChild;
+      const excluded=A.CURRENCIES.filter(currency=>subscriptions.excluded[currency])
+        .map(currency=>'−'+A.money(subscriptions.excluded[currency],currency)).join(' · ');
+      heading.replaceChildren(append(el('span',null,'account-forecast-summary'),
+        el('span',heading.textContent),
+        el('span','Из-за пауз '+(excluded||A.money(0,'RSD')),'small '+(excluded?'danger-text':'muted'))));
+    }
     const byDirection = group('Источники поступлений', ...Object.entries(statementLabels).map(([key,label])=>line(label,'',totals(summary.blocks[key]||{}))),
       summary.blocks.advance&&line('Внесено на баланс клиентов','',totals(summary.blocks.advance)));
     const lastDay = addDays(A.nextMonth(month)+'-01',-1);
@@ -1905,6 +1913,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       ...Object.values(book().services).map(service=>service.startsOn.slice(0,7)),
       ...Object.values(book().operations).map(operation=>operation.date.slice(0,7)),
       ...data.events.filter(entry=>entry.type===A.REIMBURSEMENT||entry.type===A.REIMBURSEMENT_RECEIPT).map(entry=>entry.date.slice(0,7)),
+      ...Object.values(data.clients).flatMap(client=>client.plannedPause?[client.plannedPause.from.slice(0,7)]:[]),
       ...Object.keys(data.settings.monthlyReceiptGoals ?? {})
     ].sort();
     const options = [];

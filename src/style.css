@@ -338,6 +338,7 @@ button.primary.processing{background:#285a80;border-color:#285a80;color:#fff;opa
 .account-register-detail{padding-inline-start:10px;border-inline-start:2px solid var(--line)}
 .account-register-detail>button.subtle{margin-top:5px}
 .account-summary-fold[open]>.fold-body{margin:0 0 10px 7px;padding:6px 10px 8px 12px;min-width:0;border-inline-start:2px solid var(--line);border-radius:0 9px 9px 0;background:var(--soft)}
+.account-forecast-summary{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;max-width:100%;vertical-align:top}
 .account-trainer-line+.account-trainer-line{border-top:1px solid var(--line)}
 .account-filter-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .account-filter-three>button{min-width:0;padding-inline:3px;font-size:clamp(11px,3.6vw,14px);line-height:1.15;white-space:nowrap}
@@ -652,6 +653,11 @@ button.staffing-copy-done,button.staffing-approve{color:var(--ink);border-color:
 .race-view-toggle{justify-self:start;min-height:40px;padding:5px 4px;line-height:1.4;font-size:14px;color:var(--ink)}
 .race-history[open]>.fold-body{min-width:0;border-inline-start:2px solid var(--line);padding-inline-start:10px}
 .pause-reason{min-height:0}
+.client-pause-plan{border:0;border-radius:10px;padding-inline:12px;background:color-mix(in srgb,var(--panel) 92%,var(--danger))}
+.client-pause-plan>summary{color:var(--text);font-weight:600}
+.client-pause-plan>.fold-body{gap:4px;padding-bottom:8px;overflow-wrap:anywhere}
+.pause-plan-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.pause-plan-actions>button{border-color:color-mix(in srgb,var(--line) 85%,var(--danger));line-height:1.2}
 .race-card{--race-mark:var(--line);border:1px solid var(--line);border-inline-start:3px solid var(--race-mark);border-radius:12px;background:var(--panel);min-width:0}
 .race-card[data-category=serbia]{--race-mark:#688966}
 .race-card[data-category=abroad]{--race-mark:#af8650}
