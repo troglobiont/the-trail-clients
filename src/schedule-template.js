@@ -2,6 +2,7 @@ import {addDays,id,localDate,normalizeSearch,TIMEZONE,validDate} from './model-u
 
 const TEMPLATE='weekly-schedule-template';
 const BOOKING='weekly-schedule-booking';
+const EXTRA='weekly-schedule-extra';
 export const SCHEDULE_WEEKDAYS=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
 export const SCHEDULE_TYPES={group:'Группа',gym:'Зал',outside:'Улица'};
 const key=value=>typeof value==='string'&&/^[-a-zA-Z0-9_]{1,180}$/u.test(value)&&!['__proto__','constructor','prototype'].includes(value);
@@ -17,6 +18,8 @@ const cleanLocation=value=>String(value??'').trim().replace(/\s+/gu,' ');
 export const weeklyTemplate=state=>state.events.find(event=>event.id===TEMPLATE&&event.type===TEMPLATE);
 export const weekBookingId=(week,slotId)=>BOOKING+'-'+week+'-'+slotId;
 export const weekBooking=(state,week,slotId)=>state.events.find(event=>event.id===weekBookingId(week,slotId)&&event.type===BOOKING);
+const extraId=(week,slotId)=>EXTRA+'-'+week+'-'+slotId;
+export const extraWeekSlots=(state,week)=>state.events.filter(event=>event.type===EXTRA&&event.week===week).map(event=>event.slot);
 export const sortScheduleSlots=slots=>[...slots].sort((a,b)=>a.weekday-b.weekday||a.time.localeCompare(b.time));
 
 export function validateScheduleSlot(slot) {
@@ -34,10 +37,11 @@ export function validateWeeklySchedule(state) {
       throw Error('Некорректный шаблон расписания.');
     for (const slot of template.slots) validateScheduleSlot(slot);
   }
-  for (const entry of state.events.filter(event=>event.type===BOOKING)) {
+  for (const entry of state.events.filter(event=>event.type===BOOKING||event.type===EXTRA)) {
     validateScheduleSlot(entry.slot);
+    const expectedId=entry.type===BOOKING?weekBookingId:extraId;
     if (!validDate(entry.week)||scheduleMonday(entry.week)!==entry.week
-        ||entry.id!==weekBookingId(entry.week,entry.slot.id)||entry.eventId!==undefined&&!key(entry.eventId))
+        ||entry.id!==expectedId(entry.week,entry.slot.id)||entry.eventId!==undefined&&!key(entry.eventId))
       throw Error('Некорректная отметка применения шаблона.');
   }
 }
@@ -54,6 +58,11 @@ export function saveWeeklyTemplate(state,slots,expectedRevision,now=new Date()) 
   if (current?.revision!==expectedRevision) throw Error('Шаблон уже изменился. Открой его заново.');
   const entry={type:TEMPLATE,id:TEMPLATE,at:now.toISOString(),revision:id('revision'),slots:sortScheduleSlots(slots)};
   return replaceEntry(state,entry);
+}
+
+export function saveExtraWeekSlot(state,week,slot,now=new Date()) {
+  if (weekBooking(state,week,slot.id)) throw Error('Эта тренировка уже отправлена в расписание.');
+  return replaceEntry(state,{id:extraId(week,slot.id),type:EXTRA,week,slot,at:now.toISOString()});
 }
 
 export function reserveWeekBooking(state,week,slot,now=new Date()) {

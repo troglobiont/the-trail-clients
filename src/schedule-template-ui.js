@@ -1,6 +1,6 @@
 import {addDays,id,localDate,validDate} from './model-utils.js';
 import {inlineSelect} from './inline-select.js';
-import {inspectWeekSlot,releaseWeekBooking,reserveWeekBooking,scheduleMonday,settleWeekBooking,sortScheduleSlots,SCHEDULE_TYPES,
+import {extraWeekSlots,inspectWeekSlot,releaseWeekBooking,reserveWeekBooking,saveExtraWeekSlot,scheduleMonday,settleWeekBooking,sortScheduleSlots,SCHEDULE_TYPES,
   SCHEDULE_WEEKDAYS,suggestWeeklySlots,validateScheduleSlot,weekBooking,weeklyTemplate,saveWeeklyTemplate} from './schedule-template.js';
 
 export const SCHEDULE_BUILDER_ROUTE='#todo/schedule/build-week';
@@ -37,6 +37,7 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
     const weeks=[monday,next,addDays(next,7)];
     let week=next, editingTemplate=false, events=null, request=0, pending=false, seedStatus='', calendarStatus='';
     const list=el('div',null,'stack'), footer=el('div',null,'row between schedule-builder-footer');
+    const addCard=button('+ Добавить карточку',()=>editSlot(null,{extra:true}),'subtle');
     const status=text('');status.setAttribute('role','status');
     const heading=el('h1','Собрать неделю');
     const switchView=button('Править шаблон',()=>{editingTemplate=!editingTemplate;draw();},'subtle');
@@ -58,7 +59,7 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
     }
     function slots() {
       const template=weeklyTemplate(state())?.slots??[];
-      return editingTemplate?template:sortScheduleSlots(template.map(slot=>
+      return editingTemplate?template:sortScheduleSlots([...template,...extraWeekSlots(state(),week)].map(slot=>
         weekBooking(state(),week,slot.id)?.slot??draft().overrides.get(slot.id)??slot));
     }
     function issue(slot) {
@@ -82,7 +83,7 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
     function slotDetail(slot) {
       return slot.kind==='group'?coachName(slot.coachId)??'Тренер недоступен':slot.location;
     }
-    function slotRow(slot) {
+    function slotRow(slot,extra) {
       const current=editingTemplate?{}:slotState(slot);
       const check=!editingTemplate&&!current.existing&&input('checkbox');
       if(check){
@@ -96,13 +97,13 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
       }
       const content=append(el('span',null,'schedule-slot-copy'),
         el('strong',slot.time+' · '+slotTitle(slot)),
-        text(SCHEDULE_TYPES[slot.kind]+' · '+slotDetail(slot)+' · '+slot.minutes+' мин'));
+        text(SCHEDULE_TYPES[slot.kind]+' · '+slotDetail(slot)+' · '+slot.minutes+' мин'+(extra?' · Разовая':'')));
       const selectSlot=append(el(check?'label':'div',null,'schedule-slot-choice'),check,content);
       const feedback=!editingTemplate&&(draft().errors.get(slot.id)||current.issue);
       const contextual=append(el('div',null,'schedule-slot-main'),selectSlot,
         (current.existing||current.booking||feedback)&&text(current.existing?'Уже в расписании':feedback||'Ожидает подтверждения Google Календаря'));
       const action=current.existing?button('Открыть',()=>navigate(SCHEDULE_ROUTE+'/'+encodeURIComponent(current.existing)),'subtle'):
-        !current.booking&&button('Изменить',()=>editSlot(slot),'subtle');
+        !current.booking&&button('Изменить',()=>editSlot(slot,{extra}),'subtle');
       if(action)action.disabled=pending;
       return append(el('div',null,'panel schedule-slot'),contextual,action);
     }
@@ -118,7 +119,8 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
       const taking=chosen();
       const apply=button('Применить',()=>publish(taking),'primary');
       apply.disabled=pending||taking.length===0||events===null;
-      footer.replaceChildren(el('strong','К добавлению · '+taking.length),apply);
+      addCard.disabled=pending;
+      footer.replaceChildren(el('strong','К добавлению · '+taking.length),row(addCard,apply));
     }
     function draw() {
       if (!wrapper.isConnected) return;
@@ -129,22 +131,26 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
       controls.querySelectorAll('button,input').forEach(control=>{control.disabled=pending;});
       setStatus();
       const source=weeklyTemplate(state()), entries=slots(), content=[];
+      const extraIds=new Set(editingTemplate?[]:extraWeekSlots(state(),week).map(slot=>slot.id));
       if (editingTemplate) content.push(row(button('+ Добавить слот',()=>editSlot(null),'primary')));
       if (!source&&seedStatus&&!seedInFlight) content.push(button('Подобрать из расписания',seed,'subtle'));
       if (!entries.length&&source) content.push(text('В шаблоне пока нет слотов.'));
       for (const [index,label] of SCHEDULE_WEEKDAYS.entries()) {
         const items=entries.filter(slot=>slot.weekday===index);
         if (items.length) content.push(append(el('section',null,'stack calendar-day-entries'),
-          el('h2',label+(editingTemplate?'':' · '+formatDate(addDays(week,index))),'calendar-day'),...items.map(slotRow)));
+          el('h2',label+(editingTemplate?'':' · '+formatDate(addDays(week,index))),'calendar-day'),
+          ...items.map(slot=>slotRow(slot,extraIds.has(slot.id)))));
       }
       list.replaceChildren(...content);
       updateFooter();
     }
 
-    function editSlot(slot) {
+    function editSlot(slot,{extra=false}={}) {
       checkAdmin();
       const inTemplate=editingTemplate, revision=weeklyTemplate(state())?.revision;
-      modal(inTemplate?(slot?'Изменить слот шаблона':'Добавить слот в шаблон'):'Изменить на эту неделю',(form,enable)=>{
+      const title=inTemplate?(slot?'Изменить слот шаблона':'Добавить слот в шаблон'):
+        slot?'Изменить на эту неделю':'Добавить карточку на эту неделю';
+      modal(title,(form,enable)=>{
         const doc=form.ownerDocument;
         const kind=inlineSelect(doc,Object.entries(SCHEDULE_TYPES),slot?.kind??'group','Вид тренировки');
         const weekday=inlineSelect(doc,SCHEDULE_WEEKDAYS.map((label,index)=>[String(index),label]),String(slot?.weekday??0),'День недели');
@@ -200,11 +206,12 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
           } else {
             const error=issue(value);
             if(error)throw Error(error);
-            draft().overrides.set(value.id,value);
+            if(extra)await save(s=>saveExtraWeekSlot(s,week,value));
+            else draft().overrides.set(value.id,value);
             draft().errors.delete(value.id);
           }
         };
-      },{onSaved:draw,cancelLabel:'Назад'});
+      },{onSaved:draw,cancelLabel:'Назад',saveLabel:slot||inTemplate?'Сохранить':'Добавить в подборку'});
     }
     function removeSlot(slot,revision) {
       modal('Убрать слот из шаблона',form=>{

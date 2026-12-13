@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {beginCloudSync,prepareCloudWrite,trackCloudChanges} from '../src/cloud-state.js';
 import {clone,emptyState,validateState} from '../src/core.js';
-import {inspectWeekSlot,reserveWeekBooking,saveWeeklyTemplate,settleWeekBooking,suggestWeeklySlots,
+import {extraWeekSlots,inspectWeekSlot,reserveWeekBooking,saveExtraWeekSlot,saveWeeklyTemplate,settleWeekBooking,suggestWeeklySlots,
   templateSlotsOverlap,weekBooking,weeklyTemplate} from '../src/schedule-template.js';
 
 const group={id:'saturday',kind:'group',weekday:5,time:'10:00',minutes:90,location:'Калемегдан',coachId:'owner'};
@@ -58,4 +58,19 @@ test('template and confirmed bookings use ordinary cloud records and keep a stab
   assert.notEqual(reserveWeekBooking(state,'2026-12-21',group).id,first.id);
   trackCloudChanges(before,validateState(state));
   assert.equal(prepareCloudWrite(state).changes.events[template.id].slots.length,2);
+});
+
+test('extra slots survive reload for the chosen week without changing the template or reserving a booking',()=>{
+  const state=emptyState();
+  saveWeeklyTemplate(state,[group],undefined);
+  saveExtraWeekSlot(state,'2026-12-14',personal);
+  const edited={...personal,time:'18:00'};
+  saveExtraWeekSlot(state,'2026-12-14',edited);
+  const restored=validateState(clone(state));
+  assert.deepEqual(extraWeekSlots(restored,'2026-12-14'),[edited]);
+  assert.deepEqual(extraWeekSlots(restored,'2026-12-21'),[]);
+  assert.deepEqual(weeklyTemplate(restored).slots,[group]);
+  assert.equal(weekBooking(restored,'2026-12-14',personal.id),undefined);
+  reserveWeekBooking(restored,'2026-12-14',edited);
+  assert.throws(()=>saveExtraWeekSlot(restored,'2026-12-14',personal),/уже отправлена/);
 });
