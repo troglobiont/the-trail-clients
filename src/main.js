@@ -98,6 +98,7 @@ const telegramUI=createTelegramUI({state,el,append,button,row,field,input,text,s
   canManage:()=>ui.role==='superadmin',canConnect:()=>Boolean(state().settings.serviceURL&&window.TrailNative?.native)});
 const accountingUI=createAccountingUI({state,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,navigate,message,importLedger:()=>importDatabase(true),
   canManageTeam:()=>ui.role==='superadmin',
+  readAccountingSchedule:month=>calendarUI.accountingSchedule(month),
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}).filter(clientVisible),
   activateClient:(s,id,day)=>C.editClient(s,id,{status:'Активный',engagement:null,pause:null},day),
   pauseClientTariff:C.pauseClientTariff,

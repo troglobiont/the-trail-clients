@@ -4,6 +4,7 @@ import { changeImportedPayment, editableImportedPayment, importedPaymentOriginal
 import { teamMonthFinance } from './team.js';
 import { inlineSelect } from './inline-select.js';
 import { createReceiptRates, receiptEquivalent, receiptGoal, receiptProjection } from './receipt-equivalent.js';
+import { financeDifference, saveWeeklyFinanceCheckpoint, weeklyFinance } from './weekly-finance.js';
 
 const today = () => localDate();
 const currencyOptions = A.CURRENCIES.map(c => [c, ({ RSD: 'RSD · динары', RUB: 'RUB · рубли', EUR: 'EUR · евро', USD: 'USD · доллары' })[c]]);
@@ -16,7 +17,7 @@ const paymentLabels = {paid:'Закрыто',upcoming:'Срок впереди',
 const tariffOptions = Object.entries(A.TARIFF_LABELS).map(([key,label])=>[key,
   key==='gym'?'План Gym · тренировочный план':label]);
 
-export function createAccountingUI({ state, el, append, button, row, field, input, select, text, section, modal, commit, render, formatDate, openClient, navigate, message, importLedger, searchClients, activateClient, pauseClientTariff, canManageTeam }) {
+export function createAccountingUI({ state, el, append, button, row, field, input, select, text, section, modal, commit, render, formatDate, openClient, navigate, message, importLedger, searchClients, activateClient, pauseClientTariff, canManageTeam, readAccountingSchedule }) {
   let month = today().slice(0, 7);
   let tab = 'summary';
   let operationFilter = 'all';
@@ -1636,6 +1637,88 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     return {...data,team,entries:[...data.entries,...team.cash].sort((a,b)=>b.date.localeCompare(a.date))};
   }
 
+  function weeklyPanel(entries) {
+    const period=month, goal=receiptGoal(state().settings,period);
+    const heading=el('span',null,'account-weekly-heading');
+    const body=el('div',null,'stack account-weekly-body');
+    const fold=summaryFold('Как идёт месяц','account-weekly-'+period,[body]);
+    fold.classList.add('account-weekly');
+    fold.firstElementChild.replaceChildren(heading);
+    let quotes=rates.read();
+    const value=amounts=>{
+      const equivalent=receiptEquivalent(amounts,quotes,goal);
+      return equivalent.total==null?totals(amounts):(equivalent.used.length?'≈ ':'')+A.money(equivalent.total,'RSD');
+    };
+    const signed=amounts=>A.CURRENCIES.filter(currency=>amounts[currency]).map(currency=>
+      (amounts[currency]<0?'−':'+')+A.money(Math.abs(amounts[currency]),currency)).join(' · ');
+    const differs=amounts=>Object.values(amounts).some(Boolean);
+    const captions={pause:'Запланирована пауза',cancelled:'Персоналка не состоится или не состоялась',moved:'Перенос в пределах месяца',
+      restored:'Снова в прогнозе',added:'Добавлено в план поступлений',rate:'Изменилась стоимость',removed:'Позиция ушла из прогноза',
+      overdue:'Платёж просрочен',unreviewed:'Персоналка без отметки'};
+    const draw=(report,schedule,loading)=>{
+      const current=receiptEquivalent(report.forecast,quotes,goal), partial=report.active&&(!schedule?.live||report.unpriced);
+      const label=report.active?'Прогноз до конца месяца':'Итог месяца';
+      const gap=current.total==null||partial?'':current.remaining>0?'До цели '+A.money(current.remaining,'RSD'):'Цель достигнута';
+      heading.replaceChildren(append(el('span'),el('strong','Как идёт месяц'),text('Срез на '+formatDate(report.asOf))),
+        append(el('span',null,'account-weekly-total'),el('strong',value(report.forecast)),text(partial?'Неполный прогноз':label),
+          gap&&text(gap,current.remaining>0?'small danger-text':'small muted')));
+      const planCaption='Неделя '+formatDate(report.weekFrom)+'–'+formatDate(report.weekTo);
+      const week=group(planCaption,
+        line('План по датам оплат и занятий',report.weekPlanComplete?'':'Часть расписания может отсутствовать',value(report.weekPlan)),
+        line('Получено за неделю','',value(report.weekReceived)));
+      if (!report.future&&report.weekPlanComplete) {
+        const balance=financeDifference(report.weekReceived,report.weekPlanThrough);
+        const cutoff=report.weekThrough<report.weekTo?'К плану на '+formatDate(report.weekThrough):'';
+        week.append(line('Отклонение от плана недели',cutoff,signed(balance)||A.money(0,'RSD')));
+      }
+      if (report.planDates.length) {
+        week.append(summaryFold('Даты и суммы плана','account-weekly-plan-'+period,[
+          line('Абонементы','По срокам оплаты',value(report.weekSubscriptions)),
+          line('Персоналки','По расписанию',report.weekPlanComplete?value(report.weekPersonal):'—'),
+          ...report.planDates.map(({date,total,subscriptions,personal})=>line(formatDate(date),
+            [differs(subscriptions)&&'Абонементы '+totals(subscriptions),differs(personal)&&'Персоналки '+totals(personal)]
+              .filter(Boolean).join(' · '),value(total))),
+          report.baseline&&text('План зафиксирован '+formatDate(report.baseline.asOf)+'.')
+        ]));
+      }
+      const variance=report.reference&&financeDifference(report.forecast,report.reference.forecast);
+      const reasons=report.active&&group('Что изменило прогноз месяца',
+        variance&&schedule?.live&&differs(variance)&&line('Изменение с '+formatDate(report.reference.asOf),'С учётом новых оплат',signed(variance)),
+        ...report.changes.map(change=>line(clientName(change.clientId),
+          [captions[change.kind],change.previousDate?formatDate(change.previousDate)+' → '+formatDate(change.date)
+            :change.pauseFrom?'с '+formatDate(change.pauseFrom):formatDate(change.date)].join(' · '),
+          change.amount?signed({[change.currency]:change.amount}):change.kind==='moved'?'Без изменения прогноза':'')),
+        !report.changes.length&&text(report.reference?'Изменений расписания и начислений к прошлому срезу нет.':'Пока нет сохранённого среза для сравнения.'));
+      body.replaceChildren(week,...(reasons?[reasons]:[]),
+        ...(report.active?[summaryFold('Из чего складывается прогноз','account-weekly-breakdown-'+period,[
+          line('Уже получено','',value(report.receipts)),
+          line('Будущие оплаты абонементов','После зачёта авансов',value(report.subscriptions)),
+          line('Оплаты за будущие персоналки','После зачёта авансов',schedule?value(report.personal):'—'),
+          differs(report.debts)&&line('Долги вне прогноза','Даты погашения неизвестны',value(report.debts))
+        ])]:[]),
+        ...(loading?[text('Загружаю расписание персоналок…')]:!schedule?[text('Расписание недоступно. Суммы по персоналкам могут отсутствовать.')]:[]),
+        ...(schedule&&!schedule.live?[text('Сохранённое расписание от '+formatDate(schedule.asOf,true)+'.')]:[]),
+        ...(report.unpriced?[text('Персоналки без однозначного клиента или тарифа · '+report.unpriced)]:[]),
+        ...(report.unreviewed?[text('Прошедшие персоналки без отметки · '+report.unreviewed)]:[]),
+        ...(report.active&&current.used?.length?[text('Курс НБС на '+[...new Set(current.used.map(rate=>formatDate(rate.date)))].join(' · ')+'.')]:[]));
+    };
+    const calculate=schedule=>weeklyFinance(state(),{month:period,entries,schedule});
+    draw(calculate(),null,true);
+    void readAccountingSchedule(period).catch(()=>null).then(async schedule=>{
+      if (!fold.isConnected) return;
+      const report=calculate(schedule);
+      draw(report,schedule,false);
+      if (report.checkpoint) {
+        try { await commit(draft=>saveWeeklyFinanceCheckpoint(draft,report.checkpoint),false); }
+        catch { if (fold.isConnected) body.append(text('Не удалось сохранить срез для следующей сверки.')); }
+      }
+      const currencies={...report.forecast,...report.weekPlan,...report.weekReceived,...report.debts};
+      quotes=await rates.refresh(currencies);
+      if (fold.isConnected) draw(calculate(schedule),schedule,false);
+    });
+    return fold;
+  }
+
   function monthOperationLine(entry) {
     if (entry.operation) return operationLine(entry.operation);
     if (entry.row) return sourceLine(entry.row,entry.values);
@@ -1716,7 +1799,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       for (const [currency,amount] of Object.entries(amounts)) advertising[currency]=(advertising[currency]??0)+amount;
     }
     const source = sourceSummary(summary);
-    return [metrics,forecast,debtSummaryLine(),Object.keys(clientAdvances).length>0&&line('Авансы на балансе клиентов','На '+formatDate(asOf),totals(clientAdvances)),summaryFold('Возмещения','account-summary-reimbursements',[
+    return [metrics,weeklyPanel(entries),forecast,debtSummaryLine(),Object.keys(clientAdvances).length>0&&line('Авансы на балансе клиентов','На '+formatDate(asOf),totals(clientAdvances)),summaryFold('Возмещения','account-summary-reimbursements',[
       reimbursementsPanel({manage:true,period:month})
     ]),byDirection,personal,group('Расходы и остаток',
       line('Фактические расходы','',totals(summary.expenses)),

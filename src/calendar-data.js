@@ -33,8 +33,7 @@ export function createCalendarData({read,saved,save,now=Date.now}) {
     const value = rangeSlice(archives.get(range.from),range) || rangeSlice(current(),range);
     return value && {...value,mode:'saved'};
   }
-  async function loadHistory(month, force=false) {
-    const range = historyRange(month);
+  async function loadRange(range, force=false) {
     const {from,to} = range;
     const recent = rangeSlice(archives.get(from),range) || rangeSlice(cached,range);
     if (!force && recent && now()-Date.parse(recent.asOf)<60000) return recent;
@@ -49,10 +48,16 @@ export function createCalendarData({read,saved,save,now=Date.now}) {
     })().finally(()=>archiveLoads.delete(key)));
     try { return await archiveLoads.get(key); }
     catch(error) {
-      const value = historySnapshot(month);
+      const value = rangeSlice(archives.get(from),range) || rangeSlice(current(),range);
       if (!value) throw error;
-      return value;
+      return {...value,mode:'saved'};
     }
+  }
+  const loadHistory = async (month,force) => loadRange(historyRange(month),force);
+  function loadMonth(month) {
+    const from = month+'-01';
+    if (!validDate(from)) throw Error('Некорректный месяц расписания');
+    return loadRange({from,to:addDays(from,32).slice(0,7)+'-01'});
   }
   const refresh = (force=false) => {
     if (loading) return loading;
@@ -101,5 +106,5 @@ export function createCalendarData({read,saved,save,now=Date.now}) {
       throw error;
     }
   }
-  return {snapshot,refresh,historySnapshot,loadHistory,load,loadWeek,invalidate(){cached=null;archives.clear();}};
+  return {snapshot,refresh,historySnapshot,loadHistory,load,loadMonth,loadWeek,invalidate(){cached=null;archives.clear();}};
 }

@@ -237,6 +237,30 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const task = Object.values(s.tasks).find(item=>item.calendarEvent?.id===event.id);
     return calendarClient(event,s.clients,clientId || selectedClients.get(event.id) || event.clientId || task?.clientId);
   }
+  async function accountingSchedule(month) {
+    const data=await dataSource.loadMonth(month);
+    const s=state(),{operations}=accounting(s);
+    const outcomes=new Map(s.events.filter(entry=>entry.type===PERSONAL_COMPLETION).map(entry=>[entry.entityId,entry]));
+    const cancelled=Object.values(s.tasks).filter(task=>task.calendarEvent?.cancelled&&task.calendarEvent.start)
+      .map(task=>({...task.calendarEvent,clientId:task.clientId,title:'Персональная',kind:'personal'}));
+    for (const outcome of outcomes.values()) {
+      if (outcome.scheduleCancelled&&outcome.outcome==='not-held') cancelled.push({id:outcome.entityId,
+        title:'Персональная',start:outcome.start,end:outcome.end,clientId:outcome.clientId,location:outcome.location,cancelled:true});
+    }
+    const events=new Map([...cancelled,...data.events].map(event=>[event.id,event]));
+    const sessions=await Promise.all([...events.values()].filter(event=>event.kind!=='group').map(async event=>{
+      const date=localDate(new Date(event.start));
+      if(!date.startsWith(month+'-'))return null;
+      const {sessionId}=await sessionIds(event.id);
+      const operation=operations[sessionId];
+      const recorded=operation&&!operation.voided?operation:null;
+      const client=cancellationRecipients(s,event,selectedClients.get(event.id))[0];
+      const absent=event.cancelled||event.status==='cancelled'||skippedPersonal(event,outcomes.get(event.id));
+      return {key:sessionId,date,clientId:client?.id,place:calendarPlace(event.location),recorded,
+        ended:hasEnded(event),cancelled:Boolean(absent&&!recorded)};
+    }));
+    return {sessions:sessions.filter(Boolean),live:data.mode==='live',asOf:data.asOf};
+  }
   const template = createScheduleTemplateUI({
     state,isAdmin:()=>roleContext().role==='superadmin',el,append,button,row,field,input,text,modal,commit,formatDate,navigate,venues,
     readCalendar,writeCalendar,ownerCoachId:OWNER_COACH,clients:()=>searchClients(''),
@@ -625,6 +649,8 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
 
   async function changeEvent(event, action, changes) {
     const {start,end,location} = event;
+    const cancellation=action==='cancel'&&await sessionIds(event.id);
+    const client=cancellation&&cancellationRecipients(state(),event,selectedClients.get(event.id))[0];
     const response = await writeCalendar({eventId:event.id,action:action==='edit'?'edit-personal':'cancel-personal',
       expected:{start,end,location:location||''},...changes});
     if (action==='edit' && response.event?.id!==event.id || action==='cancel' && response.status!=='cancelled') {
@@ -635,7 +661,14 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       data.events = data.events.filter(item=>item.id!==event.id);
       if (action==='edit' && localDate(new Date(response.event.start)).startsWith(data.from.slice(0,7)+'-')) data.events.push(response.event);
     }
-    if (Object.values(state().tasks).some(task=>task.calendarEvent?.id===event.id)) await commit(s=>{
+    if (cancellation||Object.values(state().tasks).some(task=>task.calendarEvent?.id===event.id)) await commit(s=>{
+      if(cancellation){
+        const index=s.events.findIndex(entry=>entry.id===cancellation.sessionId&&entry.type===PERSONAL_COMPLETION);
+        const at=new Date().toISOString();
+        const entry={id:cancellation.sessionId,type:PERSONAL_COMPLETION,entityId:event.id,clientId:client?.id??null,
+          start,end,location:location||'',at:s.events[index]?.at??at,updatedAt:at,outcome:'not-held',scheduleCancelled:true};
+        if(index<0)s.events.push(entry);else s.events[index]=entry;
+      }
       for (const task of Object.values(s.tasks)) if (task.calendarEvent?.id===event.id) {
         if (action==='cancel') task.calendarEvent.cancelled = true;
         else {
@@ -1129,6 +1162,6 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       !event.cancelled&&eventLink(event,'Календарь'));
   }
 
-  return {schedule, todaySchedule, todayNotice, groupSchedule, session, book, linked, athleteMeetings,reviewNotice,
+  return {schedule, todaySchedule, todayNotice, groupSchedule, session, book, linked, athleteMeetings,reviewNotice,accountingSchedule,
     weekBuilder:template.page,refreshSchedule:()=>activeSchedule?.box.isConnected&&activeSchedule.refresh(),preload:()=>dataSource.refresh().catch(()=>{})};
 }

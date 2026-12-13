@@ -806,7 +806,7 @@ function hasClientAdvance(state,day,clientId,scope,replacedId) {
     (!clientId||o.advance.clientId===clientId)&&(!scope||o.advance.scope===scope));
 }
 
-function settleClientFunds(state, through, clientId, {credits,replacedId,excludeRecurringId}={}) {
+function settleClientFunds(state, through, clientId, {credits,replacedId,excludeRecurringId,asOf=through,plannedVisits,project=false}={}) {
   const accounts = new Map(),pools=new Map(),days=new Map(),wallets=new Map();
   const monthly=credits??(hasClientAdvance(state,through,clientId,'any',replacedId)
     ? directMonthlyCredits(state,through,replacedId,excludeRecurringId) : new Map());
@@ -826,9 +826,10 @@ function settleClientFunds(state, through, clientId, {credits,replacedId,exclude
     if(!pools.has(key))pools.set(key,[]);
     pools.get(key).push(account);
     const opening=service.openingCredit;
-    if(opening?.date<=through)addCredit(account,opening.date,opening.amount);
+    if(opening?.date<=asOf)addCredit(account,opening.date,opening.amount);
   }
-  const entries = operations(state).sort((a,b)=>a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const entries = [...operations(state).filter(operation=>operation.date<=asOf),...(plannedVisits??[])]
+    .sort((a,b)=>a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   for (const operation of entries) {
     if (operation.date > through) continue;
     if(operation.kind==='session'){
@@ -852,7 +853,7 @@ function settleClientFunds(state, through, clientId, {credits,replacedId,exclude
     }
   }
   const adjustmentByVisit=new Map();
-  for (const entry of activeDebtAdjustments(state,through)) {
+  for (const entry of activeDebtAdjustments(state,asOf)) {
     const visit = accounts.get(entry.serviceId)?.visits.get(entry.sessionId);
     if (visit) {
       onDay(entry.date).adjustments.push({visit,entry});
@@ -868,6 +869,7 @@ function settleClientFunds(state, through, clientId, {credits,replacedId,exclude
       if (service.endsOn && month>(service.billingSwitch?.month??service.endsOn.slice(0,7))) break;
       const charge=chargeFor(monthly,service,month);
       if (!charge?.remaining || charge.due<firstDeposit.date || charge.due>through) continue;
+      if (project && charge.due>=asOf && client?.status==='Активный' && client.plannedPause?.from<=charge.due) continue;
       const active=movements.length ? activeOn(movements,charge.due) :
         charge.due<through.slice(0,7)+'-01' || client?.status==='Активный';
       if (active) onDay(charge.due).group.push({service,month});
@@ -955,6 +957,17 @@ function settleClientFunds(state, through, clientId, {credits,replacedId,exclude
     }
   }
   return {accounts,wallets,monthly};
+}
+
+export function projectScheduledPayments(state, asOf, through, sessions) {
+  const plannedVisits = sessions.map(({key,date,service})=>({id:key,kind:'session',date,serviceId:service.id,
+    amount:service.rate,place:service.place,usePersonalAdvance:true}));
+  const credits = directMonthlyCredits(state,asOf);
+  const {accounts,monthly} = settleClientFunds(state,through,undefined,{credits,asOf,plannedVisits,project:true});
+  return {
+    subscription:(service,month)=>chargeFor(monthly,service,month)?.remaining??0,
+    personal:(service,key)=>accounts.get(service.id)?.visits.get(key)?.remaining??0
+  };
 }
 
 export function clientAdvanceSummary(state, clientId, through=localDate()) {
