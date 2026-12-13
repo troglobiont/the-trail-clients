@@ -256,7 +256,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       const recorded=operation&&!operation.voided?operation:null;
       const client=cancellationRecipients(s,event,selectedClients.get(event.id))[0];
       const absent=event.cancelled||event.status==='cancelled'||skippedPersonal(event,outcomes.get(event.id));
-      return {key:sessionId,date,clientId:client?.id,place:calendarPlace(event.location),recorded,
+      return {key:sessionId,date,start:event.start,clientId:client?.id,place:calendarPlace(event.location),recorded,
         ended:hasEnded(event),cancelled:Boolean(absent&&!recorded)};
     }));
     return {sessions:sessions.filter(Boolean),live:data.mode==='live',asOf:data.asOf};

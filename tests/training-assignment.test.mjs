@@ -5,6 +5,7 @@ import {createClient,emptyState} from '../src/core.js';
 import {OWNER_COACH,previewRoute,previewTrainingVisible} from '../src/role-preview.js';
 import {createStore} from '../src/store.js';
 import {applyTrainingAssignment,compareTrainingSessions,parseTrainingAssignment,trainingAssignmentFor} from '../src/training-assignment.js';
+import {combineAthleteWeek} from '../src/training-calendar-ui.js';
 
 const monday='2026-11-23';
 const source=(trainingPeaksId)=>({schemaVersion:1,trainingPeaksId,sources:{},entries:{},current:{},
@@ -74,4 +75,18 @@ test('external sessions keep their type and the report follows Sunday meetings',
   const gym={id:'calendar:gym',day:report.day,kind:'gym'};
   assert.deepEqual([...week.sessions,gym].sort(compareTrainingSessions).map(x=>x.id),['991','994','calendar:gym','993']);
   assert.throws(()=>parseTrainingAssignment(JSON.stringify({...packet,sessions:[{...report,day:workout.day}]})),/конце недели/u);
+});
+
+test('exercise cards stay with the selected workout through import and calendar matching',()=>{
+  const exerciseGuides=['kickstand-rdl','step','seated-calf-raise','farmer-carry','deadbug'];
+  const session={...workout,exerciseGuides,calendarEventId:'meeting-991'};
+  const parsed=parseTrainingAssignment(JSON.stringify({...packet,sessions:[session,packet.sessions[1]]}));
+  assert.deepEqual(parsed.sessions[0].exerciseGuides,exerciseGuides);
+  assert.equal(parsed.sessions[1].exerciseGuides,undefined);
+  const meeting={id:'calendar:meeting-991',calendarEventId:'meeting-991',day:workout.day,kind:'gym'};
+  const merged=combineAthleteWeek(parsed.sessions,[meeting]);
+  assert.deepEqual(merged.find(x=>x.id===meeting.id).exerciseGuides,exerciseGuides);
+  for(const invalid of [['../unapproved'],['step','step'],['constructor']]){
+    assert.throws(()=>parseTrainingAssignment(JSON.stringify({...packet,sessions:[{...session,exerciseGuides:invalid}]})),/фотокарточки/);
+  }
 });

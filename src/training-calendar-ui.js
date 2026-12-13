@@ -2,6 +2,7 @@ import {addDays,localDate,TIMEZONE} from './model-utils.js';
 import {normalizeSearch} from './core.js';
 import {athleteScheduleKinds} from './calendar-ui.js';
 import {mapsAnchor} from './training-venues-ui.js';
+import {exerciseGuidePanel} from './exercise-guides.js';
 import {
   applyTrainingAssignment,ASSIGNMENT_MAX_BYTES,compareTrainingSessions,parseTrainingAssignment,previewTrainingAssignment,trainingAssignmentFor
 } from './training-assignment.js';
@@ -31,7 +32,8 @@ export function combineAthleteWeek(assignments,meetings){
     const assignment=candidates?.length===1&&candidates[0];
     if(!assignment||assignment.day!==meeting.day)return meeting;
     consumed.add(assignment.id);
-    return {...meeting,title:assignment.title,description:assignment.description};
+    return {...meeting,title:assignment.title,description:assignment.description,
+      ...(assignment.exerciseGuides&&{exerciseGuides:assignment.exerciseGuides})};
   });
   return [...assignments.filter(item=>!consumed.has(item.id)),...scheduled].sort((left,right)=>
     compareTrainingSessions(left,right)||Number(!left.start)-Number(!right.start)||
@@ -62,7 +64,8 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       const sections=workouts.map(item=>{
         const description=describe(item);
         return append(el('section',null,'stack training-calendar-workout'),el('h2',item.title),
-          item.subtitle&&text(item.subtitle),mapsAnchor(el,item.mapUrl),description&&el('p',description,'training-calendar-description'));
+          item.subtitle&&text(item.subtitle),mapsAnchor(el,item.mapUrl),description&&el('p',description,'training-calendar-description'),
+          exerciseGuidePanel({el,append,button,text},item.exerciseGuides));
       });
       detail.replaceChildren(
         text(dateFormat.format(dateObject(day))+(day===today?' · Сегодня':'')),
@@ -228,7 +231,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     },{saveLabel:'Сохранить неделю'});
   }
 
-  function page(client,{calendar=false,canImport=false,back,selectedDay}={}){
+  function page(client,{calendar=false,canImport=false,canPreview=canImport,back,selectedDay,preferredId}={}){
     if(calendar)return athleteCalendar(client,selectedDay);
     const local=trainingAssignmentFor(state(),client);
     const heading=text('');
@@ -241,16 +244,18 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       publication,content,canImport&&row(button('Загрузить файл на устройство',()=>load(client),'subtle')));
     function showWeek(week,loading=false){
       heading.textContent=[client?.name,week&&range(week)].filter(Boolean).join(' · ');
-      content.replaceChildren(week?weekPanel(week):text(loading
+      content.replaceChildren(week?weekPanel(week,{preferredId}):text(loading
         ?'Проверяю облачную неделю…':'Личная тренировочная неделя пока не опубликована.'));
     }
     async function refresh(){
       try{
-        const remote=await readWeek(client.id,canImport);
+        const remote=await readWeek(client.id,canPreview);
         if(!out.isConnected)return;
         const published=checkedPublication(remote,client);
-        showWeek(published&&(!local||published.weekStart>=local.weekStart)?published:local);
+        const preview=canPreview&&checkedPublication({published:remote?.coachPreview},client);
+        showWeek(preview||(published&&(!local||published.weekStart>=local.weekStart)?published:local));
         publication.replaceChildren();
+        if(preview)publication.append(text('Предпросмотр тренера · содержит скрытую тренировку'));
         const ready=canImport&&remote?.prepared;
         if(!ready)return;
         publication.append(append(el('section',null,'panel stack'),

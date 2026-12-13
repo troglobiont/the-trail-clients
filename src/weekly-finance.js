@@ -99,11 +99,16 @@ export function weeklyFinance(state,{month,entries,schedule=null,now=new Date()}
       excluded:event.cancelled?'cancelled':null,excludedAmount:0,expected:0,...(needsReview&&{unreviewed:true})});
   }
   const projection=active?projectScheduledPayments(state,asOf,end,sessions):null;
-  const personalByKey=new Map(sessions.map(event=>[event.key,event.service]));
+  const personalByKey=new Map(sessions.map(event=>[event.key,event]));
+  const personalPayments=[];
   for (const item of items) {
-    const service=personalByKey.get(item.key);
-    if (service) item.expected=projection.personal(service,item.key);
+    const session=personalByKey.get(item.key);
+    if (!session) continue;
+    item.expected=projection.personal(session.service,item.key);
+    if (item.expected) personalPayments.push({clientId:item.clientId,date:item.date,start:session.start,place:session.service.place,
+      currency:item.currency,amount:item.amount,expected:item.expected});
   }
+  personalPayments.sort((a,b)=>a.date.localeCompare(b.date)||Date.parse(a.start??a.date)-Date.parse(b.start??b.date));
   for (const {client,charges} of monthlyPaymentRegister(state,month,asOf).clients) {
     for (const {service,charge} of charges) {
       const paused=active && client.status==='Активный' && client.plannedPause?.from<=charge.due;
@@ -129,13 +134,14 @@ export function weeklyFinance(state,{month,entries,schedule=null,now=new Date()}
       personal:amountsBy(daily,'amount',item=>item.kind==='personal')};
   });
   const changes=weeklyFinanceChanges(items,reference,schedule?.live,asOf);
+  const {totals:debts,people:debtors}=active&&!future?outstandingClientDebts(state,asOf):{totals:{},people:[]};
   return {
     month,asOf,active,future,weekFrom,weekTo,weekThrough,receipts,weekReceived,subscriptions,personal,forecast,baseline,reference,
     weekSubscriptions:amountsBy(weekItems,'amount',item=>item.kind==='subscription'),
     weekPersonal:amountsBy(weekItems,'amount',item=>item.kind==='personal'),
     planDates,weekPlan:amountsBy(weekItems,'amount'),weekPlanThrough:amountsBy(throughItems,'amount'),
     weekPlanComplete:Boolean(baseline||schedule?.live&&!unpriced),
-    debts:active&&!future?outstandingClientDebts(state,asOf).totals:{},
+    personalPayments,debts,debtors,
     changes,unpriced,unreviewed,
     checkpoint:active&&!future&&schedule?.live&&!unpriced&&!snapshots.some(entry=>snapshotWeek(entry)===monday)
       ? {id:snapshotType+'-'+month+'-'+monday,type:snapshotType,month,asOf,at:now.toISOString(),items,forecast}

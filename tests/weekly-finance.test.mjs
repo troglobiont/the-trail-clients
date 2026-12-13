@@ -49,12 +49,18 @@ test('a shared advance is counted once and covers calendar slots and subscriptio
   tariff(runner,'belgrade',800000,{day:18});
   tariff(runner,'personal',500000);
   tariff(runner,'personal',500000,{place:'Улица'});
-  A.saveClientAdvance(state,{clientId:runner.id,currency:'RSD',date:'2026-12-10',scope:'any',amount:1800000},'2026-12-13');
-  const sessions=[visit(runner,'gym','2026-12-15'),visit(runner,'outside','2026-12-19',{place:'Улица'}),visit(runner,'more','2026-12-22')];
+  A.saveClientAdvance(state,{clientId:runner.id,currency:'RSD',date:'2026-12-10',scope:'any',amount:1600000},'2026-12-13');
+  const earlyStart='2026-12-19T09:00:00+01:00';
+  const sessions=[visit(runner,'more','2026-12-22'),visit(runner,'gym','2026-12-15'),
+    visit(runner,'outside','2026-12-19',{place:'Улица',start:earlyStart})];
   const finance=report('2026-12-13',sessions);
-  assert.deepEqual(finance.receipts,{RSD:1800000});
+  assert.deepEqual(finance.receipts,{RSD:1600000});
   assert.deepEqual(finance.subscriptions,{});
-  assert.deepEqual(finance.personal,{RSD:500000});
+  assert.deepEqual(finance.personal,{RSD:700000});
+  assert.deepEqual(finance.personalPayments.map(({clientId,date,start,place,amount,expected})=>[clientId,date,start,place,amount,expected]),[
+    [runner.id,'2026-12-19',earlyStart,'Улица',500000,200000],
+    [runner.id,'2026-12-22',undefined,'Зал',500000,500000]
+  ]);
   assert.deepEqual(finance.forecast,{RSD:2300000});
   assert.equal(A.operations(state).length,1);
 });
@@ -74,6 +80,7 @@ test('forecast explains planned pause, cancellation and a move and keeps prior d
   assert.deepEqual(before.forecast,{RSD:1600000});
   assert.deepEqual(after.forecast,{RSD:400000});
   assert.deepEqual(after.debts,{RSD:600000});
+  assert.deepEqual(after.debtors.map(({client,totals})=>[client.id,totals]),[[runner.id,{RSD:600000}]]);
   assert.deepEqual(after.weekPlan,{RSD:1600000});
   assert.deepEqual(after.changes.map(({kind,amount})=>[kind,amount]),
     [['cancelled',-400000],['pause',-800000],['moved',0]]);

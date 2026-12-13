@@ -22,6 +22,7 @@ declare
   athlete text;
   ready jsonb;
   visible_week jsonb;
+  coach_preview jsonb;
 begin
   if uid is null or not exists (select 1 from trail_private.sync_accounts where owner = uid) then
     raise exception 'training-week-forbidden' using errcode = '42501';
@@ -40,10 +41,17 @@ begin
     ) into ready from trail_private.training_week_publications
       where owner = uid and client_id = p_client_id and prepared ->> 'athleteId' = athlete
         and (p_week_start is null or week_start = p_week_start)
+        and prepared ->> 'coachPreview' is distinct from 'true'
         and (published_at is null or prepared_at > published_at)
       order by week_start desc limit 1;
+    select prepared - 'coachPreview' into coach_preview
+      from trail_private.training_week_publications
+      where owner = uid and client_id = p_client_id and prepared ->> 'athleteId' = athlete
+        and prepared ->> 'coachPreview' = 'true' and prepared is distinct from published
+        and week_start = coalesce(p_week_start,date_trunc('week', now() at time zone 'Europe/Belgrade')::date);
   end if;
-  return jsonb_build_object('published', visible_week, 'prepared', ready);
+  return jsonb_build_object('published', visible_week, 'prepared', ready)
+    || case when coach_preview is null then '{}'::jsonb else jsonb_build_object('coachPreview',coach_preview) end;
 end;
 $$;
 
@@ -69,6 +77,7 @@ begin
   update trail_private.training_week_publications set published = prepared, published_at = prepared_at
     where owner = uid and client_id = p_client_id and week_start = p_week_start
       and prepared_at = p_checked_at and prepared ->> 'athleteId' = athlete
+      and prepared ->> 'coachPreview' is distinct from 'true'
       and (published_at is null or published_at < prepared_at)
     returning true into changed;
   if changed then return true; end if;

@@ -2338,7 +2338,8 @@ function render(){
     }
     else if(type==='training-plan'){
       if(previewTrainingVisible(state(),client,roleContext()))root.append(trainingCalendarUI.page(client,{
-        back:athlete?'#profile':'#client/'+client.id,canImport:ui.role==='superadmin'
+        back:athlete?'#profile':'#client/'+client.id,canImport:ui.role==='superadmin',
+        canPreview:ui.role==='superadmin'||ui.role==='coach',preferredId:target
       }));
       else navigate(athlete?'#profile':'#client/'+id);
     }

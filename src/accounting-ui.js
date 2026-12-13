@@ -1652,6 +1652,12 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const signed=amounts=>A.CURRENCIES.filter(currency=>amounts[currency]).map(currency=>
       (amounts[currency]<0?'−':'+')+A.money(Math.abs(amounts[currency]),currency)).join(' · ');
     const differs=amounts=>Object.values(amounts).some(Boolean);
+    const breakdown=(title,key,amount,detail,items)=>{
+      const block=summaryFold(title,'account-weekly-'+key+'-'+period,[text(detail),...items]);
+      block.firstElementChild.replaceChildren(append(el('span',null,'account-weekly-heading'),el('span',title),
+        el('strong',value(amount),'account-weekly-total')));
+      return block;
+    };
     const captions={pause:'Запланирована пауза',cancelled:'Персоналка не состоится или не состоялась',moved:'Перенос в пределах месяца',
       restored:'Снова в прогнозе',added:'Добавлено в план поступлений',rate:'Изменилась стоимость',removed:'Позиция ушла из прогноза',
       overdue:'Платёж просрочен',unreviewed:'Персоналка без отметки'};
@@ -1689,12 +1695,20 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
             :change.pauseFrom?'с '+formatDate(change.pauseFrom):formatDate(change.date)].join(' · '),
           change.amount?signed({[change.currency]:change.amount}):change.kind==='moved'?'Без изменения прогноза':'')),
         !report.changes.length&&text(report.reference?'Изменений расписания и начислений к прошлому срезу нет.':'Пока нет сохранённого среза для сравнения.'));
+      const personal=report.personalPayments.length?breakdown('Оплаты за будущие персоналки','personal-payments',report.personal,
+        'К получению после зачёта авансов',report.personalPayments.map(visit=>line(clientName(visit.clientId),
+          [visit.start?formatDate(visit.start,true):formatDate(visit.date),visit.place,
+            visit.amount>visit.expected&&A.money(visit.amount-visit.expected,visit.currency)+' из аванса'].filter(Boolean).join(' · '),
+          A.money(visit.expected,visit.currency))))
+        :line('Оплаты за будущие персоналки','После зачёта авансов',schedule?value(report.personal):'—');
+      const debts=report.debtors.length&&breakdown('Долги вне прогноза','debts',report.debts,
+        'Накопленный долг на '+formatDate(report.asOf)+' · даты погашения неизвестны',report.debtors.map(({client,totals:balance})=>
+          line(client.name,'',totals(balance),()=>openClient(client.id,{history:true}))));
       body.replaceChildren(week,...(reasons?[reasons]:[]),
         ...(report.active?[summaryFold('Из чего складывается прогноз','account-weekly-breakdown-'+period,[
           line('Уже получено','',value(report.receipts)),
           line('Будущие оплаты абонементов','После зачёта авансов',value(report.subscriptions)),
-          line('Оплаты за будущие персоналки','После зачёта авансов',schedule?value(report.personal):'—'),
-          differs(report.debts)&&line('Долги вне прогноза','Даты погашения неизвестны',value(report.debts))
+          personal,debts
         ])]:[]),
         ...(loading?[text('Загружаю расписание персоналок…')]:!schedule?[text('Расписание недоступно. Суммы по персоналкам могут отсутствовать.')]:[]),
         ...(schedule&&!schedule.live?[text('Сохранённое расписание от '+formatDate(schedule.asOf,true)+'.')]:[]),
