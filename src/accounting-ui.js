@@ -1681,6 +1681,14 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const {summary,team,entries} = monthFinance();
     const metrics = canManageTeam() ? receiptPanel(summary.receipts)
       : append(el('div', null, 'panel stack'), text('Получено за месяц'), totalDisplay(summary.receipts));
+    const subscriptions=month>=today().slice(0,7)&&A.monthlySubscriptionForecast(state(),month,today());
+    const forecast=subscriptions&&summaryFold('Ожидаемые абонементы · '+totals(subscriptions.expected),'account-subscription-forecast-'+month,[
+      text('Остаток по абонементам с предстоящими сроками оплаты.'),
+      ...(subscriptions.paused.length?[text('Исключены из прогноза на время запланированной паузы'),
+        ...subscriptions.paused.map(({client,service,charge})=>line(client.name,
+          serviceTitle(service)+' · срок '+formatDate(charge.due),A.money(charge.remaining,service.currency),
+          ()=>openClient(client.id)))]:[])
+    ]);
     const byDirection = group('Источники поступлений', ...Object.entries(statementLabels).map(([key,label])=>line(label,'',totals(summary.blocks[key]||{}))),
       summary.blocks.advance&&line('Внесено на баланс клиентов','',totals(summary.blocks.advance)));
     const lastDay = addDays(A.nextMonth(month)+'-01',-1);
@@ -1700,7 +1708,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       for (const [currency,amount] of Object.entries(amounts)) advertising[currency]=(advertising[currency]??0)+amount;
     }
     const source = sourceSummary(summary);
-    return [metrics,debtSummaryLine(),Object.keys(clientAdvances).length>0&&line('Авансы на балансе клиентов','На '+formatDate(asOf),totals(clientAdvances)),summaryFold('Возмещения','account-summary-reimbursements',[
+    return [metrics,forecast,debtSummaryLine(),Object.keys(clientAdvances).length>0&&line('Авансы на балансе клиентов','На '+formatDate(asOf),totals(clientAdvances)),summaryFold('Возмещения','account-summary-reimbursements',[
       reimbursementsPanel({manage:true,period:month})
     ]),byDirection,personal,group('Расходы и остаток',
       line('Фактические расходы','',totals(summary.expenses)),

@@ -67,6 +67,10 @@ export function validateState(s){
   if(s.settings.trainingWeek!==undefined)s.settings.trainingWeek=validateStoredTrainingWeek(s);
   if(s.settings.trainingAssignments!==undefined)s.settings.trainingAssignments=validateTrainingAssignments(s.settings.trainingAssignments);
   for(const client of Object.values(s.clients)){
+    const plan=client.plannedPause;
+    if(plan!==undefined&&(!plan||typeof plan.id!=='string'||!/^[-a-zA-Z0-9_]{1,180}$/u.test(plan.id)
+      ||!validDate(plan.from)||plan.contactOn!==null&&(!validDate(plan.contactOn)||plan.contactOn<=plan.from)
+      ||typeof plan.reason!=='string'||plan.reason.length>500))throw Error('Некорректная запланированная пауза');
     if(client.sportLog!==undefined)validateSportLog(client.sportLog);
     if(client.trainingPeaksLoad!==undefined)validateTrainingPeaksLoad(client.trainingPeaksLoad);
   }
@@ -139,6 +143,7 @@ export function editClient(s,clientId,values,day=localDate()){
   if (values.name && nameKey(values.name) !== nameKey(c.name)) ensureUniqueName(s,values.name,clientId);
   const allowed=['name','role','status','format','currentFormat','group','personal','basis','level','context','rules','telegram','engagement','teamRole','pause','billingNote','coachId'];
   for(const k of allowed)if(k in values)c[k]=values[k];
+  if(c.status!=='Активный'||c.role!=='Клиент')delete c.plannedPause;
   event(s,'client-edited',clientId,clientId);recordMovement(s,c,previous,day,previousPause);
 }
 
@@ -181,6 +186,39 @@ export function pauseActiveClient(s,clientId,day,pause,today=localDate()) {
     saveTariffPause(s,service.id,{from},today);
     tariffStarts[service.id]=from;
   }
+}
+
+export function scheduleClientPause(s,clientId,{from,contactOn=null,reason=''},expectedId,today=localDate()) {
+  const client=s.clients[clientId];
+  if(client?.status!=='Активный'||client.role!=='Клиент'||client.mergedInto)
+    throw Error('Запланировать паузу можно для активного клиента.');
+  if(client.plannedPause?.id!==expectedId)throw Error('План паузы изменился. Открой карточку заново.');
+  if(!validDate(from)||from<=today||contactOn&&(!validDate(contactOn)||contactOn<=from)||reason.length>500)
+    throw Error('Выбери будущую дату паузы. Дата связи должна быть позже.');
+  const plan={id:id('pause-plan'),from,contactOn:contactOn||null,reason:reason.trim()};
+  client.plannedPause=plan;
+  event(s,'client-pause-planned',clientId,plan.id,{day:from});
+}
+
+export function cancelScheduledPause(s,clientId,expectedId) {
+  const client=s.clients[clientId];
+  if(!client?.plannedPause||client.plannedPause.id!==expectedId)throw Error('План паузы уже изменился.');
+  delete client.plannedPause;
+  event(s,'client-pause-plan-cancelled',clientId,expectedId);
+}
+
+export function confirmScheduledPause(s,clientId,expectedId,today=localDate()) {
+  const plan=s.clients[clientId]?.plannedPause;
+  if(!plan||plan.id!==expectedId)throw Error('План паузы уже изменился.');
+  if(plan.from>today)throw Error('Подтвердить паузу можно с '+plan.from+'.');
+  const returning=Boolean(plan.contactOn);
+  pauseActiveClient(s,clientId,plan.from,{kind:returning?'planned':'open',returning,returnWindow:'',
+    contactOn:plan.contactOn,reason:plan.reason},today);
+}
+
+export function pausesToConfirm(s,today=localDate()) {
+  return filterClients(s,{role:'Клиент',status:'Активный'}).filter(c=>c.plannedPause?.from<=today)
+    .sort((a,b)=>a.plannedPause.from.localeCompare(b.plannedPause.from));
 }
 
 export function pauseClientTariff(s, serviceId, from, today = localDate(), until = null) {

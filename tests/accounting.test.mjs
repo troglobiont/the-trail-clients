@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as A from '../src/accounting.js';
-import { createClient, createTask, editClient, emptyState, exportState, keepClientActive, mergeState, parseImport, pauseActiveClient, pauseCandidates } from '../src/core.js';
+import { cancelScheduledPause, confirmScheduledPause, createClient, createTask, editClient, emptyState, exportState, keepClientActive,
+  mergeState, parseImport, pauseActiveClient, pauseCandidates, pausesToConfirm, scheduleClientPause } from '../src/core.js';
 import { createStore } from '../src/store.js';
 import { beginCloudSync, cloudData, receiveCloudData } from '../src/cloud-state.js';
 
@@ -33,6 +34,35 @@ test('pause review is manual and leaves prior debts outstanding without billing 
   assert.equal(client.pause.tariffStarts[tariff.id],'2026-12-04');
   assert.equal(A.monthlyCharge(state,A.accounting(state).services[tariff.id],'2026-12','2026-12-25'),null);
   assert.deepEqual(A.outstandingClientDebts(state,'2026-12-25').totals,{RSD:800000});
+});
+
+test('a planned pause affects the forecast first and requires confirmation before pausing the client or tariff',()=>{
+  const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-10-01');
+  const tariff=enrollment(state,client,{startsOn:'2026-10-01',day:20});
+  const today='2026-11-13', mustConfirm='2026-11-20';
+  const scope={from:mustConfirm,contactOn:'2026-12-20',reason:'Перерыв на месяц'};
+  assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).expected,{RSD:800000});
+  scheduleClientPause(state,client.id,scope,undefined,today);
+  const first=client.plannedPause.id;
+  assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).expected,{});
+  assert.equal(A.monthlySubscriptionForecast(state,'2026-11',today).paused[0].charge.remaining,800000);
+  assert.equal(A.monthlyCharge(state,tariff,'2026-11',today).remaining,800000);
+  assert.equal(client.status,'Активный');
+  assert.equal(A.activeService(tariff,mustConfirm),true);
+  assert.deepEqual(pausesToConfirm(state,today),[]);
+  assert.throws(()=>confirmScheduledPause(state,client.id,first,today),/можно с/);
+  cancelScheduledPause(state,client.id,first);
+  assert.deepEqual(A.monthlySubscriptionForecast(state,'2026-11',today).expected,{RSD:800000});
+  scheduleClientPause(state,client.id,scope,undefined,today);
+  assert.throws(()=>confirmScheduledPause(state,client.id,first,mustConfirm),/изменился/);
+  assert.deepEqual(pausesToConfirm(state,mustConfirm),[client]);
+  confirmScheduledPause(state,client.id,client.plannedPause.id,'2026-11-21');
+  assert.equal(client.status,'На паузе');
+  assert.equal(client.plannedPause,undefined);
+  assert.equal(client.pause.contactOn,scope.contactOn);
+  assert.equal(A.activeService(A.accounting(state).services[tariff.id],mustConfirm),false);
+  assert.deepEqual(A.outstandingClientDebts(state,'2026-11-21').totals,{RSD:800000});
+  assert.deepEqual(pausesToConfirm(state,'2026-11-21'),[]);
 });
 
 test('the debt balance excludes an invoice due today and counts a separate currency independently',()=>{

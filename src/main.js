@@ -447,27 +447,65 @@ function pauseEditor(client,{compact=false}={}) {
 }
 
 function clientPauseForm(client,charges) {
-  const day=input('date',C.localDate());day.max=C.localDate();
-  const pause=pauseEditor(client,{compact:true});
-  const element=append(el('div',null,'stack'),field('Пауза с',day),pause.element,
-    text('Начисления на паузе приостанавливаются. Ранее возникший долг остаётся к оплате.'));
+  const plan=client.plannedPause;
+  const day=input('date',plan?.from||C.localDate());
+  const pause=pauseEditor(plan?{pause:plan}:client,{compact:true});
+  const hint=text('');
+  const element=append(el('div',null,'stack'),field('Пауза с',day),pause.element,hint);
+  const future=()=>day.value>C.localDate();
+  const label=()=>future()?'Запланировать паузу':'Поставить на паузу';
+  const update=()=>{hint.textContent=future()
+    ?'Платежи со дня паузы уйдут из прогноза. В день начала в To‑Do появится подтверждение.'
+    :'Начисления на паузе приостанавливаются. Ранее возникший долг остаётся к оплате.';};
+  update();day.addEventListener('change',update);
   const save=()=>commit(s=>{
+    if(ui.role!=='superadmin')throw Error('Паузой управляет суперадмин.');
     if(charges){
       const current=C.pauseCandidates(s).get(client.id)??[];
       if(current.length!==charges.length||current.some(entry=>!charges.includes(entry.key)))throw Error('Список задолженностей изменился. Открой проверку заново.');
     }
+    const {contactOn,reason}=pause.values();
+    if(future())return C.scheduleClientPause(s,client.id,{from:day.value,contactOn,reason},plan?.id);
+    if(s.clients[client.id]?.plannedPause?.id!==plan?.id)throw Error('План паузы изменился. Открой карточку заново.');
     C.pauseActiveClient(s,client.id,day.value,pause.values());
   });
-  return {element,save};
+  return {element,save,label,day};
 }
 
 function openClientPause(client,charges) {
   if(ui.role!=='superadmin')return;
-  modal('Поставить на паузу',form=>{
+  modal(client.plannedPause?'Запланированная пауза':'Поставить на паузу',form=>{
     const pause=clientPauseForm(client,charges);
     append(form,text(client.name,'account-form-client'),pause.element);
+    pause.day.addEventListener('change',()=>{form.querySelector('.primary').textContent=pause.label();});
     return pause.save;
-  },{saveLabel:'На паузу'});
+  },{saveLabel:client.plannedPause?.from>C.localDate()?'Запланировать паузу':'Поставить на паузу'});
+}
+
+function reviewScheduledPause(client) {
+  const plan=client.plannedPause;
+  if(ui.role!=='superadmin'||!plan)return;
+  if(plan.from>C.localDate()){openClientPause(client);return;}
+  modal('Подтвердить паузу',form=>{
+    append(form,text(client.name,'account-form-client'),text('Пауза с '+formatDate(plan.from)),
+      plan.contactOn&&text('Связаться '+formatDate(plan.contactOn)),plan.reason&&text(plan.reason),
+      button('Отменить план паузы',()=>cancelPausePlan(client),'subtle'));
+    return ()=>commit(s=>{
+      if(ui.role!=='superadmin')throw Error('Паузой управляет суперадмин.');
+      C.confirmScheduledPause(s,client.id,plan.id);
+    });
+  },{saveLabel:'Подтвердить'});
+}
+
+function cancelPausePlan(client) {
+  if(ui.role!=='superadmin'||!client.plannedPause)return;
+  modal('Отменить план паузы?',form=>{
+    form.append(text(client.name+' · с '+formatDate(client.plannedPause.from)));
+    return ()=>commit(s=>{
+      if(ui.role!=='superadmin')throw Error('Паузой управляет суперадмин.');
+      C.cancelScheduledPause(s,client.id,client.plannedPause.id);
+    });
+  },{saveLabel:'Отменить план'});
 }
 
 function editClient(clientId=null,initialRole='Клиент',{openPause=false}={}) {
@@ -493,8 +531,10 @@ function editClient(clientId=null,initialRole='Клиент',{openPause=false}={
     form.append(c?section('Фамилия Имя',c.id+'-edit-name',[nameField]):nameField);
     if(canManageTeam&&c?.role==='Клиент'&&c.status==='Активный'){
       const pauseForm=clientPauseForm(c);
-      form.append(section('Поставить на паузу',c.id+'-edit-pause',[pauseForm.element,
-        button('Поставить на паузу',async()=>{await pauseForm.save();dialog.close();},'primary')]));
+      const action=button(pauseForm.label(),async()=>{await pauseForm.save();dialog.close();},'primary');
+      pauseForm.day.addEventListener('change',()=>{action.textContent=pauseForm.label();});
+      form.append(section(c.plannedPause?'Запланированная пауза':'Поставить на паузу',c.id+'-edit-pause',[
+        pauseForm.element,action,c.plannedPause&&button('Отменить план паузы',()=>cancelPausePlan(c),'subtle')]));
     }
     const classification=el('div',null,'stack');
     if(c?.status==='На паузе'){
@@ -1102,6 +1142,11 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
     groupEntries('returns-today','Возврат сегодня',returnsToday),
     groupEntries('contact-today','Связаться сегодня',contactToday)
   ].filter(Boolean);
+  const pauseReviews=ui.role==='superadmin'?C.pausesToConfirm(state(),today).map(client=>({
+    name:client.name,title:'Подтвердить паузу',due:client.plannedPause.from,open:()=>reviewScheduledPause(client)
+  })):[];
+  const pauseQueue=pauseReviews.length&&append(el('section',null,'stack'),
+    el('h2','Запланированные паузы','block-heading'),todoTiles(pauseReviews,today));
   const groups=Object.entries(categories).map(([key,label])=>groupEntries(key,label,
     ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today)))).filter(Boolean);
   const workouts=!athlete&&period!==-1&&calendarUI.todayNotice(()=>navigate(CALENDAR_TODAY_ROUTE));
@@ -1110,8 +1155,8 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
     ui.open.add(CALENDAR_REVIEW_SECTION);
     navigate(scheduleRoute);
   });
-  page.append(append(el('div',null,'stack'),workouts,...todayGroups,review,...groups));
-  if(!todayGroups.length&&!groups.length)page.append(text(period===null?'Открытых задач в этом разделе нет.':
+  page.append(append(el('div',null,'stack'),workouts,pauseQueue,...todayGroups,review,...groups));
+  if(!pauseQueue&&!todayGroups.length&&!groups.length)page.append(text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
   return page;
 }
@@ -1249,6 +1294,12 @@ function renderFeatures(client,{embedded=false}={}) {
 
 function pauseDetails(client) {
   const category = C.clientSection(client);
+  const plan=client.plannedPause;
+  if(client.status==='Активный'&&plan)return append(el('section',null,'stack'),
+    append(el('div',null,'row between'),el('strong','Пауза запланирована с '+formatDate(plan.from)),
+      ui.role==='superadmin'&&button(plan.from<=C.localDate()?'Подтвердить':'Изменить план',()=>reviewScheduledPause(client),'subtle')),
+    plan.contactOn&&text('Связаться · '+formatDate(plan.contactOn)),
+    ui.role==='superadmin'&&plan.from>C.localDate()&&button('Отменить план паузы',()=>cancelPausePlan(client),'subtle'));
   if (!['paused','archive'].includes(category)) return null;
   return append(el('section',null,'stack'),
     client.pause?.returnWindow&&text('Ориентир возврата · '+client.pause.returnWindow),

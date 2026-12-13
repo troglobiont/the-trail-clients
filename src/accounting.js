@@ -1516,6 +1516,19 @@ export function monthlyPaymentRegister(state, month, today = localDate(), tariff
   return {clients,expected,covered,remaining,adjustments,paid:clients.filter(person=>person.status==='paid').length};
 }
 
+export function monthlySubscriptionForecast(state,month,today=localDate()) {
+  const expected={}, paused=[];
+  for(const {client,charges} of monthlyPaymentRegister(state,month,today).clients){
+    for(const {service,charge} of charges){
+      if(!charge.remaining)continue;
+      if(client.status==='Активный'&&client.plannedPause?.from<=charge.due){
+        paused.push({client,service,charge});
+      } else if(charge.due>=today)addTotal(expected,service.currency,charge.remaining);
+    }
+  }
+  return {expected,paused};
+}
+
 export function openMonthlyPayments(state,month,today=localDate(),tariff='all'){
   const current=monthlyPaymentRegister(state,month,today,tariff);
   const clients=new Map(current.clients.map(({client,charges})=>[client.id,{
