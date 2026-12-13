@@ -2,12 +2,13 @@ import {addDays,localDate} from './model-utils.js';
 import {assignableGroupCoach,groupCancellations,groupStaffing,updateGroupStaffing} from './coach-accounting.js';
 import {calendarGroupCoach,coachContact,groupCoach,previewCoaches} from './role-preview.js';
 import {inlineSelect} from './inline-select.js';
+import {SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 
 export const GROUP_STAFFING_ROUTE='#todo/schedule/group-staffing';
 const expectedEvent=({start,end,location,coachName})=>({start,end,location,coachName});
 
 export function createGroupStaffingUI({state,context,el,append,text,button,row,field,modal,section,
-  input,formatDate,timeRange,navigate,commit,message,loadWeek,writeCalendar,eventKey,initialWeek,onWeekChange,copiedWeeks,cancelTraining,venues}){
+  input,formatDate,timeRange,navigate,commit,message,loadWeek,writeCalendar,eventKey,initialWeek,onWeekChange,cancelTraining,venues}){
   const today=localDate();
   const monday=addDays(today,-((new Date(today+'T12:00:00Z').getUTCDay()+6)%7));
   const viewer=context(),admin=viewer.role==='superadmin';
@@ -41,32 +42,6 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     const pending=editable&&current&&assigned&&
       (scheduled?.id!==current?.id||event.assignmentStatus!==(draft?'draft':'approved'));
     return {event,entry,current,draft,editable,canApprove,pending};
-  }
-
-  async function copyWeek(from){
-    const previous=await loadWeek(addDays(from,-7));
-    if(previous.mode!=='live')throw Error('Подключись к Google Календарю, чтобы скопировать неделю');
-    const groups=previous.events.filter(event=>event.kind==='group');
-    if(!groups.length){message('В предыдущей неделе нет групповых тренировок');return;}
-    modal('Как на прошлой неделе',form=>{
-      form.append(text(`Групповых встреч к переносу: ${groups.length}.`));
-      return async()=>{
-        const coaches=groups.flatMap(event=>{
-          const entry=groupStaffing(state(),event);
-          const responsible=entry?.draftCoachId||entry?.coachId;
-          const coachName=responsible&&state().clients[responsible]?.name;
-          return coachName?[{id:event.id,coachName,status:entry.draftCoachId?'draft':'approved'}]:[];
-        });
-        const result=await write({action:'copy-group-week',from,coaches});
-        if(result.sourceCount&&!result.failed)copiedWeeks.add(from);
-        await refresh(from);
-        if(!result.sourceCount){message('В предыдущей неделе нет групповых тренировок');return;}
-        const summary=[`Скопировано: ${result.created}`];
-        if(result.skipped)summary.push(`Уже есть: ${result.skipped}`);
-        if(result.failed)summary.push(`Не удалось скопировать: ${result.failed}. Можно повторить.`);
-        message(summary.join(' · '),Boolean(result.failed));
-      };
-    },{saveLabel:'Скопировать неделю'});
   }
 
   function chooseCoach(form,initial,label){
@@ -199,12 +174,10 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
       if(version!==request||!page.isConnected)return;
       const live=result.mode==='live';
       const items=result.events.filter(event=>event.kind==='group').map(event=>cardState(event,live));
-      const copied=copiedWeeks.has(from)||items.some(({event})=>event.copiedWeek===from);
-      const copy=admin&&live&&from>today&&button('Как на прошлой неделе',()=>copyWeek(from),copied?'staffing-copy-done':'primary');
-      if(copy&&copied)copy.title='Неделя уже скопирована';
+      const build=admin&&from>today&&button('Собрать неделю',()=>navigate(SCHEDULE_BUILDER_ROUTE),'primary');
       const confirm=admin&&items.some(item=>item.canApprove)&&button('Утвердить неделю',()=>approveWeek(items,from),'subtle staffing-approve');
       const cancelled=admin?groupCancellations(state(),from,lastDay):[];
-      const toolbar=(copy||confirm)&&row(copy,confirm);
+      const toolbar=(build||confirm)&&row(build,confirm);
       list.replaceChildren(...[range,toolbar,!live&&text('Показано сохранённое расписание. Действия доступны при подключении.'),
         ...(items.length?items.map(item=>card(item,from)):[text('На эту неделю групповых тренировок нет.')]),
         cancelled.length>0&&section('Отменённые · '+cancelled.length,'staffing-cancelled-'+from,cancelled.map(entry=>

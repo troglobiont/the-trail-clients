@@ -29,6 +29,7 @@ import {createTrainingVenuesUI} from './training-venues-ui.js';
 import {COACH_CASH,isGroupRecord} from './coach-accounting.js';
 import {createCoachAccountingUI} from './coach-accounting-ui.js';
 import {GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
+import {SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 import {isTeamMember,sharesTeamProfile,teamRole} from './team.js';
 import {createAthleteUI} from './athlete-ui.js';
 import {createSportLogUI} from './sport-log-ui.js';
@@ -2308,6 +2309,10 @@ function render(){
       ui.open.add(CALENDAR_REVIEW_SECTION);
       root.append(renderTodo('schedule',{reviewMonth:month}));
     }
+  }
+  else if(hash===SCHEDULE_BUILDER_ROUTE){
+    if(ui.role==='superadmin')root.append(calendarUI.weekBuilder());
+    else navigate(scheduleRoute);
   }
   else if(hash===GROUP_STAFFING_ROUTE)root.append(calendarUI.groupSchedule());
   else if(weekRoute)root.append(trainingWeekUI.page(hash,{canImport:ui.role==='superadmin'}));

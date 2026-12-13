@@ -16,6 +16,7 @@ import {validateTrainingAssignments} from './training-assignment.js';
 import {TRAINING_VENUE,validateTrainingVenues} from './training-venues.js';
 import {TASK_CATEGORY_EVENT,taskCategories,validateTaskCategories} from './task-category.js';
 import {coachQuestionRecipients} from './role-preview.js';
+import {validateWeeklySchedule} from './schedule-template.js';
 export { TIMEZONE, id, localDate, normalizeSearch, validDate, addDays } from './model-utils.js';
 
 export const SCHEMA=1;
@@ -61,6 +62,7 @@ export function validateState(s){
   validateAthletes(s);
   validateSportProfiles(s);
   validateTrainingVenues(s);
+  validateWeeklySchedule(s);
   validateTaskCategories(s);
   if(s.settings.trainingWeek!==undefined)s.settings.trainingWeek=validateStoredTrainingWeek(s);
   if(s.settings.trainingAssignments!==undefined)s.settings.trainingAssignments=validateTrainingAssignments(s.settings.trainingAssignments);

@@ -6,7 +6,7 @@ import {assignedCoach,calendarGroupCoach,coachClientVisible,coachContact,groupCo
 import {GROUP_REPORT,assignableGroupCoach,attendanceSummary,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,isSaturdayTraining,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
 import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
-import {personalCopyRow,personalCopyStatus} from './personal-week-copy.js';
+import {createScheduleTemplateUI,SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 import {inlineSelect} from './inline-select.js';
 
 const clock = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, hour:'2-digit', minute:'2-digit'});
@@ -202,7 +202,6 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
   const selectedClients = new Map();
   const aligning = new Set();
   let archiveView,staffingWeek,lastRetroBooking,activeSchedule;
-  const copiedGroupWeeks=new Set();
   const load = dataSource.load;
   const timeRange = event => clock.format(new Date(event.start)) + '–' + clock.format(new Date(event.end));
   const cancelTraining=createScheduleCancellation({state,service,roleContext,el,append,text,button,field,input,modal,formatDate,timeRange,message,
@@ -238,6 +237,26 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
     const task = Object.values(s.tasks).find(item=>item.calendarEvent?.id===event.id);
     return calendarClient(event,s.clients,clientId || selectedClients.get(event.id) || event.clientId || task?.clientId);
   }
+  const template = createScheduleTemplateUI({
+    state,isAdmin:()=>roleContext().role==='superadmin',el,append,button,row,field,input,text,modal,commit,formatDate,navigate,venues,
+    readCalendar,writeCalendar,ownerCoachId:OWNER_COACH,clients:()=>searchClients(''),
+    coaches:()=>previewCoaches(state()).flatMap(([key,label])=>{
+      const coach=coachContact(state(),key);
+      return assignableGroupCoach(coach)||key===OWNER_COACH&&!coach?[[key,coach?.name??label]]:[];
+    }),
+    calendarEntry:event=>{
+      const s=state(), kind=calendarKind(event);
+      if(kind==='group'){
+        const staffing=groupStaffing(s,event);
+        const coachId=groupCoach(event,s);
+        return {event:staffing?.cancellation?{...event,cancelled:true}:event,kind,coachId};
+      }
+      const client=cancellationRecipients(s,event)[0];
+      return {event,kind,clientId:client?.id,coachId:OWNER_COACH};
+    },
+    eligible:(clientId,kind,day)=>athleteScheduleKinds(state(),clientId,day).includes(kind),
+    timing:personalBookingTiming,refreshSchedule:()=>dataSource.invalidate()
+  });
   function visible(event,client,context){
     if(event.kind==='group')return previewGroupScheduleVisible(event,state(),context);
     if(context.role==='coach'){
@@ -430,8 +449,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       modal('Добавить тренировку',form=>{
         append(form,append(el('div',null,'stack'),
           button('Персональная',()=>bookPersonal(['gym','outside'].includes(kind)?kind:undefined,personalSaved),'subtle'),
-          button('Групповая',()=>bookGroup(refresh),'subtle'),
-          button('Как на прошлой неделе',()=>copyScheduleWeek(refresh),'subtle')));
+          button('Групповая',()=>bookGroup(refresh),'subtle')));
       },{saveLabel:null,cancelLabel:'Назад'});
     },'primary');
     const pull=append(el('div',null,'calendar-pull-status'),el('span',null,'calendar-pull-spinner'),el('span','Обновляю расписание…'));
@@ -454,101 +472,11 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       try{await refresh();}finally{pull.hidden=true;}
     },{passive:true});
     append(box,append(el('div',null,'page-title calendar-heading'),el('h2','Тренировки'),newTraining),
-      staffing,pull,status,append(el('div'),review&&review.node,archive.fold,upcomingSection));
+      (context.role==='superadmin'||staffing)&&row(context.role==='superadmin'&&
+        button('Собрать неделю',()=>navigate(SCHEDULE_BUILDER_ROUTE),'subtle'),staffing),
+      pull,status,append(el('div'),review&&review.node,archive.fold,upcomingSection));
     void update(false);
     return box;
-  }
-
-  function copyScheduleWeek(refresh){
-    const today=localDate();
-    const from=addDays(today,7-(new Date(today+'T12:00Z').getUTCDay()+6)%7);
-    const previous=addDays(from,-7);
-    const range=start=>formatDate(start)+' — '+formatDate(addDays(start,6));
-    let summary,hasIssues;
-    modal('Как на прошлой неделе',(form,enable)=>{
-      const choices=['group','gym','outside'].map(kind=>{
-        const control=input('checkbox');
-        control.checked=true;
-        return {kind,control};
-      });
-      const choice=(control,label)=>append(el('label',null,'checkbox'),control,el('span',label));
-      const status=text('','muted small');
-      status.setAttribute('role','status');
-      append(form,text(range(previous)+' → '+range(from)),
-        row(...choices.map(({kind,control})=>choice(control,TRAINING_KIND_LABELS[kind]))),text('Скопируются слоты. Описания тренировок останутся пустыми.'),status);
-      const update=()=>enable(choices.some(({control})=>control.checked));
-      for(const {control} of choices)control.addEventListener('change',update);
-      update();
-      return async()=>{
-        if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
-        const tasks=[];
-        if(choices[0].control.checked)tasks.push(['Группа',async()=>{
-          const source=await dataSource.loadWeek(previous);
-          if(source.mode!=='live')throw Error('Не удалось прочитать предыдущую неделю');
-          const coaches=source.events.filter(event=>event.kind==='group').flatMap(event=>{
-            const entry=groupStaffing(state(),event);
-            const coach=state().clients[entry?.draftCoachId||entry?.coachId];
-            return coach?[{id:event.id,coachName:coach.name,status:entry.draftCoachId?'draft':'approved'}]:[];
-          });
-          const result=await writeCalendar({action:'copy-group-week',from,coaches});
-          if(!Number.isInteger(result?.created))throw Error('Календарь не подтвердил запись');
-          if(result.sourceCount&&!result.failed)copiedGroupWeeks.add(from);
-          return {created:result.created,existing:result.skipped,skipped:0,failed:result.failed};
-        }]);
-        for(const {kind,control} of choices.slice(1)){
-          if(!control.checked)continue;
-          tasks.push([TRAINING_KIND_LABELS[kind],()=>copyPersonalWeek(from,kind)]);
-        }
-        enable(false);
-        for(const {control} of choices)control.disabled=true;
-        status.textContent='Создаю слоты…';
-        summary=[];hasIssues=false;
-        try{
-          for(const [label,copy] of tasks){
-            try{
-              const {created,existing,skipped,failed}=await copy();
-              hasIssues||=Boolean(skipped||failed);
-              summary.push([label+' · добавлено '+created,existing&&'уже было '+existing,
-                skipped&&'пропущено '+skipped,failed&&'ошибок '+failed].filter(Boolean).join(', '));
-            }catch(error){hasIssues=true;summary.push(label+' · '+error.message);}
-          }
-        }finally{
-          dataSource.invalidate();
-          void refresh();
-          for(const {control} of choices)control.disabled=false;
-          update();
-        }
-      };
-    },{saveLabel:'Скопировать слоты',onSaved:()=>message(summary.join(' · '),hasIssues)});
-  }
-
-  async function copyPersonalWeek(from,kind){
-    const data=await writeCalendar({action:'preview-personal-week',from,kind});
-    if(!Array.isArray(data?.source)||!Array.isArray(data.target))throw Error('Не удалось прочитать предыдущую неделю');
-    const target=data.target.map(event=>({...event,clientId:event.clientId||cancellationRecipients(state(),event)[0]?.id}));
-    const matchesPlace=location=>personalKind(calendarPlace(location))===kind;
-    let skipped=0,existing=0;
-    const rows=data.source.flatMap(event=>{
-      const client=cancellationRecipients(state(),event)[0];
-      const day=addDays(localDate(new Date(event.start)),7);
-      if(client?.status!=='Активный'||!athleteScheduleKinds(state(),client.id,day).includes(kind)){
-        skipped++;return [];
-      }
-      const row=personalCopyRow(event,client,day);
-      const issue=personalCopyStatus(row,target,from,matchesPlace);
-      if(issue==='existing'){existing++;return [];}
-      if(issue){skipped++;return [];}
-      return [row];
-    });
-    const result=rows.length?await writeCalendar({action:'publish-personal-week',from,kind,rows}):{results:[]};
-    if(!Array.isArray(result?.results)||result.results.length!==rows.length)
-      throw Error('Календарь не подтвердил запись');
-    return {
-      created:result.results.filter(item=>item.status==='created').length,
-      existing:existing+result.results.filter(item=>item.status==='existing').length,
-      skipped:skipped+result.results.filter(item=>['overlap','same-day'].includes(item.status)).length,
-      failed:result.results.filter(item=>!['created','existing','overlap','same-day'].includes(item.status)).length
-    };
   }
 
   function bookGroup(refresh){
@@ -595,7 +523,7 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
 
   function groupSchedule(){
     return createGroupStaffingUI({state,context:roleContext,el,append,text,button,row,field,input,modal,section,formatDate,timeRange,
-      navigate,commit,message,loadWeek:dataSource.loadWeek,initialWeek:staffingWeek,copiedWeeks:copiedGroupWeeks,onWeekChange:day=>{staffingWeek=day;},
+      navigate,commit,message,loadWeek:dataSource.loadWeek,initialWeek:staffingWeek,onWeekChange:day=>{staffingWeek=day;},
       writeCalendar:async action=>{
         try{return await writeCalendar(action);}
         finally{dataSource.invalidate();}
@@ -1202,5 +1130,5 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
   }
 
   return {schedule, todaySchedule, todayNotice, groupSchedule, session, book, linked, athleteMeetings,reviewNotice,
-    refreshSchedule:()=>activeSchedule?.box.isConnected&&activeSchedule.refresh(),preload:()=>dataSource.refresh().catch(()=>{})};
+    weekBuilder:template.page,refreshSchedule:()=>activeSchedule?.box.isConnected&&activeSchedule.refresh(),preload:()=>dataSource.refresh().catch(()=>{})};
 }

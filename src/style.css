@@ -725,3 +725,12 @@ body:has(.calendar-pull-status){overscroll-behavior-y:contain}
 .calendar-review-period{width:min(240px,100%);min-width:0}
 .calendar-review-link{width:100%;text-align:left;border-inline-start:3px solid currentColor}
 .calendar-today-link{width:100%;text-align:left;border-inline-start:3px solid var(--ink)}
+
+.schedule-builder-controls,.schedule-builder-footer{align-items:end;gap:8px}
+.schedule-builder-footer{align-items:center;border-top:1px solid var(--line);padding-top:10px}
+.schedule-slot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px}
+.schedule-slot-main,.schedule-slot-copy{min-width:0}
+.schedule-slot-choice{display:flex;align-items:center;gap:8px;margin:0;min-height:38px}
+.schedule-slot-choice input[type=checkbox]{width:18px;height:18px;flex:none;margin:0}
+.schedule-slot-copy{display:grid;gap:2px;overflow-wrap:anywhere}
+.schedule-slot .subtle{flex:none}
