@@ -110,7 +110,7 @@ const accountingUI=createAccountingUI({state,el,append,button,row,field,input,se
   }
 });
 const scheduleRoute='#todo/schedule';
-const trainingCalendarUI=createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,modal,navigate,message,save:fn=>commit(fn),
+const trainingCalendarUI=createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,navigate,message,
   readAthleteMeetings:(clientId,weekStart)=>calendarUI.athleteMeetings(clientId,weekStart),
   readGroupWeek:day=>trainingWeekUI.onlineWeek(day),
   readWeek:async(clientId,prepared,weekStart)=>{
@@ -118,7 +118,13 @@ const trainingCalendarUI=createTrainingCalendarUI({state,el,append,text,button,r
     if(!cloud||cloud.state().status==='disconnected')return null;
     return cloud.trainingWeek(clientId,prepared,weekStart);
   },
-  publishWeek:(clientId,week)=>cloud.publishTrainingWeek(clientId,week)
+  publishWeek:(clientId,week)=>cloud.publishTrainingWeek(clientId,week),
+  importWeeks:async weeks=>{
+    if(ui.role!=='superadmin')throw Error('Импорт недель доступен суперадмину.');
+    await cloudReady;
+    if(!cloud||cloud.state().status==='disconnected')throw Error('Для публикации недель подключи облако в настройках.');
+    return cloud.importTrainingWeeks(weeks);
+  }
 });
 const trainingWeekUI=createTrainingWeekUI({state,el,append,text,button,row,section,formatDate,modal,navigate,message,
   save:fn=>commit(fn),weekPanel:trainingCalendarUI.weekPanel,
@@ -150,7 +156,8 @@ const coachAccountingUI=createCoachAccountingUI({state,
   el,append,text,button,row,field,input,select,modal,commit,message,formatDate,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}).filter(clientVisible)});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
-  tariffsPanel:accountingUI.tariffsPanel,venuesUI:trainingVenuesUI,addCoach:()=>editClient(null,'Тренер'),
+  tariffsPanel:accountingUI.tariffsPanel,venuesUI:trainingVenuesUI,trainingImportPanel:trainingCalendarUI.importPanel,
+  addCoach:()=>editClient(null,'Тренер'),
   openTraining(entry){
     const route=CALENDAR_ARCHIVE_ROUTE+'/'+entry.day.slice(0,7)+'/'+encodeURIComponent(entry.calendarRef||entry.id);
     ui.trainingHistoryBack={route,back:location.hash};navigate(route);

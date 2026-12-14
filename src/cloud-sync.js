@@ -110,6 +110,7 @@ export function createCloudSync({ store, api, vault, onChange = () => {}, onRece
     garminConnection: (clientId,action) => request(token=>api.garminConnection(clientId,action,token)),
     trainingWeek: (clientId,prepared,weekStart) => request(token=>api.trainingWeek(clientId,prepared,token,weekStart)),
     publishTrainingWeek: (clientId,week) => request(token=>api.publishTrainingWeek(clientId,week,token)),
+    importTrainingWeeks: weeks => request(token=>api.importTrainingWeeks(weeks,token)),
     async restore() {
       const value = await vault.load();
       if (!value || !meta()) return;

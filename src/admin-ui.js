@@ -9,7 +9,7 @@ import {saveTaskCategory,taskCategories} from './task-category.js';
 const duration=minutes=>[Math.floor(minutes/60)?Math.floor(minutes/60)+' ч':'',minutes%60?minutes%60+' мин':''].filter(Boolean).join(' ')||'0 ч';
 const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'numeric',timeZone:'UTC'})
   .format(new Date(period+'-01T12:00:00Z')).replace(/\s*г\.$/u,'');
-export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,openTraining,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI}){
+export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,openTraining,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI,trainingImportPanel}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
   function sectionWithAction(title,key,children,onAction,objectName,label='+ Добавить'){
@@ -55,6 +55,7 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
     return append(el('div',null,'stack-lg admin-page'),el('h1',athlete?'Ещё':'Админ'),
       canManageTeam&&row(button('Старты',()=>navigate('#admin/races'),'subtle')),
       ui.role==='coach'&&row(button('Мой учёт',()=>navigate('#admin/my-account'),'subtle')),partners,team,tariffs,venues,types,
+      canManageTeam&&section('Импорт тренировочных планов','admin-training-import',[trainingImportPanel()]),
       athlete&&isOwnerPerson(person)&&section('Интеграции','preview-athlete-integrations',[
         button('Источники данных',()=>openClient(person.id,'sources'),'subtle')
       ]));

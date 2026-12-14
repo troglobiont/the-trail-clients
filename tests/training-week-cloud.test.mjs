@@ -35,3 +35,15 @@ test('a stale cloud revision reports a refresh action',async()=>{
     weekStart:'2026-11-23',checkedAt:'2026-11-25T18:40:00Z'
   },'session'),error=>error.status===409&&error.message.includes('Открой её ещё раз'));
 });
+
+test('a batch selection sends one authenticated import that also publishes the weeks',async()=>{
+  const weeks=[{athleteId:'12',weekStart:'2026-12-14'},{athleteId:'13',weekStart:'2026-12-14'}];
+  const api=createCloudAPI({url:'https://example.supabase.co',key:'sb_publishable_example',
+    request:async ({url,headers,data})=>{
+      assert.equal(new URL(url).pathname,'/rest/v1/rpc/trail_training_week_import');
+      assert.equal(headers.Authorization,'Bearer session');
+      assert.deepEqual(data,{p_weeks:weeks});
+      return {status:200,data:'["published","unchanged"]'};
+    }});
+  assert.deepEqual(await api.importTrainingWeeks(weeks,'session'),['published','unchanged']);
+});

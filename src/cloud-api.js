@@ -63,6 +63,9 @@ export function createCloudAPI({ url, key, request }) {
         p_client_id:clientId,p_week_start:week.weekStart,p_checked_at:week.checkedAt
       },token);
     },
+    importTrainingWeeks(weeks, token) {
+      return post('/rest/v1/rpc/trail_training_week_import', {p_weeks:weeks}, token);
+    },
     write(flight, token) { return post('/rest/v1/rpc/trail_sync_write_v2', { p_revision: flight.revision, p_request: flight.id, p_changes: flight.changes }, token); }
   };
 }

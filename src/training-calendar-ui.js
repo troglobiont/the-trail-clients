@@ -4,7 +4,7 @@ import {athleteScheduleKinds} from './calendar-ui.js';
 import {mapsAnchor} from './training-venues-ui.js';
 import {exerciseGuidePanel} from './exercise-guides.js';
 import {
-  applyTrainingAssignment,ASSIGNMENT_MAX_BYTES,compareTrainingSessions,parseTrainingAssignment,previewTrainingAssignment,trainingAssignmentFor
+  ASSIGNMENT_MAX_BYTES,compareTrainingSessions,parseTrainingAssignment,trainingAssignmentFor
 } from './training-assignment.js';
 
 const dayFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:TIMEZONE,weekday:'short'});
@@ -40,7 +40,7 @@ export function combineAthleteWeek(assignments,meetings){
     (left.start&&right.start?Date.parse(left.start)-Date.parse(right.start):0));
 }
 
-export function createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,modal,navigate,save,message,readWeek,publishWeek,readAthleteMeetings,readGroupWeek}){
+export function createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,navigate,message,readWeek,publishWeek,importWeeks,readAthleteMeetings,readGroupWeek}){
   const range=week=>formatDate(week.weekStart)+' — '+formatDate(addDays(week.weekStart,6))+' · '+week.weekStart.slice(0,4);
 
   function weekPanel(week,{preferredId,preferredDay,weekList,individualDots=false,onSelect,describe=session=>session.description,emptyDay=()=> 'Тренировка не назначена'}={}){
@@ -191,44 +191,54 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     return page;
   }
 
-  function load(client){
-    modal('Загрузить тренировки', (form,enable)=>{
-      const picker=el('input');picker.type='file';picker.accept='.json,application/json';
-      const status=el('div',null,'stack');
-      status.setAttribute('aria-live','polite');
-      append(form,append(el('label','Файл личной недели'),picker),status);
-      let candidate=null;
-      enable(false);
-      picker.addEventListener('change',async()=>{
-        const file=picker.files[0];
-        candidate=null;
-        enable(false);
-        status.replaceChildren();
-        if(!file)return;
-        try{
-          if(file.size>ASSIGNMENT_MAX_BYTES)throw Error('Размер файла недели превышает 128 КБ.');
-          const contents=await file.text();
-          if(picker.files[0]!==file||!picker.isConnected)return;
-          const week=parseTrainingAssignment(contents);
-          const changed=previewTrainingAssignment(state(),client.id,week);
-          append(status,el('strong',client.name+' · '+range(week)),
-            ...week.sessions.map(session=>text(formatDate(session.day)+' · '+session.title)),
-            !week.sessions.length&&text('В файле нет тренировок на эту неделю.'),
-            !changed&&text('Эта неделя уже сохранена.'));
-          if(changed){candidate=week;enable(true);}
-        }catch(error){
-          if(picker.files[0]===file&&picker.isConnected)status.append(text(error.message,'danger-text small'));
+  function importPanel(client,onPublished){
+    const picker=el('input');
+    picker.type='file';picker.accept='.json,application/json';picker.multiple=!client;picker.hidden=true;
+    const control=button('Импортировать и опубликовать',()=>picker.click(),'subtle');
+    const status=el('div',null,'stack');
+    status.setAttribute('aria-live','polite');
+    const reasons={unmatched:'Нет активной карточки с таким TrainingPeaks ID',ambiguous:'TrainingPeaks ID указан в нескольких карточках',
+      stale:'В приложении уже есть более свежая редакция',protected:'Для этой недели сохранён закрытый тренерский предпросмотр',
+      invalid:'Сервер отклонил формат недели'};
+    picker.addEventListener('change',async()=>{
+      const files=[...picker.files];
+      if(!files.length)return;
+      control.disabled=true;
+      status.replaceChildren(text('Загружаю планы в календари…'));
+      const pending=[],errors=[],seen=new Set();
+      let published=0,unchanged=0,lastWeek;
+      try{
+        for(const file of files){
+          try{
+            if(file.size>ASSIGNMENT_MAX_BYTES)throw Error('Файл недели превышает 128 КБ');
+            const week=parseTrainingAssignment(await file.text());
+            if(client&&client.athlete?.trainingPeaksId!==week.athleteId)throw Error('Файл относится к другому спортсмену');
+            const key=week.athleteId+'/'+week.weekStart;
+            if(seen.has(key))throw Error('Этот спортсмен и неделя уже есть в выбранных файлах');
+            seen.add(key);
+            pending.push({file,week});
+          }catch(error){errors.push(file.name+' · '+error.message);}
         }
-      });
-      return async()=>{
-        if(!candidate)throw Error('Сначала выбери файл недели.');
-        picker.disabled=true;
-        try{
-          const changed=await save(draft=>applyTrainingAssignment(draft,client.id,candidate));
-          message(changed?'Тренировки сохранены на этом устройстве.':'Эта неделя уже сохранена.');
-        }finally{picker.disabled=false;}
-      };
-    },{saveLabel:'Сохранить неделю'});
+        for(let offset=0;offset<pending.length;offset+=12){
+          const batch=pending.slice(offset,offset+12);
+          try{
+            const result=await importWeeks(batch.map(({week})=>week));
+            if(!Array.isArray(result)||result.length!==batch.length)throw Error('Сервер не подтвердил результат загрузки');
+            for(const [index,item] of result.entries()){
+              const {file,week}=batch[index];
+              if(item==='published'){published++;lastWeek=week.weekStart;}
+              else if(item==='unchanged'){unchanged++;lastWeek=week.weekStart;}
+              else errors.push(file.name+' · '+(reasons[item]||'Сервер не подтвердил публикацию'));
+            }
+          }catch(error){for(const {file} of batch)errors.push(file.name+' · '+error.message);}
+        }
+        status.replaceChildren(text('Опубликовано: '+published+' · Уже в календарях: '+unchanged+' · Пропущено: '+errors.length),
+          ...errors.map(error=>text(error,'warning-text small')));
+        if(lastWeek)await onPublished?.(lastWeek);
+      }finally{picker.value='';control.disabled=false;}
+    });
+    return append(el('div',null,'stack'),text(client?'Выбранный файл сразу появится в календаре спортсмена.'
+      :'Выбери файлы личных недель. Приложение найдёт спортсменов по TrainingPeaks ID и сразу опубликует планы.'),picker,control,status);
   }
 
   function page(client,{calendar=false,canImport=false,canPreview=canImport,back,selectedDay,preferredId}={}){
@@ -241,19 +251,19 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     const out=append(el('div',null,'stack-lg'),
       back&&row(button('← К профилю',()=>navigate(back),'subtle')),
       append(el('header',null,'stack'),el('h1','Детали тренировок'),heading),
-      publication,content,canImport&&row(button('Загрузить файл на устройство',()=>load(client),'subtle')));
+      publication,content,canImport&&importPanel(client,refresh));
     function showWeek(week,loading=false){
       heading.textContent=[client?.name,week&&range(week)].filter(Boolean).join(' · ');
       content.replaceChildren(week?weekPanel(week,{preferredId}):text(loading
         ?'Проверяю облачную неделю…':'Личная тренировочная неделя пока не опубликована.'));
     }
-    async function refresh(){
+    async function refresh(weekStart){
       try{
-        const remote=await readWeek(client.id,canPreview);
+        const remote=await readWeek(client.id,canPreview,weekStart);
         if(!out.isConnected)return;
         const published=checkedPublication(remote,client);
         const preview=canPreview&&checkedPublication({published:remote?.coachPreview},client);
-        showWeek(preview||(published&&(!local||published.weekStart>=local.weekStart)?published:local));
+        showWeek(preview||(published&&(weekStart||!local||published.weekStart>=local.weekStart)?published:local));
         publication.replaceChildren();
         if(preview)publication.append(text('Предпросмотр тренера · содержит скрытую тренировку'));
         const ready=canImport&&remote?.prepared;
@@ -277,5 +287,5 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     if(connected)void refresh();
     return out;
   }
-  return {page,weekPanel,readAthleteWeek};
+  return {page,weekPanel,readAthleteWeek,importPanel};
 }
