@@ -1,0 +1,211 @@
+import {askCoach} from '../src/core.js';
+import {hasExerciseGuide} from '../src/exercise-guides.js';
+import {athleteWeekStart,clientsState,guideKey,localDate,portalView,validDate,workoutKey} from './model.mjs';
+
+const accessCookie = 'trail_athlete_access';
+const refreshCookie = 'trail_athlete_refresh';
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+const emailPattern = /^[^\s@]{1,100}@[^\s@]{1,140}\.[^\s@]+$/;
+const cache = {'Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff'};
+const statuses = new Set(['completed','partial','skipped']);
+class HttpError extends Error {
+  constructor(status,code) { super(code); this.status=status; }
+}
+const fail = (status,code) => { throw new HttpError(status,code); };
+
+function response(status,body,extras={}) {
+  return Response.json(body,{status,headers:{...cache,...extras}});
+}
+
+function tokenCookie(request,name) {
+  return request.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
+}
+
+function claims(token) {
+  try {
+    const value = token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+    return JSON.parse(atob(value));
+  } catch { return {}; }
+}
+
+async function body(request) {
+  if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')??'')) fail(415,'invalid_request');
+  if (!request.body) fail(400,'invalid_request');
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size=0, text='';
+  try {
+    while (true) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      size+=value.length;
+      if (size>12288) { await reader.cancel(); fail(413,'invalid_request'); }
+      text+=decoder.decode(value,{stream:true});
+    }
+    const obj = JSON.parse(text+decoder.decode());
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail(400,'invalid_request');
+    return obj;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    fail(400,'invalid_request');
+  } finally { reader.releaseLock(); }
+}
+
+function normalizedEmail(value){
+  const email=typeof value==='string'?value.trim().toLowerCase():'';
+  if (email.length>254 || !emailPattern.test(email)) fail(400,'invalid_email');
+  return email;
+}
+
+function pathPrefix(value) {
+  if (typeof value !== 'string' || !value) throw Error('Portal backend configuration is incomplete');
+  return value.replace(/\/$/,'');
+}
+
+export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,now=()=>new Date(),fetcher=fetch}) {
+  const knownOrigin=new URL(origin);
+  const secure=knownOrigin.protocol==='https:';
+  if (!secure&&!['localhost','127.0.0.1','[::1]'].includes(knownOrigin.hostname)) throw Error('HTTPS is required outside loopback');
+  if (!authKey || !gatewayToken) throw Error('Portal backend credentials are required');
+  const auth=pathPrefix(authURL),rest=pathPrefix(restURL);
+  const cookiePrefix=secure?'__Host-':'';
+  const cookieName=name=>cookiePrefix+name;
+  const requestToken=(request,name)=>tokenCookie(request,cookieName(name));
+  const setSession=(value,expire=false) => {
+    const headers=new Headers();
+    const cookieOptions='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'');
+    headers.append('Set-Cookie',cookieName(accessCookie)+'='+(expire?'':value.access_token)+cookieOptions+'; Max-Age='+(expire?0:7200));
+    headers.append('Set-Cookie',cookieName(refreshCookie)+'='+(expire?'':value.refresh_token)+cookieOptions+'; Max-Age='+(expire?0:1209600));
+    return headers;
+  };
+  function sessionResponse(value,expire=false,status=200){
+    return Response.json({ok:!expire || status===200,...(status===401&&{error:'sign_in'})},
+      {status,headers:new Headers([...Object.entries(cache),...setSession(value,expire)])});
+  }
+
+  async function api(base,path,{key,bearer=key,method='POST',data}={}) {
+    const r=await fetcher(base+path,{method,redirect:'error',signal:AbortSignal.timeout(10000),
+      headers:{apikey:key,Authorization:'Bearer '+bearer,...(data!==undefined&&{'Content-Type':'application/json'})},
+      ...(data!==undefined&&{body:JSON.stringify(data)})});
+    return {status:r.status,ok:r.ok,result:r.status===204?null:await r.json().catch(()=>null)};
+  }
+  async function rpc(name,data) {
+    const r=await api(rest,'/rpc/trail_athlete_portal_'+name,{key:gatewayToken,data});
+    if (r.ok) return r.result;
+    if (r.result?.code==='42501') fail(403,'access_revoked');
+    if (r.result?.code==='P0002') fail(404,'not_found');
+    fail(503,'unavailable');
+  }
+  async function identity(token) {
+    if (!token || token.length>6000) fail(401,'sign_in');
+    const r=await api(auth,'/user',{key:authKey,bearer:token,method:'GET'});
+    if (!r.ok) { if (r.status>=500) fail(503,'unavailable'); fail(401,'sign_in'); }
+    // Auth just verified this token. The session ID must also still exist when SQL reads the grant.
+    const {session_id:session}=claims(token);
+    if (!uuid.test(r.result?.id || '') || !uuid.test(session || '')) fail(401,'sign_in');
+    return {p_user:r.result.id,p_session:session,email:r.result.email};
+  }
+  const principal = ({p_user,p_session}) => ({p_user,p_session});
+  const source=(person,week)=>rpc('source',{...principal(person),p_week:week});
+
+  return async request=>{
+    try {
+      const url=new URL(request.url);
+      if (url.origin!==knownOrigin.origin) fail(421,'invalid_origin');
+      if (request.method==='POST' && request.headers.get('origin')!==knownOrigin.origin) fail(403,'invalid_origin');
+      const path=url.pathname;
+      const today=localDate(now());
+      if (request.method==='POST' && path==='/api/auth/code') {
+        const email=normalizedEmail((await body(request)).email);
+        if (await rpc('invited',{p_email:email})) {
+          const result=await api(auth,'/otp',{key:authKey,data:{email,create_user:false}});
+          if (!result.ok && result.status!==429) fail(503,'unavailable');
+        }
+        return response(202,{ok:true});
+      }
+      if (request.method==='POST' && path==='/api/auth/verify') {
+        const input=await body(request),email=normalizedEmail(input.email);
+        if (!/^\d{6}$/.test(input.code||'') || !await rpc('invited',{p_email:email})) fail(400,'bad_code');
+        const verified=await api(auth,'/verify',{key:authKey,data:{email,token:input.code,type:'email'}});
+        if (!verified.ok) { if (verified.status>=500) fail(503,'unavailable'); fail(400,'bad_code'); }
+        await source(await identity(verified.result.access_token),athleteWeekStart(today));
+        return sessionResponse(verified.result);
+      }
+      if (request.method==='POST' && path==='/api/auth/refresh') {
+        const refresh=requestToken(request,refreshCookie);
+        if (!refresh) return sessionResponse(null,true,401);
+        const result=await api(auth,'/token?grant_type=refresh_token',{key:authKey,data:{refresh_token:refresh}});
+        if (!result.ok) { if (result.status>=500) fail(503,'unavailable'); return sessionResponse(null,true,401); }
+        await source(await identity(result.result.access_token),athleteWeekStart(today));
+        return sessionResponse(result.result);
+      }
+      if (request.method==='POST' && path==='/api/auth/logout') {
+        const endpoint='/logout?scope=local';
+        const token=requestToken(request,accessCookie);
+        const ended=token?await api(auth,endpoint,{key:authKey,bearer:token}):null;
+        if (ended?.status>=500) fail(503,'unavailable');
+        if (!ended?.ok && requestToken(request,refreshCookie)) {
+          const fresh=await api(auth,'/token?grant_type=refresh_token',{key:authKey,data:{refresh_token:requestToken(request,refreshCookie)}});
+          if (fresh.status>=500) fail(503,'unavailable');
+          if (fresh.ok) {
+            const revoke=await api(auth,endpoint,{key:authKey,bearer:fresh.result.access_token});
+            if (!revoke.ok) fail(503,'unavailable');
+          }
+        }
+        return sessionResponse(null,true);
+      }
+      if (request.method==='GET' && path==='/api/me') {
+        const person=await identity(requestToken(request,accessCookie));
+        const week=url.searchParams.get('week')??athleteWeekStart(today);
+        if (!validDate(week)||week!==athleteWeekStart(week)||[...url.searchParams].some(([key])=>key!=='week')
+          || url.searchParams.getAll('week').length>1) fail(400,'invalid_week');
+        return response(200,portalView(await source(person,week),{identity:person,week,today}));
+      }
+      if (request.method==='GET' && path.startsWith('/api/guides/')) {
+        const person=await identity(requestToken(request,accessCookie));
+        const parts=path.slice('/api/guides/'.length).split('/');
+        const workout=workoutKey.exec(parts[0]);
+        if (parts.length!==2 || !workout || !validDate(workout[1]) || !guideKey.test(parts[1]) || !hasExerciseGuide(parts[1]))
+          fail(404,'not_found');
+        const from=workout[1];
+        const view=portalView(await source(person,from),{identity:person,week:from,today});
+        if (!view.calendar.sessions.some(item=>(item.id===workout[0] || item.resultId===workout[0] || item.guideId===workout[0])
+          && item.guides.includes(parts[1]))) fail(404,'not_found');
+        const picture=await assets(parts[1]);
+        if (!picture) fail(404,'not_found');
+        return new Response(picture,{headers:{...cache,'Content-Type':'image/webp'}});
+      }
+      if (request.method==='POST' && path==='/api/result') {
+        const person=await identity(requestToken(request,accessCookie));
+        const input=await body(request),workout=workoutKey.exec(input.workout||'');
+        if (!workout || !validDate(workout[1]) || !statuses.has(input.status) || typeof input.comment!=='string'||input.comment.length>800)
+          fail(400,'invalid_result');
+        return response(200,await rpc('result',{...principal(person),p_week:workout[1],p_workout:workout[2],
+          p_status:input.status,p_comment:input.comment}));
+      }
+      if (request.method==='POST' && path==='/api/question') {
+        const person=await identity(requestToken(request,accessCookie));
+        const input=await body(request);
+        if (!uuid.test(input.request||'') || typeof input.text!=='string'||!input.text.trim()||input.text.length>4000
+          || typeof input.coach!=='string'||input.coach.length>180) fail(400,'invalid_question');
+        const recordId='record-'+input.request;
+        for (let attempt=0;attempt<4;attempt++) {
+          const snapshot=await source(person,athleteWeekStart(today)),state=clientsState(snapshot);
+          const existing=state.records[recordId];
+          const before=state.events.length;
+          let task;
+          try { task=askCoach(state,snapshot.clientId,input.coach,input.text,recordId); }
+          catch { fail(400,'invalid_question'); }
+          if (existing) return response(200,{id:task.id});
+          const ok=await rpc('question',{...principal(person),p_revision:snapshot.revision,
+            p_record:state.records[recordId],p_task:task,p_events:state.events.slice(before)});
+          if (ok) return response(201,{id:task.id});
+        }
+        fail(409,'try_again');
+      }
+      fail(404,'not_found');
+    } catch(error) {
+      return response(error instanceof HttpError?error.status:503,{error:error instanceof HttpError?error.message:'unavailable'});
+    }
+  };
+}

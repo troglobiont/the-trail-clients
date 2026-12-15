@@ -40,7 +40,7 @@ export function combineAthleteWeek(assignments,meetings){
     (left.start&&right.start?Date.parse(left.start)-Date.parse(right.start):0));
 }
 
-export function createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,navigate,message,readWeek,publishWeek,importWeeks,readAthleteMeetings,readGroupWeek}){
+export function createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,navigate,message,readWeek,publishWeek,importWeeks,readAthleteMeetings,readGroupWeek,readPortalResults}){
   const range=week=>formatDate(week.weekStart)+' — '+formatDate(addDays(week.weekStart,6))+' · '+week.weekStart.slice(0,4);
 
   function weekPanel(week,{preferredId,preferredDay,weekList,individualDots=false,onSelect,describe=session=>session.description,emptyDay=()=> 'Тренировка не назначена'}={}){
@@ -65,7 +65,10 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
         const description=describe(item);
         return append(el('section',null,'stack training-calendar-workout'),el('h2',item.title),
           item.subtitle&&text(item.subtitle),mapsAnchor(el,item.mapUrl),description&&el('p',description,'training-calendar-description'),
-          exerciseGuidePanel({el,append,button,text},item.exerciseGuides));
+          exerciseGuidePanel({el,append,button,text},item.exerciseGuides),
+          item.portalResult&&append(el('section',null,'stack'),el('strong','Отметка спортсмена'),
+            text({completed:'Выполнено',partial:'Выполнено частично',skipped:'Пропущено'}[item.portalResult.status]),
+            item.portalResult.comment&&text(item.portalResult.comment,'training-calendar-description')));
       });
       detail.replaceChildren(
         text(dateFormat.format(dateObject(day))+(day===today?' · Сегодня':'')),
@@ -101,6 +104,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
         control.classList.add('training-calendar-session-marked');
         if(session.kind)control.dataset.kind=session.kind;
       }
+      control.dataset.workoutId=session.id;
       control.lastChild.setAttribute('aria-hidden','true');
       sessionControls.push([session,control]);
       list.append(control);
@@ -248,6 +252,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     const publication=el('div',null,'stack');
     publication.setAttribute('aria-live','polite');
     const content=el('div',null,'stack');
+    let request=0;
     const out=append(el('div',null,'stack-lg'),
       back&&row(button('← К профилю',()=>navigate(back),'subtle')),
       append(el('header',null,'stack'),el('h1','Детали тренировок'),heading),
@@ -258,14 +263,17 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
         ?'Проверяю облачную неделю…':'Личная тренировочная неделя пока не опубликована.'));
     }
     async function refresh(weekStart){
+      const current=++request;
       try{
         const remote=await readWeek(client.id,canPreview,weekStart);
-        if(!out.isConnected)return;
+        if(!out.isConnected||current!==request)return;
         const published=checkedPublication(remote,client);
         const preview=canPreview&&checkedPublication({published:remote?.coachPreview},client);
-        showWeek(preview||(published&&(weekStart||!local||published.weekStart>=local.weekStart)?published:local));
+        const selected=preview||(published&&(weekStart||!local||published.weekStart>=local.weekStart)?published:local);
+        showWeek(selected);
         publication.replaceChildren();
         if(preview)publication.append(text('Предпросмотр тренера · содержит скрытую тренировку'));
+        if(selected&&canPreview&&readPortalResults)void loadResults(selected,current);
         const ready=canImport&&remote?.prepared;
         if(!ready)return;
         publication.append(append(el('section',null,'panel stack'),
@@ -276,11 +284,25 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
             message('Неделя опубликована');
           },'primary'))));
       }catch(error){
-        if(!out.isConnected)return;
+        if(!out.isConnected||current!==request)return;
         showWeek(local);
         publication.replaceChildren(text(error.message,'warning-text small'),
           row(button('Повторить',refresh,'subtle')));
       }
+    }
+    async function loadResults(week,current){
+      let results;
+      try{results=await readPortalResults(client.id,week.weekStart);}
+      catch(error){
+        if(out.isConnected&&current===request&&error.status!==404)publication.append(text('Не удалось обновить отметки спортсмена.','warning-text small'));
+        return;
+      }
+      if(!out.isConnected||current!==request||!Array.isArray(results)||!results.length)return;
+      const byWorkout=new Map(results.map(result=>[result.workoutId,result]));
+      const active=content.querySelector('.training-calendar-session[aria-pressed="true"]');
+      const selected=active?.dataset.workoutId;
+      const annotated={...week,sessions:week.sessions.map(workout=>({...workout,portalResult:byWorkout.get(workout.id)}))};
+      content.replaceChildren(weekPanel(annotated,{preferredId:selected||preferredId}));
     }
     const connected=Boolean(client?.athlete?.trainingPeaksId);
     showWeek(local,connected);

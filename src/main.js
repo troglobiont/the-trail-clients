@@ -119,6 +119,7 @@ const trainingCalendarUI=createTrainingCalendarUI({state,el,append,text,button,r
     return cloud.trainingWeek(clientId,prepared,weekStart);
   },
   publishWeek:(clientId,week)=>cloud.publishTrainingWeek(clientId,week),
+  readPortalResults:(clientId,weekStart)=>cloud?.athletePortalResults(clientId,weekStart),
   importWeeks:async weeks=>{
     if(ui.role!=='superadmin')throw Error('Импорт недель доступен суперадмину.');
     await cloudReady;
@@ -1561,6 +1562,40 @@ function athleteProgress(client){
       client.camps.map(camp=>text(camp.name+' · '+camp.status))));
 }
 
+function athletePortalAccessPanel(client){
+  const content=el('div',null,'stack');
+  const panel=section('Доступ к кабинету',client.id+'-portal-access',[content]);
+  let requesting=false;
+  async function refresh(){
+    if(requesting||!panel.open)return;
+    requesting=true;content.replaceChildren(text('Проверяю доступ…'));
+    try {
+      await cloudReady;
+      if(!cloud||cloud.state().status==='disconnected')throw Error('Подключи облако в настройках.');
+      const current=await cloud.athletePortalStatus(client.id);
+      const grant=()=>modal('Привязать аккаунт спортсмена',form=>{
+        const email=input('email');email.required=true;email.maxLength=254;
+        append(form,text('Используй заранее подготовленный аккаунт спортсмена. Привязка не отправляет письмо.'),
+          field('Подтверждённая почта',email));
+        return async()=>{
+          if(!email.checkValidity()||!email.value.trim())throw Error('Проверь адрес почты.');
+          if(!await cloud.athletePortalAccess(client.id,email.value.trim()))throw Error('Аккаунт уже связан с другой карточкой.');
+        };
+      },{saveLabel:'Привязать',onSaved:()=>void refresh()});
+      const revoke=()=>modal('Отозвать доступ',form=>{
+        form.append(text('Спортсмену потребуется новая привязка и новый вход.'));
+        return ()=>cloud.athletePortalAccess(client.id,null);
+      },{saveLabel:'Отозвать',onSaved:()=>void refresh()});
+      content.replaceChildren(...(current?[text('Доступ открыт · '+current.email),button('Отозвать доступ',revoke,'subtle')]:
+        [text('Доступ закрыт'),button('Привязать аккаунт',grant,'subtle')]));
+    }catch(error){content.replaceChildren(text(error.message,'warning-text small'),button('Повторить',refresh,'subtle'));}
+    finally{requesting=false;}
+  }
+  panel.addEventListener('toggle',()=>void refresh());
+  if(panel.open)queueMicrotask(refresh);
+  return panel;
+}
+
 function renderClient(clientId,targetType,targetId){
   const c=state().clients[clientId];
   if(!c||c.mergedInto){navigate('#clients');return el('div');}
@@ -1622,6 +1657,7 @@ function renderClient(clientId,targetType,targetId){
     c.athlete&&athleteUI.details(c),...detailsUI.training(c,{showZones:!sport})]);
   training.id='training-client-panel';training.tabIndex=-1;training.classList.add('client-training');
   reference.append(telegram,profile,detailsUI.journal(c,{allowTask:visibleTask}),training);
+  if(ui.role==='superadmin'&&c.role==='Клиент')reference.append(athletePortalAccessPanel(c));
   if(!sport)reference.append(goals);
   if(!coach)reference.append(section('Кемпы и история участия',c.id+'-camps',c.camps?.length?c.camps.map(camp=>text(camp.name+' · '+camp.status,' ')):[text('История участия пока не восстановлена')]));
   reference.append(section('История записей',c.id+'-history',[renderHistory(c)]));

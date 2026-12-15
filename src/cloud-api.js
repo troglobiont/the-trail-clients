@@ -24,6 +24,11 @@ export function createCloudAPI({ url, key, request }) {
         response.status===404?'Облачная публикация тренировок пока недоступна':
         response.status===403?'Нет доступа к облачной неделе':
         response.status===409?'Подготовленная неделя изменилась. Открой её ещё раз.':'Не удалось обратиться к облачной неделе');
+      const portalError=path.startsWith('/rest/v1/rpc/trail_athlete_portal_') && (
+        response.status===404?'Кабинет спортсмена пока не подключён к этой базе.':
+        response.status===400?'Подготовь аккаунт с этой почтой и проверь привязку.':
+        response.status===409?'Карточка или аккаунт уже закреплены. Сначала отзови прежний доступ.':
+        response.status===403?'Недостаточно прав для кабинета спортсмена.':'Не удалось обновить кабинет спортсмена.');
       let calendarError;
       if(calendarWrite){
         try{
@@ -31,7 +36,7 @@ export function createCloudAPI({ url, key, request }) {
           if(typeof result?.error==='string'&&result.error.length<=250)calendarError=result.error;
         }catch{}
       }
-      const message = garminError||trainingError||calendarError||(path.startsWith('/functions/') ? 'Не удалось обновить облачное расписание' :
+      const message = garminError||trainingError||portalError||calendarError||(path.startsWith('/functions/') ? 'Не удалось обновить облачное расписание' :
         path.startsWith('/auth/') ? 'Не удалось войти. Проверь почту и пароль' :
         response.status === 403 ? 'Этот аккаунт ещё не подключён к базе The.Trail' : 'Облако не приняло изменения');
       throw Object.assign(Error(message), { status: response.status });
@@ -65,6 +70,15 @@ export function createCloudAPI({ url, key, request }) {
     },
     importTrainingWeeks(weeks, token) {
       return post('/rest/v1/rpc/trail_training_week_import', {p_weeks:weeks}, token);
+    },
+    athletePortalStatus(clientId,token) {
+      return post('/rest/v1/rpc/trail_athlete_portal_access_status',{p_client_id:clientId},token);
+    },
+    athletePortalAccess(clientId,email,token) {
+      return post('/rest/v1/rpc/trail_athlete_portal_access',{p_client_id:clientId,p_email:email},token);
+    },
+    athletePortalResults(clientId,weekStart,token) {
+      return post('/rest/v1/rpc/trail_athlete_portal_coach_results',{p_client_id:clientId,p_week:weekStart},token);
     },
     write(flight, token) { return post('/rest/v1/rpc/trail_sync_write_v2', { p_revision: flight.revision, p_request: flight.id, p_changes: flight.changes }, token); }
   };

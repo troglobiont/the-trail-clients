@@ -28,7 +28,7 @@ const EXERCISE_GUIDES = {
 };
 export const hasExerciseGuide = key => typeof key==='string'&&Object.prototype.hasOwnProperty.call(EXERCISE_GUIDES,key);
 
-export function exerciseGuidePanel({el,append,button,text}, keys) {
+export function exerciseGuidePanel({el,append,button,text}, keys, imageURL=key=>'./exercise-guides/'+key+'.webp') {
   if (!keys?.length) return null;
   const panel=append(el('section',null,'training-exercise-guides'),el('h3','Перед тренировкой'));
   let language='ru';
@@ -50,7 +50,7 @@ export function exerciseGuidePanel({el,append,button,text}, keys) {
   function open(key, trigger) {
     const dialog=el('dialog',null,'training-exercise-dialog');
     const picture=el('img',null,'training-exercise-photo');
-    picture.src='./exercise-guides/'+key+'.webp';
+    picture.src=imageURL(key);
     const heading=el('h3');
     const steps=el('div',null,'training-exercise-steps');
     const cancel=button('',()=>dialog.close(),'subtle');

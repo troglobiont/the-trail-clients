@@ -1,0 +1,69 @@
+name: Athlete web portal
+on:
+  push:
+    branches: [athlete-portal]
+    paths:
+      - 'portal/**'
+      - 'server/athlete-portal.sql'
+      - 'src/**'
+      - '.github/workflows/athlete-portal.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target environment'
+        type: choice
+        options: [beta, stable]
+        required: true
+        default: beta
+      accepted_sha:
+        description: 'Full Git SHA accepted in beta (required for stable)'
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: athlete-portal-${{ inputs.target || 'beta' }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: sudo apt-get update && sudo apt-get install -y imagemagick
+      - run: node portal/scripts/build.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: athlete-portal
+          path: portal/dist
+  publish:
+    needs: build
+    if: ${{ vars.ATHLETE_PORTAL_DEPLOY_ENABLED == 'true' && (inputs.target != 'stable' || inputs.accepted_sha == github.sha) }}
+    runs-on: ubuntu-latest
+    environment: athlete-portal-${{ inputs.target || 'beta' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: athlete-portal
+          path: portal/dist
+      - name: Deploy accepted bundle
+        working-directory: portal
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_VERSION: ${{ vars.ATHLETE_PORTAL_WRANGLER_VERSION }}
+          TARGET: ${{ inputs.target || 'beta' }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$WRANGLER_VERSION"
+          [[ "$WRANGLER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npx --yes "wrangler@$WRANGLER_VERSION" deploy --env "$TARGET"

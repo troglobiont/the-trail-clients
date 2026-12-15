@@ -111,6 +111,9 @@ export function createCloudSync({ store, api, vault, onChange = () => {}, onRece
     trainingWeek: (clientId,prepared,weekStart) => request(token=>api.trainingWeek(clientId,prepared,token,weekStart)),
     publishTrainingWeek: (clientId,week) => request(token=>api.publishTrainingWeek(clientId,week,token)),
     importTrainingWeeks: weeks => request(token=>api.importTrainingWeeks(weeks,token)),
+    athletePortalStatus: clientId => request(token=>api.athletePortalStatus(clientId,token)),
+    athletePortalAccess: (clientId,email) => request(token=>api.athletePortalAccess(clientId,email,token)),
+    athletePortalResults: (clientId,weekStart) => request(token=>api.athletePortalResults(clientId,weekStart,token)),
     async restore() {
       const value = await vault.load();
       if (!value || !meta()) return;
