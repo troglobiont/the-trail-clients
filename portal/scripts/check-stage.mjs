@@ -15,8 +15,20 @@ function session(response){
 }
 async function delayedCode(email){
   for(let attempt=0;attempt<36;attempt++){
+    const preview=stage.previewInbox?await http('/__beta/inbox'):null;
+    if(preview)assert.equal(preview.status,200);
+    const previewRow=preview?(await preview.text()).split(email.replace('@',' @ ')+') — ')[1]:null;
+    const previewCode=previewRow?.match(/^<strong>(\d{6})<\/strong>/)?.[1];
+    if(preview&&!previewCode){
+      await new Promise(resolve=>setTimeout(resolve,150));
+      continue;
+    }
     const result=await mail('/code?email='+encodeURIComponent(email));
-    if(result.ok)return (await result.json()).code;
+    if(result.ok){
+      const {code}=await result.json();
+      if(preview)assert.equal(previewCode,code);
+      return code;
+    }
     await new Promise(resolve=>setTimeout(resolve,150));
   }
   throw Error('Test OTP did not arrive');
@@ -38,6 +50,16 @@ const read=async cookie=>{
 const rpc=async (name,token,body)=>fetch(stage.restURL+'/rpc/'+name,{method:'POST',headers:{'Content-Type':'application/json',
   Authorization:'Bearer '+token},body:JSON.stringify(body)});
 const first=stage.first,second=stage.second;
+if(stage.preview){
+  for(const path of ['/','/api/me','/manifest.webmanifest','/__beta/inbox']){
+    assert.equal((await fetch(stage.origin+path)).status,401);
+  }
+  if(stage.previewInbox){
+    const response=await http('/__beta/inbox');
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('Cache-Control'),/private, no-store/);
+  }
+}
 assert.equal((await http('/api/me')).status,401);
 assert.equal((await http('/api/auth/code',{method:'POST',body:{email:first.email},origin:'https://example.com'})).status,403);
 assert.equal((await http('/api/auth/code',{method:'POST',body:{email:'uninvited@example.com'}})).status,202);

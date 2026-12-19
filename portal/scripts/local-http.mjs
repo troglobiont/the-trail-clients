@@ -9,7 +9,7 @@ async function readMaybe(url) {
   catch(error){if(error.code==='ENOENT')return null;throw error;}
 }
 
-export function servePortal({port=4179,host='127.0.0.1',publicOrigin,previewPassword,...config}){
+export function servePortal({port=4179,host='127.0.0.1',publicOrigin,previewPassword,previewInbox,...config}){
   if (publicOrigin && (!/^https:\/\/[a-z\d-]+\.trycloudflare\.com$/.test(publicOrigin) || !previewPassword))
     throw Error('A temporary preview needs a valid HTTPS tunnel and its own access key');
   const origin=publicOrigin||'http://'+host+':'+port;
@@ -23,6 +23,12 @@ export function servePortal({port=4179,host='127.0.0.1',publicOrigin,previewPass
       if (gate && !timingSafeEqual(gate,digest(incoming.headers.authorization||''))) {
         outgoing.writeHead(401,{'WWW-Authenticate':'Basic realm="THE.TRAIL test stage", charset="UTF-8"',
           'Cache-Control':'private, no-store'}).end('Закрытый стенд THE.TRAIL');
+        return;
+      }
+      if (gate && previewInbox && incoming.method==='GET' && incoming.url==='/__beta/inbox') {
+        outgoing.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store, no-transform',
+          'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Robots-Tag':'noindex, nofollow'})
+          .end(previewInbox());
         return;
       }
       const forwarded=new Headers(incoming.headers);

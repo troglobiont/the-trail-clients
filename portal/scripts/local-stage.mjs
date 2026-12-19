@@ -41,6 +41,13 @@ const resultTitle='Силовая и гребля · тест';
 const otherTitle='Индивидуальный бег · тест';
 const otherMarker='PRIVATE-ATHLETE-TWO';
 const allGuides=['kickstand-rdl','step','seated-calf-raise','farmer-carry','deadbug'];
+const previewInbox=process.env.TRAIL_STAGE_PREVIEW_INBOX==='true'&&previewPassword?()=>{
+  const rows=[[email1,'Анна Синтетическая'],[email2,'Борис Синтетический']].map(([email,name])=>{
+    const code=records.get(email)?.match(/TRAIL OTP\s+(?:<[^>]+>\s*)*(\d{6})/)?.[1];
+    return `<li>${name} (${email.replace('@',' @ ')}) — ${code?`<strong>${code}</strong>`:'нет нового письма'}</li>`;
+  }).join('');
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>THE.TRAIL · Тестовая почта</title></head><body><h1>Тестовая почта</h1><p>Запросите код в кабинете, затем обновите эту страницу. Здесь показываются письма только двух вымышленных спортсменов.</p><ul>${rows}</ul><p><a href="/">Кабинет спортсмена</a></p></body></html>`;
+}:undefined;
 
 function jwt(role) {
   const header=Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url');
@@ -256,11 +263,11 @@ try {
   ]});
   if(JSON.stringify(loaded)!=='["published","published"]')throw Error('Existing import did not publish both test weeks');
 
-  const {server,origin}=await servePortal({port:base,authURL,restURL,authKey:anonToken,gatewayToken:adminToken,publicOrigin,previewPassword});
+  const {server,origin}=await servePortal({port:base,authURL,restURL,authKey:anonToken,gatewayToken:adminToken,publicOrigin,previewPassword,previewInbox});
   servers.push(server);
   const sessionPath=join(directory,'session.json');
   await writeFile(sessionPath,JSON.stringify({origin,mailbox:'http://'+listen+':'+mailPort,controlKey,restURL,ownerToken:staff.access_token,
-    ...(previewPassword&&{preview:{username:'trial',password:previewPassword}}),
+    ...(previewPassword&&{preview:{username:'trial',password:previewPassword},previewInbox:Boolean(previewInbox)}),
     first:{email:email1,client:activeClient.id,title:resultTitle,workout:week+'.701'},
     second:{email:email2,client:other.id,title:otherTitle,workout:week+'.702'},week}),{mode:0o600});
   console.log('Local portal '+origin+' · isolated session file '+sessionPath);
