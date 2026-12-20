@@ -22,3 +22,5 @@ mobile/android/app/src/main/assets/
 server/data/
 *.session
 *.session-journal
+
+mobile/android/app/src/main/jniLibs/

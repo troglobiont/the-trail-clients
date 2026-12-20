@@ -1,7 +1,7 @@
 name: Android app and update
 on:
   push:
-    branches: [main]
+    branches: [main, tdlib-android]
     paths: ['src/**', 'mobile/**', 'scripts/**', 'tests/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'index.html', 'icon.svg', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,6 +38,8 @@ jobs:
       - name: Synchronize Android project
         run: pnpm exec cap sync android
         working-directory: mobile
+      - name: Install verified official TDLib
+        run: bash scripts/install-tdlib-android.sh
       - name: Compile release APK
         run: bash gradlew --no-daemon assembleRelease
         working-directory: mobile/android
@@ -59,7 +61,48 @@ jobs:
           name: interface-update
           path: mobile/update/
           retention-days: 14
+      - name: Verify TDLib Java and native library on Android
+        if: github.ref == 'refs/heads/tdlib-android'
+        run: |
+          sdk="${ANDROID_HOME:?Android SDK is required}"
+          manager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -1 || true)
+          if [ -z "$manager" ]; then
+            mkdir -p "$sdk/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+            unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+            mv /tmp/android-tools/cmdline-tools "$sdk/cmdline-tools/latest"
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          avdmanager="$(dirname "$manager")/avdmanager"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null || true
+          "$manager" --sdk_root="$sdk" 'emulator' 'system-images;android-34;google_apis;x86_64'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/trail-avds"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/trail-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+          echo no | "$avdmanager" create avd --force --name trail-tdlib-smoke --path "$ANDROID_AVD_HOME/trail-tdlib-smoke.avd" --package 'system-images;android-34;google_apis;x86_64'
+          "$sdk/emulator/emulator" -list-avds
+          test -f "$ANDROID_AVD_HOME/trail-tdlib-smoke.ini"
+          df -h "$sdk" "$HOME"
+          "$sdk/emulator/emulator" -accel-check
+          "$sdk/emulator/emulator" -avd trail-tdlib-smoke -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -memory 2048 -partition-size 2048 > /tmp/trail-emulator.log 2>&1 &
+          emulator_pid=$!
+          trap 'tail -100 /tmp/trail-emulator.log; "$sdk/platform-tools/adb" emu kill || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          sleep 5
+          kill -0 "$emulator_pid"
+          timeout 180s "$sdk/platform-tools/adb" wait-for-device
+          for attempt in $(seq 1 120); do
+            if [ "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$sdk/platform-tools/adb" shell input keyevent 82
+          cd mobile/android
+          bash gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Publish versioned interface update
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -68,5 +111,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; immutable update assets are retained."
           else
-            gh release create "$tag" mobile/update/THE-TRAIL-Clients-update.zip mobile/update/version.json mobile/update/SHA256SUMS --target "$GITHUB_SHA" --title "THE.TRAIL Clients $version" --notes-file docs/release-notes.md
+            flags=()
+            if [ "$version" = 0.1.181 ]; then flags+=(--draft); fi
+            gh release create "$tag" mobile/update/THE-TRAIL-Clients-update.zip mobile/update/version.json mobile/update/SHA256SUMS --target "$GITHUB_SHA" --title "THE.TRAIL Clients $version" --notes-file docs/release-notes.md "${flags[@]}"
           fi
