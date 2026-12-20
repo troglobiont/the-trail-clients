@@ -9,7 +9,7 @@ import {saveTaskCategory,taskCategories} from './task-category.js';
 const duration=minutes=>[Math.floor(minutes/60)?Math.floor(minutes/60)+' ч':'',minutes%60?minutes%60+' мин':''].filter(Boolean).join(' ')||'0 ч';
 const monthCaption=period=>new Intl.DateTimeFormat('ru',{month:'long',year:'numeric',timeZone:'UTC'})
   .format(new Date(period+'-01T12:00:00Z')).replace(/\s*г\.$/u,'');
-export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,openTraining,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI,trainingImportPanel}){
+export function createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,openTraining,addCoach,render,formatDate,partnersUI,cashPanel,tariffsPanel,venuesUI,trainingImportPanel,telegramContact}){
   let month=localDate().slice(0,7),coachMonth=month,weekDay=localDate();
   const adminBack=()=>navigate('#admin');
   function sectionWithAction(title,key,children,onAction,objectName,label='+ Добавить'){
@@ -298,7 +298,8 @@ export function createAdminUI({state,ui,el,append,button,row,text,field,input,se
         append(el('div',null,'row between'),text('Специализация'),el('strong',member.teamAdmin?.specialty||'Не указана')),
         button('Изменить профиль',()=>editCoachProfile(member),'subtle')),
       text(visible?'В команде виден тренеру, бухгалтеру и спортсмену.':'В команде виден только суперадмину.'),
-      row(visibility,button('Карточка человека',()=>openClient(member.id),'subtle'))
+      row(visibility,button('Карточка человека',()=>openClient(member.id),'subtle')),
+      button(member.telegram?.peerId?'Написать в Telegram':'Привязать Telegram',()=>telegramContact(member),'subtle')
     ]);
     const entries=teamEntries(state(),member.id,month);
     const history=el('div',null,'stack');
