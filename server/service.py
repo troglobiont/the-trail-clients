@@ -424,8 +424,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.reply(200 if self.path == "/health" else 404, {"status": "ok"} if self.path == "/health" else {"error": "Not found"})
 
+    def telegram_diagnostic(self, status, error=None):
+        if self.path == "/telegram/send":
+            print(dt.datetime.now(dt.timezone.utc).isoformat(), "telegram/send", status,
+                  type(error).__name__ if error else "", flush=True)
+
     def do_POST(self):
         if not authorized(self.headers.get("Authorization"), os.environ.get("TRAIL_SERVICE_TOKEN", "")):
+            self.telegram_diagnostic(401)
             self.reply(401, {"error": "Unauthorized"})
             return
         handler = self.endpoints().get(self.path)
@@ -435,14 +441,22 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if size <= 0 or size > MAX_BODY:
+                self.telegram_diagnostic(413)
                 self.reply(413, {"error": "Request too large"})
                 return
             payload = json.loads(self.rfile.read(size))
-            self.reply(200, handler(payload))
-        except (ValueError, TypeError, KeyError):
+            self.telegram_diagnostic("received")
+            result = handler(payload)
+            self.telegram_diagnostic(200)
+            self.reply(200, result)
+        except (ValueError, TypeError, KeyError) as error:
+            self.telegram_diagnostic(400, error)
             self.reply(400, {"error": "Некорректный запрос; исходная запись сохранена"})
-        except Exception:
-            self.reply(503, {"error": "Подключение не настроено или временно недоступно"})
+        except Exception as error:
+            limited = self.path == "/telegram/send" and type(error).__name__ in {"FloodWaitError", "PeerFloodError"}
+            status = 429 if limited else 503
+            self.telegram_diagnostic(status, error)
+            self.reply(status, {"error": "Telegram ограничил отправку" if limited else "Подключение не настроено или временно недоступно"})
 
 class TelegramHandler(Handler):
     telegram_only = True

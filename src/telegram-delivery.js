@@ -16,10 +16,14 @@ export function prepareTelegramAttempt(previous,binding,{key,text,taskId,kind}){
 
 export function failedTelegramAttempt(operation,previous,error){
   const message=String(error?.message||'');
-  const reason=/unable to resolve host|unknownhostexception|could not resolve host|err_name_not_resolved/i.test(message)
-    ?'address':/проверь ключ сервиса|\bHTTP 401\b/i.test(message)
-      ?'key':/сервис недоступен|timeout|timed out|failed to connect|unreachable|network/i.test(message)
-        ?'service':'unconfirmed';
+  const reasons=[
+    ['address',/unable to resolve host|unknownhostexception|could not resolve host|err_name_not_resolved/i],
+    ['key',/проверь ключ сервиса|\bHTTP 401\b/i],
+    ['limited',/сервис недоступен \(429\)|HTTP 429/i],
+    ['rejected',/сервис недоступен \(400\)|HTTP 400/i],
+    ['service',/сервис недоступен|timeout|timed out|failed to connect|unreachable|network/i]
+  ];
+  const reason=reasons.find(([,pattern])=>pattern.test(message))?.[0]||'unconfirmed';
   // A definitive error on a retry cannot resolve a previous uncertain send.
   const uncertain=previous?.key===operation.key&&previous.delivery!=='not-sent';
   const delivery=!uncertain&&['address','key'].includes(reason)?'not-sent':'unknown';
@@ -31,6 +35,8 @@ export function telegramDeliveryNotice(attempt){
     address:'Адрес сервиса Telegram недоступен.',
     key:'Сервис отклонил ключ подключения.',
     service:'Сервис Telegram не ответил. Проверь, доступен ли Mac.',
+    limited:'Отправка временно ограничена (429). Подожди и проверь переписку.',
+    rejected:'Сервис отклонил запрос (400). Проверь привязку клиента и текст.',
     unconfirmed:'Сервис не подтвердил отправку.'
   }[attempt.reason]||'Отправка не подтверждена.';
   return attempt.delivery==='not-sent'
