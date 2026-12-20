@@ -4,6 +4,7 @@ import {belgradeGroupIds,broadcastClients,broadcastGroups,broadcastPreview,MESSA
 import {inlineSelect} from './inline-select.js';
 import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun,closeBroadcastRun,broadcastHistory,broadcastHistoryCounts,historyContinuation,historyRequestKey,resumeBroadcastHistory} from './telegram-broadcast.js';
 import {TIMEZONE} from './model-utils.js';
+import {createDirectTelegramUI} from './telegram-direct-ui.js';
 import {sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 
 function messageDate(client){
@@ -20,6 +21,10 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
   const templates=greetings.map(template=>SHORT_NAME+', '+template.charAt(0).toLowerCase()+template.slice(1));
   const linkedClients=()=>Object.values(state().clients).filter(client=>client.role==='Клиент'&&!client.mergedInto&&telegramPeer(client.telegram?.peerId));
   const guard=()=>{if(!canManage())throw Error('Раздел доступен суперадмину');};
+
+  const direct=createDirectTelegramUI({native:()=>window.TrailNative?.telegram,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage:()=>location.hash==='#tg'&&mode==='dialogs'&&!document.hidden});
+  window.addEventListener('hashchange',()=>{if(location.hash!=='#tg')void direct.leave();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)void direct.leave();else if(location.hash==='#tg'&&mode==='dialogs'&&direct.enabled()&&canManage()){render();void direct.refreshStatus();}});
 
   function addressing(client){
     const value=client.telegramAddressing;
@@ -104,9 +109,11 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
 
   async function resetChats(){
     guard();
+    await direct.leave();
     mode='dialogs';selectedId='';query='';limit=20;
     render();
-    if(canConnect())await refreshActivity();
+    if(direct.enabled()){await direct.refreshStatus();await direct.refreshSummaries({force:true});}
+    else if(canConnect())await refreshActivity();
   }
 
   function dialogs(){
@@ -115,20 +122,23 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const draw=()=>{
       const words=search.value.trim().split(/\s+/).map(normalizeSearch).filter(Boolean);
       const clients=linkedClients().filter(client=>words.every(word=>normalizeSearch(client.name+' '+(client.telegram.username||'')).includes(word)))
-        .sort((a,b)=>(Date.parse(messageDate(b))||0)-(Date.parse(messageDate(a))||0)||a.name.localeCompare(b.name,'ru'));
+        .sort((a,b)=>(direct.summary(b)?.last?.date*1000||Date.parse(messageDate(b))||0)-(direct.summary(a)?.last?.date*1000||Date.parse(messageDate(a))||0)||a.name.localeCompare(b.name,'ru'));
       list.replaceChildren(...clients.slice(0,limit).map(client=>{
-        const last=messageDate(client),item=button('',()=>{selectedId=client.id;render();},'tg-dialog');
-        return append(item,el('strong',client.name),text(last?formatDate(last,true):'Дата переписки неизвестна'));
+        const last=messageDate(client),summary=direct.summary(client),item=button('',()=>{selectedId=client.id;render();},'tg-dialog');
+        return append(item,append(el('span',null,'tg-dialog-main'),el('strong',client.name),summary?.last&&el('span',direct.labelFor(summary.last),'tg-dialog-preview')),
+          append(el('span',null,'tg-dialog-right'),text(summary?.last?direct.dateFor(summary.last):last?formatDate(last,true):'Дата неизвестна'),summary?.unread>0&&el('span',String(summary.unread),'tg-unread')));
       }),...(!clients.length?[text('Переписок не найдено.')]:[]),...(clients.length>limit?[button('Показать ещё',()=>{limit+=20;draw();},'subtle')]:[]));
     };
     const selected=state().clients[selectedId];
     const area=el('div',null,'stack');
     if(selected?.telegram?.peerId){
-      return append(area,button('← К чатам',()=>{selectedId='';render();},'back subtle'),el('h2',selected.name),clientPanel(selected),
+      return append(area,button('← К чатам',async()=>{await direct.leave();selectedId='';render();void direct.refreshSummaries({force:true});},'back subtle'),el('h2',selected.name),
+        direct.enabled()?direct.chatPanel(selected):clientPanel(selected),
+        direct.enabled()&&section('Действия Telegram','tg-direct-actions-'+selected.id,[clientPanel(selected)]),
         button('Карточка клиента',()=>openClient(selected.id,'telegram'),'subtle'));
     }
     search.addEventListener('input',()=>{query=search.value;limit=20;draw();});draw();
-    return append(area,search,list);
+    return append(area,direct.connectionPanel(),search,list);
   }
 
   async function executeBroadcast(run,progress,{recipientIds,onlyWaiting=false}={}){
@@ -350,7 +360,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
   function page(){
     const navigation=el('div',null,'tg-tabs');
     for(const [key,label] of [['dialogs','Чаты'],['broadcast','Рассылка'],['history','История']]){
-      const tab=button(label,()=>{mode=key;render();},mode===key?'primary':'subtle');
+      const tab=button(label,async()=>{if(mode==='dialogs'&&key!=='dialogs')await direct.leave();mode=key;render();},mode===key?'primary':'subtle');
       tab.setAttribute('aria-pressed',String(mode===key));navigation.append(tab);
     }
     return append(el('div',null,'stack tg-page'),append(el('div',null,'page-title'),el('h1','TG')),navigation,

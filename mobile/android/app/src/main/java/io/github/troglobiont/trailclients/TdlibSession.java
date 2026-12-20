@@ -1,0 +1,345 @@
+package io.github.troglobiont.trailclients;
+
+import android.content.Context;
+import android.os.Build;
+import java.io.File;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import org.drinkless.tdlib.JsonClient;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** A single process-wide TDLib client. Only the receiver thread calls receive(). */
+final class TdlibSession {
+    private static TdlibSession instance;
+    static synchronized TdlibSession get(Context context) {
+        if (instance == null) instance = new TdlibSession(context.getApplicationContext());
+        return instance;
+    }
+
+    private final Context context;
+    private final TdlibVault vault;
+    private final java.util.Set<Long> observedPeers = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, CompletableFuture<JSONObject>> requests = new ConcurrentHashMap<>();
+    private volatile int clientId;
+    private volatile String authState = "not-configured";
+    private volatile String connectionState = "connectionStateWaitingForNetwork";
+    private volatile String authError = "";
+    private volatile JSONObject account;
+    private volatile JSONObject configuration;
+    private volatile Consumer<JSONObject> updates;
+    private boolean receiverStarted;
+    private volatile boolean parametersSent;
+    private final java.util.Set<String> loadedDialogLists = ConcurrentHashMap.newKeySet();
+    private volatile long openedChat;
+    private final Object chatLock = new Object();
+
+    private TdlibSession(Context context) { this.context = context; this.vault = new TdlibVault(context); }
+
+    static JSONObject object(String type, Object... fields) throws Exception {
+        JSONObject result = new JSONObject().put("@type", type);
+        for (int i = 0; i < fields.length; i += 2) result.put((String)fields[i], fields[i+1]);
+        return result;
+    }
+
+    void setUpdates(Consumer<JSONObject> consumer) { updates = consumer; }
+
+    synchronized void configure(String apiId, String apiHash) throws Exception {
+        if (!apiId.matches("[1-9][0-9]{0,9}") || !apiHash.matches("[0-9a-fA-F]{32}"))
+            throw new IllegalArgumentException("Проверь API ID и API hash Telegram");
+        configuration = vault.configure(Integer.parseInt(apiId), apiHash, clientId == 0 || "authorizationStateWaitTdlibParameters".equals(authState));
+        authError = "";
+        ensureStarted();
+        if ("authorizationStateWaitTdlibParameters".equals(authState)) applyParameters();
+    }
+
+    private synchronized void ensureStarted() throws Exception {
+        if (clientId != 0) return;
+        if (configuration == null) configuration = vault.load();
+        if (configuration == null) return;
+        if (!receiverStarted) {
+            JsonClient.execute(object("setLogVerbosityLevel", "new_verbosity_level", 0).toString());
+            JsonClient.execute(object("setLogStream", "log_stream", object("logStreamEmpty")).toString());
+            Thread receiver = new Thread(this::receiveLoop, "trail-tdlib-receiver");
+            receiver.setDaemon(true);
+            receiver.start();
+            receiverStarted = true;
+        }
+        account = null;
+        authError = "";
+        parametersSent = false;
+        authState = "initializing";
+        clientId = JsonClient.createClientId();
+        JsonClient.send(clientId, object("getAuthorizationState").toString());
+    }
+
+    private void receiveLoop() {
+        while (true) {
+            try {
+                String raw = JsonClient.receive(1.0);
+                if (raw == null) continue;
+                JSONObject update = new JSONObject(raw);
+                if (update.optInt("@client_id", 0) != clientId) continue;
+                String extra = update.optString("@extra", "");
+                if (!extra.isEmpty()) {
+                    CompletableFuture<JSONObject> future = requests.remove(extra);
+                    if (future != null) future.complete(update);
+                    continue;
+                }
+                String type = update.optString("@type");
+                if ("updateAuthorizationState".equals(type)) authorization(update.getJSONObject("authorization_state"));
+                else if (type.startsWith("authorizationState")) authorization(update);
+                else if ("updateConnectionState".equals(type)) connectionState = update.getJSONObject("state").optString("@type");
+                else if (type.equals("updateNewMessage") || type.equals("updateMessageSendSucceeded") || type.equals("updateMessageSendFailed")
+                        || type.equals("updateChatLastMessage") || type.equals("updateChatReadInbox") || type.equals("updateChatReadOutbox")
+                        || type.equals("updateDeleteMessages") || type.equals("updateMessageContent") || type.equals("updateMessageEdited")) {
+                    JSONObject msg = update.optJSONObject("message");
+                    long chat = msg == null ? update.optLong("chat_id") : msg.optLong("chat_id");
+                    // Never deliver arbitrary Telegram chat contents to the WebView through updates.
+                    if (chat > 0 && observedPeers.contains(chat)) notifyUpdate("chat", chat);
+                }
+            } catch (Exception error) {
+                authError = "Не удалось обработать обновление Telegram";
+            }
+        }
+    }
+
+    private void notifyUpdate(String kind, long chat) {
+        Consumer<JSONObject> listener = updates;
+        if (listener == null) return;
+        try { listener.accept(new JSONObject().put("kind", kind).put("peerId", chat > 0 ? Long.toString(chat) : "")); }
+        catch (Exception ignored) { }
+    }
+
+    private synchronized void authorization(JSONObject value) throws Exception {
+        authState = value.optString("@type");
+        if ("authorizationStateWaitTdlibParameters".equals(authState)) applyParameters();
+        if ("authorizationStateClosed".equals(authState)) {
+            clientId = 0; account = null; openedChat = 0; observedPeers.clear(); loadedDialogLists.clear();
+            for (CompletableFuture<JSONObject> pending : requests.values()) pending.completeExceptionally(new IllegalStateException("Сессия Telegram закрыта"));
+            requests.clear();
+        }
+        notifyUpdate("status", 0);
+    }
+
+    private synchronized void applyParameters() throws Exception {
+        if (!parametersSent) {
+            parametersSent = true;
+            File root = new File(context.getNoBackupFilesDir(), "telegram-tdlib");
+            if (!root.isDirectory() && !root.mkdirs()) throw new IllegalStateException("Не удалось создать хранилище Telegram");
+            JSONObject config = configuration;
+            CompletableFuture<JSONObject> pending = sendAsync(object("setTdlibParameters",
+                "use_test_dc", false, "database_directory", new File(root, "db").getPath(),
+                "files_directory", new File(root, "files").getPath(), "database_encryption_key", config.getString("databaseKey"),
+                "use_file_database", true, "use_chat_info_database", true, "use_message_database", true,
+                "use_secret_chats", false, "api_id", config.getInt("apiId"), "api_hash", config.getString("apiHash"),
+                "system_language_code", "ru", "device_model", Build.MODEL, "system_version", "Android " + Build.VERSION.RELEASE,
+                "application_version", "THE.TRAIL Clients 0.1.181"));
+            pending.thenAccept(response -> {
+                if ("error".equals(response.optString("@type"))) {
+                    parametersSent = false;
+                    authError = "Telegram отклонил параметры API (" + response.optInt("code") + ")";
+                    notifyUpdate("status", 0);
+                }
+            });
+        }
+    }
+
+    private CompletableFuture<JSONObject> sendAsync(JSONObject query) throws Exception {
+        int current = clientId;
+        if (current == 0) throw new IllegalStateException("Telegram не подключён");
+        String key = UUID.randomUUID().toString();
+        CompletableFuture<JSONObject> future = new CompletableFuture<>();
+        requests.put(key, future);
+        query.put("@extra", key);
+        try { JsonClient.send(current, query.toString()); }
+        catch (Exception | LinkageError error) { requests.remove(key); throw error; }
+        return future;
+    }
+
+    private JSONObject request(JSONObject query) throws Exception {
+        CompletableFuture<JSONObject> future = sendAsync(query);
+        try {
+            JSONObject response = future.get(45, TimeUnit.SECONDS);
+            if ("error".equals(response.optString("@type"))) throw new TdError(response.optInt("code"), response.optString("message"));
+            return response;
+        } finally { requests.remove(query.optString("@extra")); }
+    }
+
+    static final class TdError extends Exception {
+        final int code;
+        TdError(int code, String message) { super("Telegram (" + code + "): " + message); this.code = code; }
+    }
+
+    JSONObject status() throws Exception {
+        ensureStarted();
+        JSONObject result = new JSONObject().put("available", true).put("state", authState)
+            .put("connection", connectionState).put("error", authError);
+        if ("authorizationStateReady".equals(authState)) result.put("account", getAccount());
+        return result;
+    }
+
+    private JSONObject getAccount() throws Exception {
+        if (!"authorizationStateReady".equals(authState)) throw new IllegalStateException("Войди в Telegram на этом устройстве");
+        JSONObject current = account;
+        if (current != null) return current;
+        JSONObject me = request(object("getMe"));
+        current = new JSONObject().put("peerId", Long.toString(me.getLong("id")))
+            .put("displayName", (me.optString("first_name") + " " + me.optString("last_name")).trim());
+        account = current;
+        return current;
+    }
+
+    void authenticate(String step, String value) throws Exception {
+        ensureStarted();
+        if (value == null || value.isEmpty() || value.length() > 512) throw new IllegalArgumentException("Заполни поле входа");
+        JSONObject query;
+        switch (step) {
+            case "phone":
+                requireState("authorizationStateWaitPhoneNumber");
+                if (!value.matches("\\+[1-9][0-9]{6,14}")) throw new IllegalArgumentException("Укажи номер в международном формате");
+                query = object("setAuthenticationPhoneNumber", "phone_number", value); break;
+            case "code": requireState("authorizationStateWaitCode"); query = object("checkAuthenticationCode", "code", value); break;
+            case "password": requireState("authorizationStateWaitPassword"); query = object("checkAuthenticationPassword", "password", value); break;
+            case "email": requireState("authorizationStateWaitEmailAddress"); query = object("setAuthenticationEmailAddress", "email_address", value); break;
+            case "email-code": requireState("authorizationStateWaitEmailCode"); query = object("checkAuthenticationEmailCode", "code", object("emailAddressAuthenticationCode", "code", value)); break;
+            default: throw new IllegalArgumentException("Неизвестный шаг авторизации");
+        }
+        request(query);
+    }
+
+    private void requireState(String expected) {
+        if (!expected.equals(authState)) throw new IllegalStateException("Состояние входа изменилось, обнови экран Telegram");
+    }
+
+    void logout() throws Exception {
+        ensureStarted();
+        if (clientId != 0) request(object("logOut"));
+    }
+
+    private long peer(String value) {
+        if (value == null || !value.matches("[1-9][0-9]{0,15}")) throw new IllegalArgumentException("Проверь привязку Telegram");
+        long parsed = Long.parseLong(value);
+        if (parsed > 9007199254740991L) throw new IllegalArgumentException("Некорректный Telegram ID");
+        return parsed;
+    }
+
+    private void requireAccount(String expected) throws Exception {
+        if (!getAccount().getString("peerId").equals(expected)) throw new IllegalStateException("В Telegram выбран другой аккаунт. Проверь привязку");
+    }
+
+    private JSONObject privateChat(long peer, boolean create) throws Exception {
+        JSONObject chat;
+        try { chat = request(object("getChat", "chat_id", peer)); }
+        catch (TdError error) {
+            if (!create || error.code!=400) throw error;
+            // Load existing dialogs to make users known to this newly authorized instance.
+            loadDialogs();
+            chat = request(object("createPrivateChat", "user_id", peer, "force", false));
+        }
+        JSONObject type = chat.getJSONObject("type");
+        if (!"chatTypePrivate".equals(type.optString("@type")) || type.optLong("user_id") != peer)
+            throw new IllegalArgumentException("Этот чат не соответствует привязке клиента");
+        return chat;
+    }
+
+    private void loadDialogs() throws Exception {
+        for (String type : new String[]{"chatListMain", "chatListArchive"}) {
+            if (loadedDialogLists.contains(type)) continue;
+            for (int page = 0; page < 10; page++) {
+                try { request(object("loadChats", "chat_list", object(type), "limit", 100)); }
+                catch (TdError error) {
+                    if (error.code != 404) throw error;
+                    loadedDialogLists.add(type);
+                    break;
+                }
+            }
+        }
+    }
+
+    JSONObject summaries(String expectedAccount, JSONArray peers) throws Exception {
+        requireAccount(expectedAccount);
+        if (peers.length() > 150) throw new IllegalArgumentException("Список чатов слишком большой");
+        loadDialogs();
+        JSONArray result = new JSONArray();
+        for (int i=0; i<peers.length(); i++) {
+            long user = peer(peers.getString(i));
+            observedPeers.add(user);
+            try {
+                JSONObject chat = privateChat(user, false);
+                JSONObject summary = new JSONObject().put("peerId", Long.toString(user)).put("unread", chat.optInt("unread_count"));
+                JSONObject last = chat.optJSONObject("last_message");
+                if (last != null) summary.put("last", projectMessage(last, chat.optLong("last_read_outbox_message_id")));
+                result.put(summary);
+            } catch (TdError error) { if (error.code != 400) throw error; }
+        }
+        return new JSONObject().put("chats", result);
+    }
+
+    private void openChat(long chat) throws Exception {
+        synchronized (chatLock) {
+            if (openedChat == chat) return;
+            if (openedChat != 0) request(object("closeChat", "chat_id", openedChat));
+            request(object("openChat", "chat_id", chat));
+            openedChat = chat;
+        }
+    }
+
+    void closeChat() throws Exception {
+        synchronized (chatLock) {
+            if (openedChat != 0 && clientId != 0 && "authorizationStateReady".equals(authState))
+                request(object("closeChat", "chat_id", openedChat));
+            openedChat = 0;
+        }
+    }
+
+    JSONObject history(String expectedAccount, String peerId, String before) throws Exception {
+        requireAccount(expectedAccount);
+        JSONObject chat = privateChat(peer(peerId), true);
+        long chatId = chat.getLong("id");
+        observedPeers.add(chatId);
+        long from = before == null || before.isEmpty() ? 0 : peer(before);
+        openChat(chatId);
+        JSONObject response = request(object("getChatHistory", "chat_id", chatId, "from_message_id", from,
+            "offset", 0, "limit", 40, "only_local", false));
+        JSONArray raw = response.getJSONArray("messages"), messages = new JSONArray(), seen = new JSONArray();
+        for (int i=0; i<raw.length(); i++) {
+            JSONObject message = raw.optJSONObject(i);
+            if (message == null || message.optLong("chat_id") != chatId) continue;
+            messages.put(projectMessage(message, chat.optLong("last_read_outbox_message_id")));
+            if (!message.optBoolean("is_outgoing")) seen.put(message.getLong("id"));
+        }
+        if (seen.length() > 0) {
+            try { request(object("viewMessages", "chat_id", chatId, "message_ids", seen,
+                "source", object("messageSourceChatHistory"), "force_read", true)); }
+            catch (TdError ignored) { }
+        }
+        return new JSONObject().put("messages", messages).put("hasMore", raw.length() > 0);
+    }
+
+    JSONObject sendText(String expectedAccount, String peerId, String text) throws Exception {
+        requireAccount(expectedAccount);
+        if (text == null || text.trim().isEmpty() || text.codePointCount(0,text.length()) > 4096)
+            throw new IllegalArgumentException("Сообщение пустое или слишком длинное");
+        JSONObject chat = privateChat(peer(peerId), true);
+        JSONObject content = object("inputMessageText", "text", object("formattedText", "text", text, "entities", new JSONArray()), "clear_draft", false);
+        JSONObject message = request(object("sendMessage", "chat_id", chat.getLong("id"), "input_message_content", content));
+        return new JSONObject().put("message", projectMessage(message, chat.optLong("last_read_outbox_message_id")));
+    }
+
+    private JSONObject projectMessage(JSONObject message, long readOutbox) throws Exception {
+        JSONObject content = message.optJSONObject("content");
+        String type = content == null ? "unknown" : content.optString("@type");
+        JSONObject formatted = content == null ? null : content.optJSONObject("messageText".equals(type) ? "text" : "caption");
+        String text = formatted == null ? "" : formatted.optString("text");
+        JSONObject sending = message.optJSONObject("sending_state");
+        String status = sending == null ? "sent" : "messageSendingStateFailed".equals(sending.optString("@type")) ? "failed" : "pending";
+        long messageId = message.getLong("id");
+        return new JSONObject().put("id", Long.toString(messageId)).put("date", message.optLong("date"))
+            .put("outgoing", message.optBoolean("is_outgoing")).put("type", type).put("text", text).put("status", status)
+            .put("read", "sent".equals(status) && message.optBoolean("is_outgoing") && messageId <= readOutbox);
+    }
+}

@@ -6,6 +6,7 @@ import {CapacitorUpdater} from '@capgo/capacitor-updater';
 import {APP_ID,readPublicRelease} from '../src/updates.js';
 import {activateNativeUpdate,downloadDirectUpdate,downloadNativeUpdate} from './update-bridge.js';
 const Device=registerPlugin('TrailDevice');
+const Telegram=registerPlugin('TrailTelegram');
 const native=Capacitor.isNativePlatform();
 const updateVersionKey='trail-update-version';
 const updateRouteKey='trail-update-route';
@@ -26,6 +27,17 @@ window.TrailNative={
     appInfo ??= App.getInfo().catch(error => { appInfo = undefined; throw error; });
     if (Number((await appInfo).build) >= 10) await Device.setLauncherPalette({ palette });
   },
+  telegram:native?{
+    async status(){if(Number((await App.getInfo()).build)<13)return {available:false,state:'native-update-required'};return Telegram.status();},
+    configure:(apiId,apiHash)=>Telegram.configure({apiId:String(apiId),apiHash}),
+    authenticate:(step,value)=>Telegram.authenticate({step,value}),
+    logout:()=>Telegram.logout(),
+    summaries:(accountPeerId,peers)=>Telegram.summaries({accountPeerId,peers}),
+    history:(accountPeerId,peerId,before='')=>Telegram.history({accountPeerId,peerId,before}),
+    sendText:(accountPeerId,peerId,text)=>Telegram.sendText({accountPeerId,peerId,text}),
+    closeChat:()=>Telegram.closeChat(),
+    onUpdate:listener=>Telegram.addListener('telegramUpdate',listener)
+  }:null,
   async openTelegram({ peerId, accountPeerId, username }) {
     if (!native) return { opened:false };
     appInfo ??= App.getInfo().catch(error => { appInfo = undefined; throw error; });

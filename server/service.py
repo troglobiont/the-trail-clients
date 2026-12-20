@@ -294,6 +294,11 @@ def telegram_status(_payload):
         return {"connected": True, "account": account}
     return telegram_operation(inspect)
 
+
+def telegram_device_config(_payload):
+    """One-time application configuration for the owner's native TDLib session."""
+    return {"apiId": required("TELEGRAM_API_ID"), "apiHash": required("TELEGRAM_API_HASH")}
+
 def telegram_activity(payload):
     recipients = payload.get("peerIds")
     owner = str(payload.get("accountPeerId", ""))
@@ -401,7 +406,8 @@ class Handler(BaseHTTPRequestHandler):
     @classmethod
     def endpoints(cls):
         telegram = {"/telegram/send": telegram_send, "/telegram/status": telegram_status,
-                    "/telegram/search": telegram_search, "/telegram/activity": telegram_activity}
+                    "/telegram/search": telegram_search, "/telegram/activity": telegram_activity,
+                    "/telegram/device-config": telegram_device_config}
         if cls.telegram_only:
             return telegram
         return {**telegram, "/records/parse": parse_record, "/audio/transcribe": transcribe, "/agent/status": agent_status,
