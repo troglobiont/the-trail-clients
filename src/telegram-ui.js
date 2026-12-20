@@ -2,6 +2,8 @@ import {confirmedContact,normalizeSearch,TEMPLATES} from './core.js';
 import {telegramPeer} from './client-details.js';
 import {belgradeGroupIds,broadcastClients,broadcastGroups,broadcastPreview,MESSAGE_LIMIT,saveBroadcastGroup,SHORT_NAME} from './telegram-groups.js';
 import {inlineSelect} from './inline-select.js';
+import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun} from './telegram-broadcast.js';
+import {sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 
 function messageDate(client){
   const fromTelegram=client.telegramActivity;
@@ -11,7 +13,7 @@ function messageDate(client){
 
 export function createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,clientPanel,send,canManage,canConnect}){
   let mode='dialogs',groupId='',query='',selectedId='',limit=20,refreshing=false,sending=false;
-  const draft=()=>({template:'',excluded:new Set(),custom:{},approved:new Set(),sent:new Set()});
+  const draft=()=>({template:'',excluded:new Set(),custom:{},approved:new Set()});
   let campaign=draft();
   const greetings=['Привет! Как дела? Как самочувствие?',...TEMPLATES];
   const templates=greetings.map(template=>SHORT_NAME+', '+template.charAt(0).toLowerCase()+template.slice(1));
@@ -128,9 +130,43 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     return append(area,search,list);
   }
 
+  async function executeBroadcast(run,progress){
+    guard();
+    if(sending||!canConnect())throw Error('Подключи Telegram в настройках Android-приложения');
+    sending=true;
+    try{
+      await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)delete s.settings.telegramBroadcastRun.error;},false);
+      const connection=await service('/telegram/status',{});
+      if(!connection.connected||run.recipients.some(entry=>!['sent','skipped'].includes(entry.status)&&entry.accountPeerId!==connection.account?.peerId))
+        throw Error('Аккаунт отправителя не совпадает с привязками');
+      const completed=await continueBroadcastRun(run,{
+        save:async(clientId,patch)=>{
+          await commit(s=>updateBroadcastRecipient(s,run.id,clientId,patch),false);
+          const counts=broadcastRunCounts(state().settings.telegramBroadcastRun);
+          progress.textContent='Отправлено '+counts.sent+' / '+run.recipients.length+' · осталось '+counts.remaining;
+        },
+        send:async entry=>{
+          guard();
+          const client=state().clients[entry.clientId];
+          if(!client||!sameTelegramDestination(client.telegram,entry))throw Error('Привязка клиента изменилась');
+          const result=await send(client,entry.text,null,{broadcast:true,operationKey:entry.key});
+          if(!result){
+            const attempt=state().settings.pendingTelegram?.[client.id];
+            throw Error(attempt?telegramDeliveryNotice(attempt):'Сервис не подтвердил отправку');
+          }
+          return result;
+        }
+      });
+      const counts=broadcastRunCounts(state().settings.telegramBroadcastRun);
+      message(completed?'Рассылка завершена · отправлено '+counts.sent:'Рассылка приостановлена · отправлено '+counts.sent+' · осталось '+counts.remaining,!completed);
+    }catch(error){
+      await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)s.settings.telegramBroadcastRun.error=String(error.message||'Сбой отправки').slice(0,240);},false);
+      throw error;
+    }finally{sending=false;render();}
+  }
+
   function confirmBroadcast(group,entries){
     const toSend=entries.filter(entry=>!entry.excluded&&!entry.problem);
-    const confirmedDraft=campaign;
     modal('Проверить рассылку',form=>{
       const progress=text('');progress.setAttribute('role','status');
       append(form,text(group.title+' · личных сообщений: '+toSend.length),
@@ -140,28 +176,52 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
         if(sending||!canConnect())throw Error('Подключи Telegram в настройках Android-приложения');
         const current=broadcastGroups(state()).find(entry=>entry.id===group.id);
         if(current?.at!==group.at)throw Error('Состав группы изменился. Проверь рассылку заново');
-        sending=true;
-        let count=0;
-        const remaining=toSend.filter(({client})=>!confirmedDraft.sent.has(client.id));
-        try{
-          const connection=await service('/telegram/status',{});
-          if(!connection.connected||remaining.some(({client})=>client.telegram.accountPeerId!==connection.account?.peerId))
-            throw Error('Аккаунт отправителя не совпадает с привязками');
-          for(const {client,text:body} of remaining){
-            progress.textContent='Отправлено '+confirmedDraft.sent.size;
-            const result=await send(client,body,null,{broadcast:true});
-            if(!result)throw Error('Отправлено '+confirmedDraft.sent.size+'. Проверь чат с '+client.name+' перед продолжением.');
-            confirmedDraft.sent.add(client.id);count++;
-            if(count<remaining.length)await new Promise(resolve=>setTimeout(resolve,1000));
-          }
-          message('Отправлено в Telegram · '+count);
-        }finally{sending=false;}
-        render();
+        const run=await commit(s=>createBroadcastRun(s,group,toSend),false);
+        try{await executeBroadcast(run,progress);}
+        catch(error){message('Рассылка сохранена. '+error.message,true);}
       };
     },{saveLabel:'Отправить · '+toSend.length,cancelLabel:'Назад'});
   }
 
+  function runPanel(run){
+    const counts=broadcastRunCounts(run),progress=text('Отправлено '+counts.sent+' / '+run.recipients.length+' · осталось '+counts.remaining+(counts.skipped?' · пропущено '+counts.skipped:'')+(counts.uncertain?' · не подтверждено '+counts.uncertain:''));
+    progress.setAttribute('role','status');
+    const resume=button(sending?'Отправляю…':'Продолжить рассылку',async()=>executeBroadcast(run,progress),'primary');
+    resume.disabled=sending||!counts.remaining;
+    const clear=async()=>{
+      if(sending)throw Error('Дождись остановки рассылки');
+      await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)delete s.settings.telegramBroadcastRun;},false);
+      campaign=draft();render();
+    };
+    const finish=button(counts.remaining?'Завершить рассылку':'Новая рассылка',()=>{
+      if(!counts.remaining)return clear();
+      modal('Завершить рассылку',form=>{
+        form.append(text('Осталось '+counts.remaining+' получателей. Список продолжения будет закрыт. Перед новой рассылкой проверь неподтверждённые сообщения.'));
+        return clear;
+      },{saveLabel:'Завершить'});
+    },'subtle');
+    finish.disabled=sending;
+    const labels={waiting:'Ожидает',sending:'Отправка не подтверждена',failed:'Ошибка · проверь доставку',sent:'Отправлено',skipped:'Пропущено'};
+    const list=append(el('div',null,'stack tg-recipient-list'),...run.recipients.map(entry=>{
+      const issue=['sending','failed'].includes(entry.status);
+      const skip=issue&&!sending&&button('Пропустить',()=>{
+        modal('Пропустить получателя',form=>{
+          form.append(text('Проверь переписку с '+entry.name+'. Пропуск сохранит статус доставки как неизвестный.'));
+          return ()=>commit(s=>updateBroadcastRecipient(s,run.id,entry.clientId,{status:'skipped',detail:'Доставка не подтверждена'}));
+        },{saveLabel:'Пропустить'});
+      },'subtle');
+      return append(el('article',null,'tg-preview-item'),el('strong',entry.name),text(labels[entry.status]||'Ожидает'),entry.detail&&text(entry.detail),
+        issue&&row(button('Карточка',()=>openClient(entry.clientId,'telegram'),'subtle'),skip));
+    }));
+    return append(el('div',null,'stack tg-broadcast'),el('h2',run.title),progress,
+      counts.remaining&&text('Продолжение использует сохранённые идентификаторы сообщений. Уже подтверждённые получатели пропускаются.'),
+      run.error&&text(run.error,'warning-text small'),
+      counts.remaining?resume:null,section('Получатели · '+run.recipients.length,'tg-run-'+run.id,[list]),finish);
+  }
+
   function broadcast(){
+    const savedRun=state().settings.telegramBroadcastRun;
+    if(savedRun)return runPanel(savedRun);
     const groups=broadcastGroups(state());
     const group=groups.find(entry=>entry.id===groupId)??groups[0];
     const area=el('div',null,'stack tg-broadcast');
@@ -175,7 +235,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const contacts=el('div',null,'stack'),summary=text(''),selection=section('Получатели','tg-recipients-'+group.id,[contacts]);
     const ready=button('Проверить рассылку',()=>confirmBroadcast(group,calculate()),'primary');
     const special=el('div',null,'stack');
-    const calculate=()=>broadcastPreview(state(),group,new Set([...campaign.excluded,...campaign.sent]),body.value,campaign.custom).map(entry=>{
+    const calculate=()=>broadcastPreview(state(),group,campaign.excluded,body.value,campaign.custom).map(entry=>{
       const pending=state().settings.pendingTelegram?.[entry.client.id];
       if(entry.special&&!entry.excluded&&!entry.problem&&!campaign.approved.has(entry.client.id))return {...entry,problem:'Подтверди отдельный текст'};
       if(!entry.excluded&&!entry.problem&&pending?.delivery==='unknown'&&(pending.kind!=='broadcast'||pending.text!==entry.text))
@@ -189,11 +249,11 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       const blocked=entries.filter(entry=>!entry.excluded&&entry.problem);
       ready.disabled=!valid.length||blocked.length>0||sending;
       summary.textContent=sending?'Рассылка выполняется…':blocked.length?'Уточнить перед отправкой · '+blocked.length:
-        'Готово к проверке · '+valid.length+(campaign.sent.size?' · отправлено '+campaign.sent.size:'');
+        'Готово к проверке · '+valid.length;
       contacts.replaceChildren(...entries.map(entry=>{
-        const toggle=input('checkbox');toggle.checked=!entry.excluded;toggle.disabled=campaign.sent.has(entry.client.id);
+        const toggle=input('checkbox');toggle.checked=!entry.excluded;
         toggle.addEventListener('change',()=>{if(toggle.checked)campaign.excluded.delete(entry.client.id);else campaign.excluded.add(entry.client.id);render();});
-        const suffix=campaign.sent.has(entry.client.id)?'Отправлено':entry.problem||entry.client.telegramAddressing?.shortName;
+        const suffix=entry.problem||entry.client.telegramAddressing?.shortName;
         return append(el('label',null,'checkbox tg-recipient'),toggle,append(el('span'),el('strong',entry.client.name),suffix&&text(suffix)));
       }));
     }
@@ -208,8 +268,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       approval.addEventListener('change',()=>{if(approval.checked)campaign.approved.add(client.id);else campaign.approved.delete(client.id);draw();});
       append(special,field('Отдельный текст · '+client.name,separate),append(el('label',null,'checkbox'),approval,el('span','Подтверждаю текст на сербском')));
     }
-    append(area,selectGroup.field,row(create,button('Изменить состав',()=>editGroup(group),'subtle'),
-      campaign.sent.size>0&&button('Новая рассылка',()=>{campaign=draft();render();},'subtle')),preset.field,field('Сообщение',body),
+    append(area,selectGroup.field,row(create,button('Изменить состав',()=>editGroup(group),'subtle')),preset.field,field('Сообщение',body),
       button('+ Короткое имя',()=>{body.setRangeText(SHORT_NAME,body.selectionStart,body.selectionEnd,'end');body.focus();updateBody();},'subtle'),
       selection,special,summary,ready);
     draw();return area;

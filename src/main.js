@@ -1997,7 +1997,7 @@ async function openTelegramDraft(c,template){
   await open();
 }
 
-async function sendTelegramTemplate(c,template,taskId,{broadcast=false}={}){
+async function sendTelegramTemplate(c,template,taskId,{broadcast=false,operationKey}={}){
   if(broadcast&&ui.role!=='superadmin')throw Error('Рассылка доступна суперадмину');
   const busy='telegram-'+c.id;
   if(ui.busy.has(busy))throw Error('У клиента уже идёт отправка');
@@ -2005,7 +2005,8 @@ async function sendTelegramTemplate(c,template,taskId,{broadcast=false}={}){
   try{
     const previous=state().settings.pendingTelegram?.[c.id];
     const kind=broadcast?'broadcast':undefined;
-    const operation=prepareTelegramAttempt(previous,c.telegram,{key:C.id('message'),text:template,taskId,kind});
+    const operation=prepareTelegramAttempt(previous,c.telegram,{key:operationKey??C.id('message'),text:template,taskId,kind});
+    if(operationKey&&operation.key!==operationKey)throw Error('Есть другая попытка отправки. Проверь карточку клиента');
     await commit(s=>{
       if(!sameTelegramDestination(s.clients[c.id]?.telegram,operation))throw Error('Получатель изменился. Открой его карточку заново');
       if(taskId&&s.tasks[taskId]?.deletedAt)throw Error('Задача удалена');
