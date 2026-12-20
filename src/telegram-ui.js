@@ -2,7 +2,8 @@ import {confirmedContact,normalizeSearch,TEMPLATES} from './core.js';
 import {telegramPeer} from './client-details.js';
 import {belgradeGroupIds,broadcastClients,broadcastGroups,broadcastPreview,MESSAGE_LIMIT,saveBroadcastGroup,SHORT_NAME} from './telegram-groups.js';
 import {inlineSelect} from './inline-select.js';
-import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun} from './telegram-broadcast.js';
+import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun,closeBroadcastRun,broadcastHistory,broadcastHistoryCounts} from './telegram-broadcast.js';
+import {TIMEZONE} from './model-utils.js';
 import {sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 
 function messageDate(client){
@@ -12,7 +13,7 @@ function messageDate(client){
 }
 
 export function createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,clientPanel,send,canManage,canConnect}){
-  let mode='dialogs',groupId='',query='',selectedId='',limit=20,refreshing=false,sending=false;
+  let mode='dialogs',groupId='',query='',selectedId='',limit=20,historyLimit=6,refreshing=false,sending=false;
   const draft=()=>({template:'',excluded:new Set(),custom:{},approved:new Set()});
   let campaign=draft();
   const greetings=['Привет! Как дела? Как самочувствие?',...TEMPLATES];
@@ -176,7 +177,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
         if(sending||!canConnect())throw Error('Подключи Telegram в настройках Android-приложения');
         const current=broadcastGroups(state()).find(entry=>entry.id===group.id);
         if(current?.at!==group.at)throw Error('Состав группы изменился. Проверь рассылку заново');
-        const run=await commit(s=>createBroadcastRun(s,group,toSend),false);
+        const run=await commit(s=>createBroadcastRun(s,group,toSend,{excluded:entries.filter(entry=>entry.excluded),message:campaign.template.trim()}),false);
         try{await executeBroadcast(run,progress);}
         catch(error){message('Рассылка сохранена. '+error.message,true);}
       };
@@ -190,7 +191,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     resume.disabled=sending||!counts.remaining;
     const clear=async()=>{
       if(sending)throw Error('Дождись остановки рассылки');
-      await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)delete s.settings.telegramBroadcastRun;},false);
+      await commit(s=>closeBroadcastRun(s,run.id),false);
       campaign=draft();render();
     };
     const finish=button(counts.remaining?'Завершить рассылку':'Новая рассылка',()=>{
@@ -274,11 +275,40 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     draw();return area;
   }
 
+  function history(){
+    const records=broadcastHistory(state());
+    const area=el('div',null,'stack tg-history');
+    if(!records.length)return append(area,text('История рассылок пока пуста.'));
+    const date=new Intl.DateTimeFormat('ru-RU',{timeZone:TIMEZONE,day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+    const labels={waiting:'Не отправлено',sending:'Не подтверждено',failed:'Не подтверждено',sent:'Отправлено',skipped:'Пропущено · не подтверждено',excluded:'Исключено'};
+    for(const record of records.slice(0,historyLimit)){
+      const counts=broadcastHistoryCounts(record);
+      const summary='Отправлено '+counts.sent+' / '+counts.total+(counts.notSent?' · не отправлено '+counts.notSent:'')+
+        (counts.uncertain?' · не подтверждено '+counts.uncertain:'')+(counts.excluded?' · исключено '+counts.excluded:'');
+      const recipients=append(el('div',null,'stack tg-history-list'),...record.recipients.map(entry=>{
+        const status=entry.status==='sent'?'success-text small':['failed','sending','waiting','skipped'].includes(entry.status)?'warning-text small':'muted small';
+        const info=append(el('div',null,'tg-history-recipient'),el('strong',entry.name),
+          append(el('div',null,'tg-history-status'),text(labels[entry.status]||'Не подтверждено',status),
+            entry.sentAt&&text(formatDate(entry.sentAt,true))));
+        return append(el('article',null,'tg-preview-item'),info,entry.detail&&text(entry.detail));
+      }));
+      const card=section(record.title+' · '+date.format(new Date(record.at)),'tg-history-'+record.id,[
+        record.message&&text(record.message,'tg-message'),recipients]);
+      card.firstElementChild.append(el('span',summary,'muted small tg-history-summary'));
+      append(area,card);
+    }
+    if(records.length>historyLimit)append(area,button('Показать ещё',()=>{historyLimit+=6;render();},'subtle'));
+    return area;
+  }
+
   function page(){
-    const header=append(el('div',null,'page-title'),el('h1','TG'),button(mode==='broadcast'?'← Чаты':'Рассылка',()=>{
-      mode=mode==='broadcast'?'dialogs':'broadcast';render();
-    },'subtle'));
-    return append(el('div',null,'stack tg-page'),header,mode==='broadcast'?broadcast():dialogs());
+    const navigation=el('div',null,'tg-tabs');
+    for(const [key,label] of [['dialogs','Чаты'],['broadcast','Рассылка'],['history','История']]){
+      const tab=button(label,()=>{mode=key;render();},mode===key?'primary':'subtle');
+      tab.setAttribute('aria-pressed',String(mode===key));navigation.append(tab);
+    }
+    return append(el('div',null,'stack tg-page'),append(el('div',null,'page-title'),el('h1','TG')),navigation,
+      mode==='broadcast'?broadcast():mode==='history'?history():dialogs());
   }
   return {page,addressing,resetChats};
 }

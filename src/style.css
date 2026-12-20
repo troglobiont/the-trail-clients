@@ -281,7 +281,14 @@ progress{width:100%;height:12px;accent-color:var(--ink)}
 .telegram-addressing{gap:4px 10px}
 .telegram-addressing .checkbox{font-size:13px;align-items:center;padding:4px 0}
 .telegram-templates{display:grid;gap:0;justify-items:start}
-.tg-page,.tg-broadcast,.tg-dialog-list{grid-template-columns:minmax(0,1fr)}
+.tg-page,.tg-broadcast,.tg-dialog-list,.tg-history{grid-template-columns:minmax(0,1fr)}
+.tg-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.tg-tabs button{min-width:0;white-space:nowrap;padding-inline:5px}
+.tg-history-summary{display:block;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
+.tg-history .fold[open]>.fold-body{margin-left:7px;padding:0 8px 12px 12px;border-left:2px solid var(--line)}
+.tg-history-status .success-text{color:var(--success-text);font-weight:600}
+.tg-history-recipient{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start;overflow-wrap:anywhere}
+.tg-history-status{text-align:end}
 .tg-dialog{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:start;align-items:center;border-bottom:1px solid var(--line);border-radius:0;padding-inline:0}
 .tg-dialog .small{text-align:end;max-width:14ch}
 .tg-member-list,.tg-preview-list{max-height:42vh;overflow:auto}

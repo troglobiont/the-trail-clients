@@ -1,3 +1,4 @@
+import {BROADCAST_HISTORY_EVENT,validateBroadcastHistory} from './telegram-broadcast.js';
 import { addDays, id, localDate, normalizeSearch, validDate } from './model-utils.js';
 import { activeService, clientServices, isAccountEvent, mergeAccounting, overdueMonthlyPayments, paidServicePeriodEnd, saveTariffPause, validateAccounting } from './accounting.js';
 import { nameKey, validateStoredLedger } from './ledger-import.js';
@@ -53,6 +54,7 @@ export function validateState(s){
       ||!r.text.trim()||r.text.length>4000||r.journalStatus&&!Object.hasOwn(JOURNAL_STATUSES,r.journalStatus)))throw Error('Некорректная запись журнала');
   }
   for(const e of s.events)if(e?.type==='client-movement'&&(!Object.prototype.hasOwnProperty.call(s.clients,e.clientId)||!validDate(e.day)||typeof e.at!=='string'||!STATUSES.includes(e.status)||![null,'new','returned','paused','ended'].includes(e.movement)))throw Error('Некорректная запись движения клиентов');
+  validateBroadcastHistory(s);
   validateAccounting(s);
   validateStoredLedger(s);
   validateCloudState(s);
@@ -529,7 +531,7 @@ export function mergeState(current,incoming){
   const events=new Map(next.events.map(e=>[e.id,e]));
   for(const event of incoming.events){
     const previous=events.get(event.id);
-    const newerCatalogEntry=previous?.type===event.type&&[TRAINING_VENUE,TASK_CATEGORY_EVENT].includes(event.type)
+    const newerCatalogEntry=previous?.type===event.type&&[TRAINING_VENUE,TASK_CATEGORY_EVENT,BROADCAST_HISTORY_EVENT].includes(event.type)
       &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
     const newerAccountEntry=previous?.type===event.type&&isAccountEvent(event)
       &&Date.parse(event.updatedAt)>Date.parse(previous.updatedAt);
