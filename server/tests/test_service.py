@@ -8,6 +8,10 @@ from unittest.mock import patch
 from server.service import Handler, TelegramHandler, authorized, cached_operation, validate_result, telegram_send, transcribe, telegram_search, telegram_status, telegram_activity, telegram_device_config
 
 class ServiceTests(unittest.TestCase):
+    def test_telegram_device_config_contains_only_application_parameters(self):
+        with patch.dict("os.environ", {"TELEGRAM_API_ID": "12345", "TELEGRAM_API_HASH": "a" * 32, "TELEGRAM_SESSION": "private-test-session"}):
+            self.assertEqual(telegram_device_config({}), {"apiId": "12345", "apiHash": "a" * 32})
+
     def test_telegram_service_exposes_only_telegram_endpoints(self):
         self.assertEqual(TelegramHandler.endpoints(), {
             "/telegram/send": telegram_send,

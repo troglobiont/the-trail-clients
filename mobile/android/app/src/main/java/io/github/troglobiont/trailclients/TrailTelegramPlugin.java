@@ -19,8 +19,11 @@ public class TrailTelegramPlugin extends Plugin {
     @Override public void load() {
         telegram = TdlibSession.get(getContext());
         telegram.setUpdates(update -> {
-            try { notifyListeners("telegramUpdate", JSObject.fromJSONObject(update)); }
-            catch (Exception ignored) { }
+            if (getActivity() == null) return;
+            getActivity().runOnUiThread(() -> {
+                try { notifyListeners("telegramUpdate", JSObject.fromJSONObject(update)); }
+                catch (Exception ignored) { }
+            });
         });
     }
     @Override protected void handleOnDestroy() {

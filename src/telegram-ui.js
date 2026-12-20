@@ -22,9 +22,31 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
   const linkedClients=()=>Object.values(state().clients).filter(client=>client.role==='Клиент'&&!client.mergedInto&&telegramPeer(client.telegram?.peerId));
   const guard=()=>{if(!canManage())throw Error('Раздел доступен суперадмину');};
 
-  const direct=createDirectTelegramUI({native:()=>window.TrailNative?.telegram,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage:()=>location.hash==='#tg'&&mode==='dialogs'&&!document.hidden});
+  const direct=createDirectTelegramUI({native:()=>window.TrailNative?.telegram,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage:()=>location.hash==='#tg'&&mode==='dialogs'&&!document.hidden,onActivity:recordDirectActivity});
   window.addEventListener('hashchange',()=>{if(location.hash!=='#tg')void direct.leave();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)void direct.leave();else if(location.hash==='#tg'&&mode==='dialogs'&&direct.enabled()&&canManage()){render();void direct.refreshStatus();}});
+
+  async function recordDirectActivity(account,items){
+    if(!canManage())return;
+    const peers=new Map(linkedClients().filter(c=>c.telegram.accountPeerId===account).map(c=>[c.telegram.peerId,c.id]));
+    const updates=items.flatMap(({peerId,last})=>{
+      const client=state().clients[peers.get(peerId)];
+      if(!client||last?.status!=='sent'||!telegramPeer(last.id)||!Number.isFinite(last.date)||last.date<=0)return [];
+      const at=new Date(last.date*1000).toISOString();
+      return client.telegramActivity?.peerId===peerId&&Date.parse(client.telegramActivity.at)>=Date.parse(at)?[]:[{clientId:client.id,peerId,last,at}];
+    });
+    if(!updates.length)return;
+    await commit(s=>{
+      guard();
+      for(const {clientId,peerId,last,at} of updates){
+        const client=s.clients[clientId];
+        if(client?.telegram?.peerId!==peerId||client.telegram.accountPeerId!==account||
+          client.telegramActivity?.peerId===peerId&&Date.parse(client.telegramActivity.at)>=Date.parse(at))continue;
+        client.telegramActivity={peerId,at};
+        confirmedContact(s,clientId,{at,direction:last.outgoing?'out':'in',source:'telegram-api',messageKey:'tdlib:'+peerId+':'+last.id});
+      }
+    },false);
+  }
 
   function addressing(client){
     const value=client.telegramAddressing;

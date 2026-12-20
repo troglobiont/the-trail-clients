@@ -5,7 +5,7 @@ const authFields={authorizationStateWaitPhoneNumber:['phone','Номер тел�
   authorizationStateWaitCode:['code','Код из Telegram','text','Код'],authorizationStateWaitPassword:['password','Облачный пароль Telegram','password',''],
   authorizationStateWaitEmailAddress:['email','Электронная почта','email',''],authorizationStateWaitEmailCode:['email-code','Код из письма','text','']};
 
-export function createDirectTelegramUI({native,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage}){
+export function createDirectTelegramUI({native,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage,onActivity=async()=>{}}){
   let status=null,statusRequest=null,listener=false,summaryRequest=null,summaries=new Map(),summaryAccount='',summaryPeers='',mounted=null,updateTimer=null;
   const drafts=new Map();
   const enabled=()=>Boolean(native());
@@ -29,7 +29,7 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
         if(mounted&&mounted.client.telegram.peerId===event.peerId)void mounted.refresh();
         else void refreshSummaries({force:true});
       },350);
-    })).catch(()=>{});
+    })).catch(()=>{listener=false;});
   }
 
   async function refreshStatus(){
@@ -61,6 +61,7 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
         for(let i=0;i<peers.length;i+=150){const response=await native().summaries(account,peers.slice(i,i+150));values.push(...(response.chats||[]));}
         if(!connected()||status.account.peerId!==account)return;
         summaries=new Map(values.map(item=>[item.peerId,item]));summaryAccount=account;summaryPeers=key;
+        void onActivity(account,values).catch(()=>{});
         if(allowed()&&!mounted)render();
       }catch(error){if(force&&allowed())message(error.message||'Не удалось обновить Telegram',true);}
     })().finally(()=>{summaryRequest=null;});
@@ -144,6 +145,7 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
         const response=await native().history(client.telegram.accountPeerId,client.telegram.peerId,from);
         if(!current())return;
         const incoming=response.messages||[];
+        if(!older){const last=incoming.filter(entry=>entry.status==='sent').sort((a,b)=>b.date-a.date)[0];if(last)void onActivity(client.telegram.accountPeerId,[{peerId:client.telegram.peerId,last}]).catch(()=>{});}
         if(!older){
           // Replace the newest page, including changed, deleted and pending messages.
           const min=incoming.length?incoming.reduce((n,item)=>BigInt(item.id)<n?BigInt(item.id):n,BigInt(incoming[0].id)):0n;
