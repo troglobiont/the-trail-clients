@@ -12,7 +12,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,9 +38,40 @@ jobs:
       - name: Synchronize Android project
         run: pnpm exec cap sync android
         working-directory: mobile
+      - name: Install verified official TDLib
+        run: bash scripts/install-tdlib-android.sh
       - name: Compile release APK
         run: bash gradlew --no-daemon assembleRelease
         working-directory: mobile/android
+      - name: Verify TDLib Java and native library on Android
+        if: github.ref == 'refs/heads/tdlib-android'
+        run: |
+          sdk="${ANDROID_HOME:?Android SDK is required}"
+          manager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -1 || true)
+          if [ -z "$manager" ]; then
+            mkdir -p "$sdk/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+            unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+            mv /tmp/android-tools/cmdline-tools "$sdk/cmdline-tools/latest"
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          avdmanager="$(dirname "$manager")/avdmanager"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null || true
+          "$manager" --sdk_root="$sdk" 'emulator' 'system-images;android-34;google_apis;x86_64'
+          echo no | "$avdmanager" create avd --force --name trail-tdlib-smoke --package 'system-images;android-34;google_apis;x86_64'
+          "$sdk/emulator/emulator" -avd trail-tdlib-smoke -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/trail-emulator.log 2>&1 &
+          trap '"$sdk/platform-tools/adb" emu kill || true' EXIT
+          timeout 180s "$sdk/platform-tools/adb" wait-for-device
+          for attempt in $(seq 1 120); do
+            if [ "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$sdk/platform-tools/adb" shell input keyevent 82
+          cd mobile/android
+          bash gradlew --no-daemon connectedDebugAndroidTest
       - name: Prepare artifact for private local signing
         run: |
           mkdir -p native-artifact
@@ -69,5 +100,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; immutable update assets are retained."
           else
-            gh release create "$tag" mobile/update/THE-TRAIL-Clients-update.zip mobile/update/version.json mobile/update/SHA256SUMS --target "$GITHUB_SHA" --title "THE.TRAIL Clients $version" --notes-file docs/release-notes.md
+            flags=()
+            if [ "$version" = 0.1.181 ]; then flags+=(--draft); fi
+            gh release create "$tag" mobile/update/THE-TRAIL-Clients-update.zip mobile/update/version.json mobile/update/SHA256SUMS --target "$GITHUB_SHA" --title "THE.TRAIL Clients $version" --notes-file docs/release-notes.md "${flags[@]}"
           fi
