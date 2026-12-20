@@ -192,7 +192,7 @@ export async function continueBroadcastRun(run,{save,send,recipientIds,onlyWaiti
       if(!result?.messageId)throw Error('Сервис не подтвердил отправку');
       await save(entry.clientId,{status:'sent',detail:null,sentAt:result.sentAt});
     }catch(error){
-      await save(entry.clientId,{status:'failed',detail:String(error?.message||'Отправка не подтверждена').slice(0,240)});
+      await save(entry.clientId,{status:error?.telegramDelivery==='not-sent'?'waiting':'failed',detail:String(error?.message||'Отправка не подтверждена').slice(0,240)});
       return false;
     }
     if(index+1<remaining.length)await pause();

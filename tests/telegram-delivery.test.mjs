@@ -38,3 +38,28 @@ test('tunnel failures and lost confirmations never imply that Telegram did not r
     assert.equal(prepareTelegramAttempt(failure,binding,{...first,key:'message-3'}).key,first.key);
   }
 });
+
+test('native Telegram is selected and used without contacting the Mac',async()=>{
+  const {telegramConnectionForDelivery,sendTelegramOperation}=await import('../src/telegram-delivery.js');
+  const calls=[];
+  const direct={status:async()=>({state:'authorizationStateReady',account:{peerId:'456'}}),sendConfirmed:async(...args)=>{calls.push(args);return {delivery:'sent',messageId:'123456',sentAt:'2026-12-20T00:00:00Z'};}};
+  const service=async()=>{throw Error('Mac выключен');};
+  const connection=await telegramConnectionForDelivery({direct,service,serviceAvailable:true});
+  assert.equal(connection.transport,'tdlib');
+  const operation=prepareTelegramAttempt(null,binding,{...first,transport:connection.transport,kind:'broadcast'});
+  const result=await sendTelegramOperation(operation,{direct,service,resumeOnly:false});
+  assert.equal(result.messageId,'123456');assert.deepEqual(calls,[['456','123',first.text,first.key,false]]);
+});
+test('uncertain attempts retain their transport and native retries request the existing receipt',async()=>{
+  const {requiredTelegramTransport,sendTelegramOperation}=await import('../src/telegram-delivery.js');
+  assert.equal(requiredTelegramTransport({...first,delivery:'unknown'},{text:first.text}),'service');
+  assert.equal(requiredTelegramTransport({...first,delivery:'unknown',transport:'tdlib'},{text:first.text}),'tdlib');
+  assert.equal(requiredTelegramTransport(null,{recipientStatus:'sending',recipientTransport:'tdlib'}),'tdlib');
+  assert.equal(requiredTelegramTransport(null,{recipientStatus:'failed'}),'service');
+  const operation=prepareTelegramAttempt(null,binding,{...first,transport:'tdlib'});
+  const direct={sendConfirmed:async(...args)=>{assert.equal(args[4],true);return {delivery:'unknown',reason:'native-missing'};}};
+  const service=async()=>{throw Error('Must not fall back');};
+  await assert.rejects(sendTelegramOperation(operation,{direct,service,resumeOnly:true}),error=>{
+    const failure=failedTelegramAttempt(operation,operation,error);assert.equal(failure.delivery,'unknown');assert.equal(failure.transport,'tdlib');assert.equal(failure.reason,'native-missing');return true;
+  });
+});

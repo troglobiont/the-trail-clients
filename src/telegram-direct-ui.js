@@ -284,11 +284,11 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       }catch(error){if(current()){await load();if(current())indicator.textContent=(error.message||'Отправка не подтверждена')+' Проверь переписку перед повтором.';}}
       finally{sending=false;}
     },'primary');
-    append(area,row(olderButton,button('Обновить',()=>load(),'subtle')),list,indicator,template.element,append(el('div',null,'tg-direct-compose'),draft,sendButton));
+    append(area,olderButton,list,indicator,template.element,append(el('div',null,'tg-direct-compose'),draft,sendButton));
     mounted={area,client,refresh:()=>load(),updateReactions};
     queueMicrotask(()=>void load());
     return area;
   }
 
-  return {enabled,connected,matching,summary,totalUnread,labelFor,dateFor,connectionPanel,chatPanel,leave,refreshStatus,refreshSummaries};
+  return {enabled,connected,matching,summary,totalUnread,labelFor,dateFor,connectionPanel,chatPanel,leave,refreshStatus,refreshSummaries,refreshChat:()=>mounted?.refresh()};
 }
