@@ -1,3 +1,7 @@
+import {telegramDialogPeers} from './telegram-dialogs.js';
+import {TEMPLATES} from './core.js';
+import {personalTelegramTemplate} from './telegram-groups.js';
+import {inlineSelect} from './inline-select.js';
 const mediaLabels={messagePhoto:'Фото',messageVideo:'Видео',messageVoiceNote:'Голосовое сообщение',messageAudio:'Аудио',
   messageDocument:'Документ',messageSticker:'Стикер',messageAnimation:'Анимация',messageVideoNote:'Видеосообщение',
   messageLocation:'Геопозиция',messageContact:'Контакт'};
@@ -5,9 +9,11 @@ const authFields={authorizationStateWaitPhoneNumber:['phone','Номер тел�
   authorizationStateWaitCode:['code','Код из Telegram','text','Код'],authorizationStateWaitPassword:['password','Облачный пароль Telegram','password',''],
   authorizationStateWaitEmailAddress:['email','Электронная почта','email',''],authorizationStateWaitEmailCode:['email-code','Код из письма','text','']};
 
-export function createDirectTelegramUI({native,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage,onActivity=async()=>{}}){
+export function createDirectTelegramUI({native,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage,onActivity=async()=>{},onSummariesChanged=()=>{}}){
   let status=null,statusRequest=null,listener=false,summaryRequest=null,summaries=new Map(),summaryAccount='',summaryPeers='',mounted=null,updateTimer=null;
-  const drafts=new Map();
+  const drafts=new Map(),dirtyPeers=new Set();
+  let fullRefreshNeeded=false;
+  const REFRESH_INTERVAL=12000;
   const enabled=()=>Boolean(native());
   const allowed=()=>enabled()&&canManage()&&activePage();
   const connected=()=>status?.state==='authorizationStateReady'&&Boolean(status.account?.peerId);
@@ -22,13 +28,13 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
     Promise.resolve(native().onUpdate(event=>{
       if(!allowed())return;
       if(event.kind==='status'){void refreshStatus();return;}
-      if(event.kind!=='chat')return;
-      clearTimeout(updateTimer);
-      updateTimer=setTimeout(()=>{
-        if(!allowed())return;
-        if(mounted&&mounted.client.telegram.peerId===event.peerId)void mounted.refresh();
-        else void refreshSummaries({force:true});
-      },350);
+      if(event.kind!=='chat'||!event.peerId)return;
+      dirtyPeers.add(event.peerId);
+      if(mounted?.client.telegram.peerId===event.peerId)void mounted.refresh();
+      // Throttle instead of debounce: continuous updates must not postpone a chat refresh.
+      if(updateTimer===null)updateTimer=setTimeout(()=>{
+        updateTimer=null;void refreshSummaries();
+      },180);
     })).catch(()=>{listener=false;});
   }
 
@@ -40,7 +46,7 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       try{status=await native().status();}
       catch(error){status={available:true,state:'error',error:error.message||'Telegram не ответил'};}
       if(status.available)listen();
-      if(old?.account?.peerId!==status.account?.peerId){summaries=new Map();summaryAccount='';summaryPeers='';drafts.clear();}
+      if(old?.account?.peerId!==status.account?.peerId){summaries=new Map();summaryAccount='';summaryPeers='';dirtyPeers.clear();fullRefreshNeeded=true;drafts.clear();}
       if(allowed()&&(!old||old.state!==status.state||old.error!==status.error||old.account?.peerId!==status.account?.peerId))render();
       if(connected()&&allowed()&&!mounted)void refreshSummaries();
       if(allowed()&&['initializing','authorizationStateWaitTdlibParameters','authorizationStateLoggingOut','authorizationStateClosing'].includes(status.state)&&!status.error)setTimeout(()=>{if(allowed())void refreshStatus();},1200);
@@ -49,24 +55,43 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
   }
 
   async function refreshSummaries({force=false}={}){
-    if(!connected()||!allowed()||mounted)return;
-    if(summaryRequest)return summaryRequest;
+    if(force)fullRefreshNeeded=true;
+    if(!connected()||!allowed())return;
     const account=status.account.peerId;
-    const peers=[...new Set(Object.values(state().clients).filter(c=>c.role==='Клиент'&&!c.mergedInto&&c.telegram?.accountPeerId===account&&c.telegram?.peerId).map(c=>c.telegram.peerId))];
-    const key=peers.join(',');
-    if(!force&&summaryAccount===account&&summaryPeers===key)return;
+    const peers=telegramDialogPeers(state(),account),key=peers.join(',');
+    if(summaryAccount!==account||summaryPeers!==key)fullRefreshNeeded=true;
+    if(summaryRequest)return summaryRequest;
+    const full=fullRefreshNeeded;
+    const requested=full?peers:peers.filter(peer=>dirtyPeers.has(peer));
+    if(!full&&!requested.length){dirtyPeers.clear();return;}
+    fullRefreshNeeded=false;
+    // Keep updates arriving during a read queued for the next read.
+    dirtyPeers.clear();
     summaryRequest=(async()=>{
       try{
         const values=[];
-        for(let i=0;i<peers.length;i+=150){const response=await native().summaries(account,peers.slice(i,i+150));values.push(...(response.chats||[]));}
+        for(let i=0;i<requested.length;i+=150){const response=await native().summaries(account,requested.slice(i,i+150));values.push(...(response.chats||[]));}
         if(!connected()||status.account.peerId!==account)return;
-        summaries=new Map(values.map(item=>[item.peerId,item]));summaryAccount=account;summaryPeers=key;
+        const next=full?new Map():new Map(summaries);
+        for(const value of values)if(requested.includes(value.peerId))next.set(value.peerId,value);
+        summaries=next;
+        if(full){summaryAccount=account;summaryPeers=key;}
         void onActivity(account,values).catch(()=>{});
-        if(allowed()&&!mounted)render();
-      }catch(error){if(force&&allowed())message(error.message||'Не удалось обновить Telegram',true);}
-    })().finally(()=>{summaryRequest=null;});
+        if(allowed())onSummariesChanged();
+      }catch(error){
+        if(force&&allowed())message(error.message||'Не удалось обновить Telegram',true);
+        // The periodic refresh retries failed reads without a busy request loop.
+      }
+    })().finally(()=>{
+      summaryRequest=null;
+      if(allowed()&&(fullRefreshNeeded||dirtyPeers.size))void refreshSummaries();
+    });
     return summaryRequest;
   }
+
+  // Reconcile read state and recent activity even when a native event was missed
+  // while Android WebView was backgrounded.
+  setInterval(()=>{if(allowed()&&connected()&&!mounted)void refreshSummaries({force:true});},REFRESH_INTERVAL);
 
   function manualConfiguration(){
     modal('Подключить Telegram на телефоне',form=>{
@@ -99,8 +124,8 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
     if(status&&['initializing','authorizationStateWaitTdlibParameters','authorizationStateLoggingOut','authorizationStateClosing'].includes(status.state)&&!status.error)setTimeout(()=>{if(allowed())void refreshStatus();},1200);
     if(!status){queueMicrotask(()=>void refreshStatus());return text('Проверяю прямое подключение Telegram…');}
     if(!status.available){const link=el('a','Скачать установщик','subtle');link.href='https://github.com/troglobiont/the-trail-clients/releases/latest/download/THE-TRAIL-Clients-Android.apk';return append(el('div',null,'stack'),text('Для прямого Telegram установи новый Android APK.'),link);}
-    if(connected())return append(el('div',null,'tg-direct-account'),append(el('div'),el('strong',status.account.displayName||'Telegram'),text('Telegram · напрямую')),
-      button('Выйти',logout,'subtle'));
+    if(connected()){queueMicrotask(()=>void refreshSummaries());return append(el('div',null,'tg-direct-account'),append(el('div'),el('strong',status.account.displayName||'Telegram'),text('Telegram · напрямую')),
+      button('Выйти',logout,'subtle'));}
     if(status.state==='not-configured'||status.state==='authorizationStateWaitTdlibParameters'&&status.error)return configurationPanel();
     const auth=authFields[status.state];
     if(auth){const [step,label,type,placeholder]=auth,value=input(type,'',placeholder);value.autocomplete='off';
@@ -115,7 +140,7 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
 
   async function leave(){
     mounted=null;
-    clearTimeout(updateTimer);
+    clearTimeout(updateTimer);updateTimer=null;
     if(connected())try{await native().closeChat();}catch{}
   }
 
@@ -161,6 +186,15 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       finally{loading=false;}
     }
     const olderButton=button('Показать предыдущие сообщения',()=>load(true),'subtle');olderButton.hidden=true;
+    const shortName=client.telegramAddressing?.shortName?.trim();
+    const templateOptions=[['','Заготовка'],...TEMPLATES.map(value=>[value,value]),
+      ...(shortName?TEMPLATES.map(value=>{const personal=personalTelegramTemplate(value,shortName);return [personal,personal];}):[])];
+    const template=inlineSelect(document,templateOptions,'','Заготовка');
+    template.element.addEventListener('change',()=>{
+      if(!template.value)return;
+      draft.value=(draft.value.trim()?draft.value.trimEnd()+'\n':'')+template.value;
+      drafts.set(client.id,draft.value);template.set('');draft.focus();
+    });
     const sendButton=button('Отправить',async()=>{
       if(!current()||sending)return;
       const value=draft.value;if(!value.trim())return;
@@ -173,7 +207,7 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       }catch(error){if(current()){await load();if(current())indicator.textContent=(error.message||'Отправка не подтверждена')+' Проверь переписку перед повтором.';}}
       finally{sending=false;}
     },'primary');
-    append(area,row(olderButton,button('Обновить',()=>load(),'subtle')),list,indicator,append(el('div',null,'tg-direct-compose'),draft,sendButton));
+    append(area,row(olderButton,button('Обновить',()=>load(),'subtle')),list,indicator,template.element,append(el('div',null,'tg-direct-compose'),draft,sendButton));
     mounted={area,client,refresh:()=>load()};
     queueMicrotask(()=>void load());
     return area;

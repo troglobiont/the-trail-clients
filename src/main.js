@@ -95,7 +95,7 @@ const detailsUI=createClientDetailsUI({state,ui,el,append,button,row,field,input
   canManageSportProfiles:(s,c)=>sportProfilesVisible(s,c,roleContext()),
   openAthleteEntry:(c,id)=>athleteUI.openEntry(c,id)});
 const telegramUI=createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,
-  clientPanel:telegramPanel,send:sendTelegramTemplate,
+  clientPanel:telegramPanel,send:sendTelegramTemplate,navigate,bindPerson:bindTelegram,openTeam:id=>navigate('#admin/team/'+id),
   canManage:()=>ui.role==='superadmin',canConnect:()=>Boolean(state().settings.serviceURL&&window.TrailNative?.native)});
 const accountingUI=createAccountingUI({state,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,navigate,message,importLedger:()=>importDatabase(true),
   canManageTeam:()=>ui.role==='superadmin',
@@ -157,7 +157,7 @@ const coachAccountingUI=createCoachAccountingUI({state,
   el,append,text,button,row,field,input,select,modal,commit,message,formatDate,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}).filter(clientVisible)});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
-  tariffsPanel:accountingUI.tariffsPanel,venuesUI:trainingVenuesUI,trainingImportPanel:trainingCalendarUI.importPanel,
+  tariffsPanel:accountingUI.tariffsPanel,venuesUI:trainingVenuesUI,telegramContact:member=>member.telegram?.peerId?telegramUI.openChat(member.id):bindTelegram(member,()=>telegramUI.openChat(member.id)),trainingImportPanel:trainingCalendarUI.importPanel,
   addCoach:()=>editClient(null,'Тренер'),
   openTraining(entry){
     const route=CALENDAR_ARCHIVE_ROUTE+'/'+entry.day.slice(0,7)+'/'+encodeURIComponent(entry.calendarRef||entry.id);
