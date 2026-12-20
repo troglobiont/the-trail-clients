@@ -28,6 +28,22 @@ public class TdlibNativeTest {
         assertEquals(0, TdlibSession.projectReactions(null).length());
     }
 
+    @Test public void reactionPickerOffersOrdinaryAvailableEmojiAndRemoval() throws Exception {
+        JSONObject available = new JSONObject("{\"top_reactions\":["
+            + "{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"👍\"},\"needs_premium\":false},"
+            + "{\"type\":{\"@type\":\"reactionTypePaid\"},\"needs_premium\":false},"
+            + "{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"🔥\"},\"needs_premium\":true}],"
+            + "\"recent_reactions\":[{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"👍\"}}],"
+            + "\"popular_reactions\":[{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"❤️\"}}]}");
+        JSONArray current = new JSONArray("[{\"kind\":\"emoji\",\"emoji\":\"😂\",\"chosen\":true}]");
+        JSONArray options = TdlibSession.projectReactionOptions(available, current);
+        assertEquals(3, options.length());
+        assertEquals("😂", options.getJSONObject(0).getString("emoji"));
+        assertTrue(options.getJSONObject(0).getBoolean("chosen"));
+        assertEquals("👍", options.getJSONObject(1).getString("emoji"));
+        assertEquals("❤️", options.getJSONObject(2).getString("emoji"));
+    }
+
     @Test public void initializesOfficialTdlib() throws Exception {
         JSONObject version = new JSONObject(JsonClient.execute("{\"@type\":\"getOption\",\"name\":\"version\"}"));
         assertEquals("optionValueString", version.getString("@type"));

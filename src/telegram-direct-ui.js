@@ -147,9 +147,9 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
     if(connected())try{await native().closeChat();}catch{}
   }
 
-  function chatPanel(client){
+  function chatPanel(client,openSettings){
     if(!enabled())return null;
-    if(!status||!connected())return connectionPanel();
+    if(!status||!connected())return append(el('div',null,'stack'),text('Подключи Telegram в настройках TG.'),button('Настройки',openSettings,'subtle'));
     if(!matching(client))return text('Telegram подключён под другим аккаунтом. Проверь привязку клиента.','warning-text small');
     const area=el('div',null,'stack tg-direct-chat'),list=el('div',null,'tg-message-list'),indicator=text('Загружаю переписку…');
     const draft=el('textarea');draft.rows=2;draft.maxLength=4096;draft.placeholder='Сообщение';draft.value=drafts.get(client.id)||'';
@@ -166,10 +166,65 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
         return append(badge,el('span',reaction.emoji),reaction.count>1&&el('span',String(reaction.count),'tg-reaction-count'));
       }));
     }
+    function openReactionPicker(entry){
+      if(!current()||entry.status!=='sent'||typeof native()?.reactionOptions!=='function'||document.querySelector('dialog[open]'))return;
+      modal('Реакция',form=>{
+        const resultArea=el('div',null,'stack'),notice=text('Загружаю реакции…');
+        resultArea.append(notice);form.append(resultArea);
+        let choosing=false;
+        const active=()=>current()&&form.isConnected&&form.closest('dialog')?.open;
+        const close=()=>form.closest('dialog')?.close();
+        const optionButton=option=>{
+          const choice=button(option.emoji,async()=>{
+            if(!active()||choosing)return;
+            choosing=true;
+            try{
+              const result=await native().setReaction(client.telegram.accountPeerId,client.telegram.peerId,entry.id,option.emoji,!option.chosen);
+              if(current())updateReactions(entry.id,result.reactions||[]);
+              if(active())close();
+            }catch(error){if(active())notice.textContent=error.message||'Telegram не подтвердил реакцию';}
+            finally{choosing=false;}
+          },'tg-reaction-choice'+(option.chosen?' tg-reaction-selected':''));
+          choice.setAttribute('aria-label',(option.chosen?'Убрать реакцию ':'Поставить реакцию ')+option.emoji);
+          choice.setAttribute('aria-pressed',String(option.chosen));return choice;
+        };
+        if(entry.text)form.append(button('Скопировать текст',async()=>{
+          try{await navigator.clipboard.writeText(entry.text);}
+          catch{
+            const copy=el('textarea');copy.value=entry.text;form.append(copy);copy.select();
+            const copied=document.execCommand?.('copy');copy.remove();if(!copied)throw Error('Не удалось скопировать текст');
+          }
+          close();message('Текст скопирован');
+        },'subtle'));
+        void native().reactionOptions(client.telegram.accountPeerId,client.telegram.peerId,entry.id).then(response=>{
+          if(!active())return;
+          const options=Array.isArray(response.options)?response.options:[];
+          if(!options.length){notice.textContent='Для этого сообщения реакции недоступны.';return;}
+          notice.textContent='';
+          const first=append(el('div',null,'tg-reaction-picker'),...options.slice(0,7).map(optionButton));
+          resultArea.insertBefore(first,notice);
+          if(options.length>7)resultArea.insertBefore(append(el('details',null,'tg-reaction-more'),el('summary','Ещё'),append(el('div',null,'tg-reaction-picker'),...options.slice(7).map(optionButton))),notice);
+        }).catch(error=>{if(active())notice.textContent=error.message||'Не удалось получить реакции Telegram';});
+      },{saveLabel:null,cancelLabel:'Закрыть'});
+    }
+    function messageBubble(entry){
+      const bubble=append(el('article',null,'tg-direct-message '+(entry.outgoing?'out':'in')),
+        el('div',labelFor(entry),'tg-message'),reactionRow(entry),text(dateFor(entry)+(entry.outgoing?(entry.status==='pending'?' · отправляется':entry.status==='failed'?' · ошибка':entry.read?' · прочитано':' · отправлено'):''),'tg-message-meta'));
+      if(entry.status!=='sent'||typeof native()?.reactionOptions!=='function')return bubble;
+      bubble.classList.add('tg-reaction-target');bubble.tabIndex=0;bubble.setAttribute('aria-haspopup','dialog');
+      let timer=null,startX=0,startY=0;
+      const cancel=()=>{if(timer!==null)clearTimeout(timer);timer=null;};
+      const show=()=>{cancel();if(bubble.isConnected)openReactionPicker(entry);};
+      bubble.addEventListener('pointerdown',event=>{if(event.button!==0||!event.isPrimary)return;cancel();startX=event.clientX;startY=event.clientY;timer=setTimeout(show,500);});
+      bubble.addEventListener('pointermove',event=>{if(Math.abs(event.clientX-startX)>10||Math.abs(event.clientY-startY)>10)cancel();});
+      for(const event of ['pointerup','pointercancel','pointerleave'])bubble.addEventListener(event,cancel);
+      bubble.addEventListener('contextmenu',event=>{event.preventDefault();show();});
+      bubble.addEventListener('keydown',event=>{if(['Enter',' ','ContextMenu'].includes(event.key)||(event.shiftKey&&event.key==='F10')){event.preventDefault();show();}});
+      return bubble;
+    }
     function draw({scroll=false,oldHeight=0,oldTop=0}={}){
       const sorted=[...messages.values()].sort((a,b)=>a.date-b.date||(BigInt(a.id)<BigInt(b.id)?-1:1));
-      list.replaceChildren(...sorted.map(entry=>append(el('article',null,'tg-direct-message '+(entry.outgoing?'out':'in')),
-        el('div',labelFor(entry),'tg-message'),reactionRow(entry),text(dateFor(entry)+(entry.outgoing?(entry.status==='pending'?' · отправляется':entry.status==='failed'?' · ошибка':entry.read?' · прочитано':' · отправлено'):''),'tg-message-meta'))));
+      list.replaceChildren(...sorted.map(messageBubble));
       if(scroll)list.scrollTop=list.scrollHeight;else if(oldHeight)list.scrollTop=oldTop+(list.scrollHeight-oldHeight);
     }
     function updateReactions(id,reactions){

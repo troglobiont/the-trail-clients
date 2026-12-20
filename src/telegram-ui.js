@@ -24,18 +24,16 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
   const linkedClients=()=>linkedTelegramPeople(state());
   const guard=()=>{if(!canManage())throw Error('Раздел доступен суперадмину');};
 
-  const direct=createDirectTelegramUI({native:()=>window.TrailNative?.telegram,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage:()=>location.hash==='#tg'&&mode==='dialogs'&&!document.hidden,onActivity:recordDirectActivity,onSummariesChanged:()=>{dialogListDraw?.();drawUnreadTotal();}});
-  window.addEventListener('hashchange',()=>{if(location.hash!=='#tg'){dialogListDraw=null;void direct.leave();}else if(mode==='dialogs'&&canManage())void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)void direct.leave();else if(location.hash==='#tg'&&mode==='dialogs'&&direct.enabled()&&canManage()){render();void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));}});
+  const direct=createDirectTelegramUI({native:()=>window.TrailNative?.telegram,state,el,append,button,row,field,input,text,modal,formatDate,render,message,service,canManage,activePage:()=>location.hash==='#tg'&&!document.hidden,onActivity:recordDirectActivity,onSummariesChanged:()=>{dialogListDraw?.();drawUnreadTotal();}});
+  window.addEventListener('hashchange',()=>{if(location.hash!=='#tg'){dialogListDraw=null;void direct.leave();}else if(canManage())void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)void direct.leave();else if(location.hash==='#tg'&&direct.enabled()&&canManage()){if(mode==='dialogs')render();void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));}});
 
   function drawUnreadTotal(){
     if(!unreadBadge)return;
     const count=direct.totalUnread();
-    unreadBadge.hidden=mode!=='dialogs'||count===null;
-    if(count!==null){
-      unreadBadge.textContent='Непрочитано '+count;
-      unreadBadge.classList.toggle('has-unread',count>0);
-    }
+    unreadBadge.hidden=count===null||count===0;
+    unreadBadge.textContent=count===null?'':String(count);
+    unreadBadge.parentElement?.setAttribute('aria-label',count>0?'Чаты · '+count+' непрочитанных':'Чаты');
   }
 
   async function recordDirectActivity(account,items){
@@ -183,13 +181,13 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     if(selected?.telegram?.peerId){
       dialogListDraw=null;
       return append(area,button('← К чатам',async()=>{await direct.leave();selectedId='';render();void direct.refreshSummaries({force:true});},'back subtle'),el('h2',selected.name),
-        direct.enabled()?direct.chatPanel(selected):clientPanel(selected),
+        direct.enabled()?direct.chatPanel(selected,openSettings):clientPanel(selected),
         direct.enabled()&&section('Действия Telegram','tg-direct-actions-'+selected.id,[clientPanel(selected)]),
         button(isTeamMember(selected)?'Карточка сотрудника':'Карточка клиента',()=>isTeamMember(selected)?openTeam(selected.id):openClient(selected.id,'telegram'),'subtle'));
     }
     dialogListDraw=()=>{if(list.isConnected)draw();};
     search.addEventListener('input',()=>{query=search.value;limit=20;draw();});draw();
-    return append(area,direct.connectionPanel(),search,list);
+    return append(area,direct.enabled()&&!direct.connected()&&button('Подключение Telegram',openSettings,'subtle'),search,list);
   }
 
   async function executeBroadcast(run,progress,{recipientIds,onlyWaiting=false}={}){
@@ -408,15 +406,29 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     return area;
   }
 
+  async function setMode(key){
+    if(mode==='dialogs'&&key!=='dialogs'){dialogListDraw=null;await direct.leave();}
+    mode=key;render();
+    if(direct.enabled())void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));
+  }
+  function openSettings(){return setMode('settings');}
+  function settings(){
+    const connection=section('Подключение','tg-settings-connection',[direct.connectionPanel()||text('Прямое подключение доступно в Android-приложении.')]);
+    if(!direct.connected())connection.open=true;
+    return append(el('div',null,'stack'),connection,section('История рассылок','tg-settings-history',[history()]));
+  }
   function page(){
     const navigation=el('div',null,'tg-tabs');
-    for(const [key,label] of [['dialogs','Чаты'],['broadcast','Рассылка'],['history','История']]){
-      const tab=button(label,async()=>{if(mode==='dialogs'&&key!=='dialogs'){dialogListDraw=null;await direct.leave();}mode=key;render();if(key==='dialogs')void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));},mode===key?'primary':'subtle');
+    for(const [key,label] of [['dialogs','Чаты'],['broadcast','Рассылка'],['settings','Настройки']]){
+      const tab=button(label,()=>setMode(key),mode===key?'primary':'subtle');
+      if(key==='dialogs'){
+        unreadBadge=el('span',null,'tg-tab-unread');unreadBadge.setAttribute('aria-live','polite');tab.append(unreadBadge);drawUnreadTotal();
+      }
       tab.setAttribute('aria-pressed',String(mode===key));navigation.append(tab);
     }
-    unreadBadge=el('span',null,'tg-total-unread');unreadBadge.setAttribute('role','status');drawUnreadTotal();
-    return append(el('div',null,'stack tg-page'),append(el('div',null,'page-title'),el('h1','TG'),unreadBadge),navigation,
-      mode==='broadcast'?broadcast():mode==='history'?history():dialogs());
+    if(direct.enabled())queueMicrotask(()=>void direct.refreshStatus());
+    return append(el('div',null,'stack tg-page'),append(el('div',null,'page-title'),el('h1','TG')),navigation,
+      mode==='broadcast'?broadcast():mode==='settings'?settings():dialogs());
   }
   return {page,addressing,resetChats,openChat};
 }

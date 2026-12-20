@@ -45,5 +45,7 @@ public class TrailTelegramPlugin extends Plugin {
     @PluginMethod public void summaries(PluginCall call) { work(call, () -> telegram.summaries(call.getString("accountPeerId", ""), call.getData().optJSONArray("peers") == null ? new JSONArray() : call.getData().getJSONArray("peers"))); }
     @PluginMethod public void history(PluginCall call) { work(call, () -> telegram.history(call.getString("accountPeerId", ""), call.getString("peerId", ""), call.getString("before", ""))); }
     @PluginMethod public void sendText(PluginCall call) { work(call, () -> telegram.sendText(call.getString("accountPeerId", ""), call.getString("peerId", ""), call.getString("text", ""))); }
+    @PluginMethod public void reactionOptions(PluginCall call) { work(call, () -> telegram.reactionOptions(call.getString("accountPeerId", ""), call.getString("peerId", ""), call.getString("messageId", ""))); }
+    @PluginMethod public void setReaction(PluginCall call) { work(call, () -> telegram.setReaction(call.getString("accountPeerId", ""), call.getString("peerId", ""), call.getString("messageId", ""), call.getString("emoji", ""), Boolean.TRUE.equals(call.getBoolean("selected", false)))); }
     @PluginMethod public void closeChat(PluginCall call) { work(call, () -> { telegram.closeChat(); return new JSONObject().put("ok", true); }); }
 }
