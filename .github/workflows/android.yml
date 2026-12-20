@@ -112,6 +112,6 @@ jobs:
             echo "Release $tag already exists; immutable update assets are retained."
           else
             flags=()
-            if [ "$version" = 0.1.181 ]; then flags+=(--draft); fi
+            if [ "$version" = 0.1.181 ] || [ "$version" = 0.1.183 ]; then flags+=(--draft); fi
             gh release create "$tag" mobile/update/THE-TRAIL-Clients-update.zip mobile/update/version.json mobile/update/SHA256SUMS --target "$GITHUB_SHA" --title "THE.TRAIL Clients $version" --notes-file docs/release-notes.md "${flags[@]}"
           fi

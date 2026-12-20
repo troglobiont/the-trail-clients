@@ -93,6 +93,10 @@ final class TdlibSession {
                 if ("updateAuthorizationState".equals(type)) authorization(update.getJSONObject("authorization_state"));
                 else if (type.startsWith("authorizationState")) authorization(update);
                 else if ("updateConnectionState".equals(type)) connectionState = update.getJSONObject("state").optString("@type");
+                else if ("updateMessageInteractionInfo".equals(type)) {
+                    long chat = update.optLong("chat_id");
+                    if (chat > 0 && observedPeers.contains(chat)) notifyReactions(chat, update.optLong("message_id"), update.optJSONObject("interaction_info"));
+                }
                 else if (type.equals("updateNewMessage") || type.equals("updateMessageSendSucceeded") || type.equals("updateMessageSendFailed")
                         || type.equals("updateChatLastMessage") || type.equals("updateChatReadInbox") || type.equals("updateChatReadOutbox")
                         || type.equals("updateDeleteMessages") || type.equals("updateMessageContent") || type.equals("updateMessageEdited")) {
@@ -112,6 +116,38 @@ final class TdlibSession {
         if (listener == null) return;
         try { listener.accept(new JSONObject().put("kind", kind).put("peerId", chat > 0 ? Long.toString(chat) : "")); }
         catch (Exception ignored) { }
+    }
+
+    private void notifyReactions(long chat, long messageId, JSONObject interaction) {
+        Consumer<JSONObject> listener = updates;
+        if (listener == null || messageId == 0) return;
+        try {
+            listener.accept(new JSONObject().put("kind", "reactions").put("peerId", Long.toString(chat))
+                .put("messageId", Long.toString(messageId)).put("reactions", projectReactions(interaction)));
+        } catch (Exception ignored) { }
+    }
+
+    static JSONArray projectReactions(JSONObject interaction) throws Exception {
+        JSONArray result = new JSONArray();
+        JSONObject info = interaction == null ? null : interaction.optJSONObject("reactions");
+        JSONArray reactions = info == null ? null : info.optJSONArray("reactions");
+        if (reactions == null) return result;
+        for (int i = 0; i < reactions.length(); i++) {
+            JSONObject reaction = reactions.optJSONObject(i);
+            if (reaction == null || reaction.optInt("total_count") <= 0) continue;
+            JSONObject type = reaction.optJSONObject("type");
+            if (type == null) continue;
+            String kind, emoji;
+            switch (type.optString("@type")) {
+                case "reactionTypeEmoji": kind = "emoji"; emoji = type.optString("emoji"); break;
+                case "reactionTypeCustomEmoji": kind = "custom"; emoji = "✦"; break;
+                case "reactionTypePaid": kind = "paid"; emoji = "⭐"; break;
+                default: continue;
+            }
+            if (!emoji.isEmpty()) result.put(new JSONObject().put("emoji", emoji).put("kind", kind)
+                .put("count", reaction.optInt("total_count")).put("chosen", reaction.optBoolean("is_chosen")));
+        }
+        return result;
     }
 
     private synchronized void authorization(JSONObject value) throws Exception {
@@ -137,7 +173,7 @@ final class TdlibSession {
                 "use_file_database", true, "use_chat_info_database", true, "use_message_database", true,
                 "use_secret_chats", false, "api_id", config.getInt("apiId"), "api_hash", config.getString("apiHash"),
                 "system_language_code", "ru", "device_model", Build.MODEL, "system_version", "Android " + Build.VERSION.RELEASE,
-                "application_version", "THE.TRAIL Clients 0.1.181"));
+                "application_version", "THE.TRAIL Clients 0.1.183"));
             pending.thenAccept(response -> {
                 if ("error".equals(response.optString("@type"))) {
                     parametersSent = false;
@@ -340,6 +376,7 @@ final class TdlibSession {
         long messageId = message.getLong("id");
         return new JSONObject().put("id", Long.toString(messageId)).put("date", message.optLong("date"))
             .put("outgoing", message.optBoolean("is_outgoing")).put("type", type).put("text", text).put("status", status)
-            .put("read", "sent".equals(status) && message.optBoolean("is_outgoing") && messageId <= readOutbox);
+            .put("read", "sent".equals(status) && message.optBoolean("is_outgoing") && messageId <= readOutbox)
+            .put("reactions", projectReactions(message.optJSONObject("interaction_info")));
     }
 }
