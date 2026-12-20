@@ -7,6 +7,7 @@ import {currentServiceOrigin,parseConnection} from './connection.js';
 import {createRecipientSearch} from './telegram-picker.js';
 import {failedTelegramAttempt,prepareTelegramAttempt,sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 import {createTelegramUI} from './telegram-ui.js';
+import {BROADCAST_HISTORY_EVENT,recordBroadcastHistory} from './telegram-broadcast.js';
 import {personalTelegramTemplate} from './telegram-groups.js';
 import {microphoneAccess,microphoneState} from './microphone.js';
 import {createAccountingUI} from './accounting-ui.js';
@@ -2442,6 +2443,10 @@ async function start(){
   try{
     bindHeaderControls();
     store=await createStore(bridge?.native?bridge.adapter:browserAdapter());
+    const oldBroadcast=state().settings.telegramBroadcastRun;
+    if(oldBroadcast&&!state().events.some(event=>event.type===BROADCAST_HISTORY_EVENT&&event.id===oldBroadcast.id))
+      try{await store.mutate(s=>recordBroadcastHistory(s,s.settings.telegramBroadcastRun));}
+      catch{message('Историю текущей рассылки пока не удалось сохранить.',true);}
     if(bridge?.native)await migrateSavedServiceOrigin();
     applyAppearance();
     ui.drafts=C.clone(state().settings.drafts||{});
