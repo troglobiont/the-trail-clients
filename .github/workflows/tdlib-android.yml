@@ -24,7 +24,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gperf libssl-dev zlib1g-dev ninja-build php-cli
-          sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1' 'platforms;android-34'
+          sdk="${ANDROID_HOME:-$RUNNER_TEMP/android-sdk}"
+          manager=$(find "$sdk/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1 || true)
+          if [ -z "$manager" ]; then
+            mkdir -p "$sdk/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+            unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+            mv /tmp/android-tools/cmdline-tools "$sdk/cmdline-tools/latest"
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null || true
+          "$manager" --sdk_root="$sdk" 'ndk;28.2.13676358' 'cmake;3.22.1' 'platforms;android-34'
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
       - name: Build TDLib JSON JNI
         env:
           ABI: ${{ matrix.abi }}
