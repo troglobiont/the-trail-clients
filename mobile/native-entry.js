@@ -35,6 +35,8 @@ window.TrailNative={
     summaries:(accountPeerId,peers)=>Telegram.summaries({accountPeerId,peers}),
     history:(accountPeerId,peerId,before='')=>Telegram.history({accountPeerId,peerId,before}),
     sendText:(accountPeerId,peerId,text)=>Telegram.sendText({accountPeerId,peerId,text}),
+    reactionOptions:(accountPeerId,peerId,messageId)=>Telegram.reactionOptions({accountPeerId,peerId,messageId}),
+    setReaction:(accountPeerId,peerId,messageId,emoji,selected)=>Telegram.setReaction({accountPeerId,peerId,messageId,emoji,selected}),
     closeChat:()=>Telegram.closeChat(),
     onUpdate:listener=>Telegram.addListener('telegramUpdate',listener)
   }:null,

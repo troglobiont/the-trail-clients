@@ -150,6 +150,30 @@ final class TdlibSession {
         return result;
     }
 
+    static JSONArray projectReactionOptions(JSONObject available, JSONArray current) throws Exception {
+        java.util.LinkedHashMap<String, Boolean> options = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < current.length(); i++) {
+            JSONObject reaction = current.optJSONObject(i);
+            if (reaction != null && "emoji".equals(reaction.optString("kind")) && reaction.optBoolean("chosen"))
+                options.put(reaction.getString("emoji"), true);
+        }
+        for (String group : new String[]{"top_reactions", "recent_reactions", "popular_reactions"}) {
+            JSONArray reactions = available.optJSONArray(group);
+            if (reactions == null) continue;
+            for (int i = 0; i < reactions.length(); i++) {
+                JSONObject option = reactions.optJSONObject(i);
+                if (option == null || option.optBoolean("needs_premium")) continue;
+                JSONObject type = option.optJSONObject("type");
+                if (type != null && "reactionTypeEmoji".equals(type.optString("@type")) && !type.optString("emoji").isEmpty())
+                    options.putIfAbsent(type.getString("emoji"), false);
+            }
+        }
+        JSONArray result = new JSONArray();
+        for (java.util.Map.Entry<String, Boolean> option : options.entrySet())
+            result.put(new JSONObject().put("emoji", option.getKey()).put("chosen", option.getValue()));
+        return result;
+    }
+
     private synchronized void authorization(JSONObject value) throws Exception {
         authState = value.optString("@type");
         if ("authorizationStateWaitTdlibParameters".equals(authState)) applyParameters();
@@ -173,7 +197,7 @@ final class TdlibSession {
                 "use_file_database", true, "use_chat_info_database", true, "use_message_database", true,
                 "use_secret_chats", false, "api_id", config.getInt("apiId"), "api_hash", config.getString("apiHash"),
                 "system_language_code", "ru", "device_model", Build.MODEL, "system_version", "Android " + Build.VERSION.RELEASE,
-                "application_version", "THE.TRAIL Clients 0.1.183"));
+                "application_version", "THE.TRAIL Clients 0.1.184"));
             pending.thenAccept(response -> {
                 if ("error".equals(response.optString("@type"))) {
                     parametersSent = false;
@@ -364,6 +388,46 @@ final class TdlibSession {
         JSONObject content = object("inputMessageText", "text", object("formattedText", "text", text, "entities", new JSONArray()), "clear_draft", false);
         JSONObject message = request(object("sendMessage", "chat_id", chat.getLong("id"), "input_message_content", content));
         return new JSONObject().put("message", projectMessage(message, chat.optLong("last_read_outbox_message_id")));
+    }
+
+    private JSONObject reactionMessage(long chatId, long messageId) throws Exception {
+        JSONObject message = request(object("getMessage", "chat_id", chatId, "message_id", messageId));
+        if (message.optLong("chat_id") != chatId || message.optLong("id") != messageId ||
+            message.optJSONObject("sending_state") != null || message.optJSONObject("scheduling_state") != null)
+            throw new IllegalArgumentException("Реакция доступна только для сообщения в этой переписке");
+        return message;
+    }
+
+    JSONObject reactionOptions(String expectedAccount, String peerId, String messageId) throws Exception {
+        requireAccount(expectedAccount);
+        long chatId = privateChat(peer(peerId), true).getLong("id"), id = peer(messageId);
+        JSONObject message = reactionMessage(chatId, id);
+        JSONObject options = request(object("getMessageAvailableReactions", "chat_id", chatId, "message_id", id, "row_size", 7));
+        return new JSONObject().put("options", projectReactionOptions(options, projectReactions(message.optJSONObject("interaction_info"))));
+    }
+
+    JSONObject setReaction(String expectedAccount, String peerId, String messageId, String emoji, boolean selected) throws Exception {
+        requireAccount(expectedAccount);
+        if (emoji == null || emoji.trim().isEmpty() || emoji.length() > 64)
+            throw new IllegalArgumentException("Выбери обычную реакцию Telegram");
+        long chatId = privateChat(peer(peerId), true).getLong("id"), id = peer(messageId);
+        JSONObject message = reactionMessage(chatId, id);
+        JSONArray reactions = projectReactions(message.optJSONObject("interaction_info"));
+        boolean chosen = false;
+        for (int i = 0; i < reactions.length(); i++) {
+            JSONObject reaction = reactions.getJSONObject(i);
+            if ("emoji".equals(reaction.optString("kind")) && emoji.equals(reaction.optString("emoji")) && reaction.optBoolean("chosen")) {
+                chosen = true;
+                break;
+            }
+        }
+        if (chosen != selected) {
+            JSONObject type = object("reactionTypeEmoji", "emoji", emoji);
+            if (selected) request(object("addMessageReaction", "chat_id", chatId, "message_id", id, "reaction_type", type, "is_big", false, "update_recent_reactions", true));
+            else request(object("removeMessageReaction", "chat_id", chatId, "message_id", id, "reaction_type", type));
+            message = reactionMessage(chatId, id);
+        }
+        return new JSONObject().put("reactions", projectReactions(message.optJSONObject("interaction_info")));
     }
 
     private JSONObject projectMessage(JSONObject message, long readOutbox) throws Exception {
