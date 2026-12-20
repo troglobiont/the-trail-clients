@@ -2,7 +2,7 @@ import {confirmedContact,normalizeSearch,TEMPLATES} from './core.js';
 import {telegramPeer} from './client-details.js';
 import {belgradeGroupIds,broadcastClients,broadcastGroups,broadcastPreview,MESSAGE_LIMIT,saveBroadcastGroup,SHORT_NAME} from './telegram-groups.js';
 import {inlineSelect} from './inline-select.js';
-import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun,closeBroadcastRun,broadcastHistory,broadcastHistoryCounts} from './telegram-broadcast.js';
+import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun,closeBroadcastRun,broadcastHistory,broadcastHistoryCounts,historyContinuation,historyRequestKey,resumeBroadcastHistory} from './telegram-broadcast.js';
 import {TIMEZONE} from './model-utils.js';
 import {sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 
@@ -131,16 +131,19 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     return append(area,search,list);
   }
 
-  async function executeBroadcast(run,progress){
+  async function executeBroadcast(run,progress,{recipientIds,onlyWaiting=false}={}){
     guard();
     if(sending||!canConnect())throw Error('Подключи Telegram в настройках Android-приложения');
     sending=true;
     try{
       await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)delete s.settings.telegramBroadcastRun.error;},false);
       const connection=await service('/telegram/status',{});
-      if(!connection.connected||run.recipients.some(entry=>!['sent','skipped'].includes(entry.status)&&entry.accountPeerId!==connection.account?.peerId))
+      const chosen=recipientIds&&new Set(recipientIds);
+      if(!connection.connected||run.recipients.some(entry=>(!chosen||chosen.has(entry.clientId))&&
+        !['sent','skipped'].includes(entry.status)&&entry.accountPeerId!==connection.account?.peerId))
         throw Error('Аккаунт отправителя не совпадает с привязками');
       const completed=await continueBroadcastRun(run,{
+        recipientIds,onlyWaiting,
         save:async(clientId,patch)=>{
           await commit(s=>updateBroadcastRecipient(s,run.id,clientId,patch),false);
           const counts=broadcastRunCounts(state().settings.telegramBroadcastRun);
@@ -159,7 +162,9 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
         }
       });
       const counts=broadcastRunCounts(state().settings.telegramBroadcastRun);
-      message(completed?'Рассылка завершена · отправлено '+counts.sent:'Рассылка приостановлена · отправлено '+counts.sent+' · осталось '+counts.remaining,!completed);
+      if(onlyWaiting&&completed&&!counts.remaining)await commit(s=>closeBroadcastRun(s,run.id),false);
+      message(completed?(onlyWaiting?'Выбранные сообщения отправлены':'Рассылка завершена · отправлено '+counts.sent):
+        'Рассылка приостановлена · отправлено '+counts.sent+' · осталось '+counts.remaining,!completed);
     }catch(error){
       await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)s.settings.telegramBroadcastRun.error=String(error.message||'Сбой отправки').slice(0,240);},false);
       throw error;
@@ -275,6 +280,40 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     draw();return area;
   }
 
+  function continueFromHistory(record){
+    guard();
+    if(sending)throw Error('Дождись завершения текущей отправки');
+    const current=state().settings.telegramBroadcastRun;
+    if(current&&current.id!==record.id&&broadcastRunCounts(current).remaining)throw Error('Сначала заверши текущую рассылку');
+    const entries=historyContinuation(state(),record);
+    const ready=entries.filter(entry=>!entry.problem);
+    modal('Продолжить рассылку', (form,enable)=>{
+      const values=new Map(ready.map(entry=>[entry.clientId,entry.text]));
+      const progress=text('');progress.setAttribute('role','status');
+      const validate=()=>enable(ready.length>0&&ready.every(entry=>values.get(entry.clientId)?.trim()));
+      const list=append(el('div',null,'stack tg-preview-list'),...entries.map(entry=>{
+        const item=append(el('article',null,'tg-preview-item'),el('strong',entry.name));
+        if(entry.problem)return append(item,text(entry.problem+' · останется в истории','warning-text small'));
+        if(entry.text)return append(item,text(entry.text,'tg-message'));
+        const body=el('textarea');body.rows=2;body.maxLength=MESSAGE_LIMIT;body.placeholder='Введи исходный текст';
+        body.addEventListener('input',()=>{values.set(entry.clientId,body.value);validate();});
+        return append(item,field('Текст прежней рассылки не сохранился',body));
+      }));
+      append(form,text(record.title+' · к отправке '+ready.length+(entries.length>ready.length?' · недоступно '+(entries.length-ready.length):'')),list,progress);
+      validate();
+      return async()=>{
+        guard();
+        if(sending||!canConnect())throw Error('Подключи Telegram в настройках Android-приложения');
+        const choices=await Promise.all(ready.map(async entry=>({clientId:entry.clientId,text:values.get(entry.clientId),
+          peerId:entry.client.telegram.peerId,accountPeerId:entry.client.telegram.accountPeerId,
+          key:entry.requestKey??await historyRequestKey(record.id,entry.clientId)})));
+        const run=await commit(s=>resumeBroadcastHistory(s,record.id,record.updatedAt,choices),false);
+        try{await executeBroadcast(run,progress,{recipientIds:choices.map(entry=>entry.clientId),onlyWaiting:true});}
+        catch(error){message('Рассылка сохранена. '+error.message,true);}
+      };
+    },{saveLabel:'Отправить · '+ready.length,cancelLabel:'Назад'});
+  }
+
   function history(){
     const records=broadcastHistory(state());
     const area=el('div',null,'stack tg-history');
@@ -283,7 +322,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const labels={waiting:'Не отправлено',sending:'Не подтверждено',failed:'Не подтверждено',sent:'Отправлено',skipped:'Пропущено · не подтверждено',excluded:'Исключено'};
     for(const record of records.slice(0,historyLimit)){
       const counts=broadcastHistoryCounts(record);
-      const summary='Отправлено '+counts.sent+' / '+counts.total+(counts.notSent?' · не отправлено '+counts.notSent:'')+
+      const summary='Отправлено '+counts.sent+' / '+counts.total+
         (counts.uncertain?' · не подтверждено '+counts.uncertain:'')+(counts.excluded?' · исключено '+counts.excluded:'');
       const recipients=append(el('div',null,'stack tg-history-list'),...record.recipients.map(entry=>{
         const status=entry.status==='sent'?'success-text small':['failed','sending','waiting','skipped'].includes(entry.status)?'warning-text small':'muted small';
@@ -294,7 +333,14 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       }));
       const card=section(record.title+' · '+date.format(new Date(record.at)),'tg-history-'+record.id,[
         record.message&&text(record.message,'tg-message'),recipients]);
-      card.firstElementChild.append(el('span',summary,'muted small tg-history-summary'));
+      const statusRow=append(el('span',null,'tg-history-summary'),el('span',summary,'muted small'));
+      if(counts.notSent){
+        const continuation=button('Не отправлено '+counts.notSent,()=>continueFromHistory(record),'subtle tg-history-resume');
+        continuation.disabled=sending;
+        continuation.addEventListener('click',event=>event.stopPropagation());
+        statusRow.append(continuation);
+      }
+      card.firstElementChild.append(statusRow);
       append(area,card);
     }
     if(records.length>historyLimit)append(area,button('Показать ещё',()=>{historyLimit+=6;render();},'subtle'));
