@@ -78,7 +78,13 @@ jobs:
           sudo chmod a+rw /dev/kvm
           yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null || true
           "$manager" --sdk_root="$sdk" 'emulator' 'system-images;android-34;google_apis;x86_64'
-          echo no | "$avdmanager" create avd --force --name trail-tdlib-smoke --package 'system-images;android-34;google_apis;x86_64'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/trail-avds"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/trail-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+          echo no | "$avdmanager" create avd --force --name trail-tdlib-smoke --path "$ANDROID_AVD_HOME/trail-tdlib-smoke.avd" --package 'system-images;android-34;google_apis;x86_64'
+          "$sdk/emulator/emulator" -list-avds
+          test -f "$ANDROID_AVD_HOME/trail-tdlib-smoke.ini"
           df -h "$sdk" "$HOME"
           "$sdk/emulator/emulator" -accel-check
           "$sdk/emulator/emulator" -avd trail-tdlib-smoke -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -memory 2048 -partition-size 2048 > /tmp/trail-emulator.log 2>&1 &
