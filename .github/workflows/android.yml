@@ -100,7 +100,7 @@ jobs:
           test "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
           "$sdk/platform-tools/adb" shell input keyevent 82
           cd mobile/android
-          bash gradlew --no-daemon connectedDebugAndroidTest
+          bash gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Publish versioned interface update
         if: github.ref == 'refs/heads/main'
         env:
