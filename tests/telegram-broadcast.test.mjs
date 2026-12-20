@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createBroadcastRun,broadcastRunCounts,continueBroadcastRun,updateBroadcastRecipient,broadcastHistory,broadcastHistoryCounts,closeBroadcastRun,BROADCAST_HISTORY_EVENT} from '../src/telegram-broadcast.js';
+import {createBroadcastRun,broadcastRunCounts,continueBroadcastRun,updateBroadcastRecipient,broadcastHistory,broadcastHistoryCounts,closeBroadcastRun,BROADCAST_HISTORY_EVENT,historyContinuation,historyRequestKey,resumeBroadcastHistory} from '../src/telegram-broadcast.js';
 import {prepareTelegramAttempt} from '../src/telegram-delivery.js';
 import {emptyState,exportState,parseImport,mergeState} from '../src/core.js';
 import {cloudData} from '../src/cloud-state.js';
@@ -81,4 +81,71 @@ test('an existing 0.1.178 run is visible and can be closed into history, and a n
   newer.events[0].recipients[0].status='sent';
   newer.events[0].recipients[0].sentAt='2026-12-20T10:00:00Z';
   assert.equal(broadcastHistory(mergeState(old,newer))[0].recipients[0].status,'sent');
+});
+
+
+test('history continuation sends only waiting recipients and updates the same record without disturbing confirmed or uncertain rows',async()=>{
+  const state=emptyState();
+  const groupEntries=entries.slice(0,5).map(({client,text})=>({client:{...client,role:'Клиент',status:'Активный'},text}));
+  state.clients=Object.fromEntries(groupEntries.map(({client})=>[client.id,client]));
+  const firstRun=createBroadcastRun(state,group,groupEntries.slice(0,4),{excluded:[groupEntries[4]],message:'Привет!'});
+  updateBroadcastRecipient(state,firstRun.id,'client-0',{status:'sent',sentAt:'2026-12-20T10:01:00Z'});
+  updateBroadcastRecipient(state,firstRun.id,'client-1',{status:'failed',detail:'Network'});
+  closeBroadcastRun(state,firstRun.id);
+  const [record]=broadcastHistory(state),before=structuredClone(record.recipients.slice(0,2));
+  const waiting=historyContinuation(state,record);
+  assert.deepEqual(waiting.map(entry=>entry.clientId),['client-2','client-3']);
+  assert.deepEqual(waiting.map(entry=>entry.text),['Привет 2','Привет 3']);
+  const choices=waiting.map(entry=>({clientId:entry.clientId,text:entry.text,key:entry.requestKey,...entry.client.telegram}));
+  const resumed=resumeBroadcastHistory(state,record.id,record.updatedAt,choices);
+  assert.equal(resumed.id,firstRun.id);
+  assert.deepEqual(resumed.recipients.map(entry=>entry.key),firstRun.recipients.slice(2).map(entry=>entry.key));
+  const calls=[];
+  await continueBroadcastRun(resumed,{onlyWaiting:true,recipientIds:choices.map(entry=>entry.clientId),pause:async()=>{},
+    save:async(clientId,patch)=>updateBroadcastRecipient(state,resumed.id,clientId,patch),send:async entry=>{
+      calls.push(entry.clientId);return {messageId:entry.key,sentAt:'2026-12-20T10:30:00Z'};
+    }});
+  closeBroadcastRun(state,resumed.id);
+  const [finished]=broadcastHistory(state);
+  assert.deepEqual(calls,['client-2','client-3']);
+  assert.deepEqual(finished.recipients.slice(0,2),before);
+  assert.deepEqual(broadcastHistoryCounts(finished),{sent:3,notSent:0,uncertain:1,excluded:1,total:4});
+  assert.equal(broadcastHistory(state).length,1);
+  assert.deepEqual(historyContinuation(state,finished),[]);
+});
+
+test('older history restores the common template for ordinary recipients and requires a separate text for a special recipient',async()=>{
+  const state=emptyState();
+  const clients=entries.slice(0,4).map(({client},i)=>({...client,role:'Клиент',status:i===3?'На паузе':'Активный',telegramAddressing:{shortName:'Имя'+i,...(i===1&&{language:'sr-Latn'})}}));
+  state.clients=Object.fromEntries(clients.map(client=>[client.id,client]));
+  const run=createBroadcastRun(state,group,clients.map(client=>({client,text:'Проверка'})),{message:'{короткое_имя}, привет!'});
+  closeBroadcastRun(state,run.id);
+  const record=state.events[0];for(const entry of record.recipients){delete entry.text;delete entry.requestKey;}
+  state.settings.pendingTelegram={'client-2':{delivery:'unknown',kind:'broadcast',key:'message-other',text:'test',...clients[2].telegram}};
+  const preview=historyContinuation(state,record);
+  assert.equal(preview[0].text,'Имя0, привет!');assert.equal(preview[1].text,'');
+  assert.match(preview[2].problem,/неподтверждённую/);assert.match(preview[3].problem,/неактивен/);
+  const keys=await Promise.all(preview.slice(0,2).map(entry=>historyRequestKey(record.id,entry.clientId)));
+  assert.equal(keys[0],await historyRequestKey(record.id,preview[0].clientId));assert.notEqual(keys[0],keys[1]);
+  const choices=preview.slice(0,2).map((entry,i)=>({clientId:entry.clientId,text:entry.text||'Brate, cao!',key:keys[i],...entry.client.telegram}));
+  assert.throws(()=>resumeBroadcastHistory(state,record.id,record.updatedAt,[{...choices[0],peerId:'9999'}]),/Получатель/);
+  const restored=resumeBroadcastHistory(state,record.id,record.updatedAt,choices);
+  assert.deepEqual(restored.recipients.map(entry=>entry.text),['Имя0, привет!','Brate, cao!']);
+  assert.deepEqual(restored.recipients.map(entry=>entry.key),keys);
+  assert.equal(broadcastHistory(state)[0].recipients.length,4);
+  assert.equal(broadcastHistory(state)[0].recipients[3].status,'waiting');
+});
+
+test('an open batch can send selected waiting recipients without retrying uncertain deliveries',async()=>{
+  const state=emptyState();
+  const run=createBroadcastRun(state,group,entries.slice(0,4));
+  updateBroadcastRecipient(state,run.id,'client-0',{status:'sent',sentAt:'2026-12-20T10:01:00Z'});
+  updateBroadcastRecipient(state,run.id,'client-1',{status:'sending'});
+  updateBroadcastRecipient(state,run.id,'client-2',{status:'failed',detail:'Network'});
+  const calls=[];
+  await continueBroadcastRun(run,{onlyWaiting:true,recipientIds:['client-0','client-1','client-2','client-3'],pause:async()=>{},
+    save:async(clientId,patch)=>updateBroadcastRecipient(state,run.id,clientId,patch),send:async entry=>{
+      calls.push(entry.clientId);return {messageId:entry.key,sentAt:'2026-12-20T11:00:00Z'};
+    }});
+  assert.deepEqual(calls,['client-3']);assert.deepEqual(broadcastHistoryCounts(broadcastHistory(state)[0]),{sent:2,notSent:0,uncertain:2,excluded:0,total:4});
 });
