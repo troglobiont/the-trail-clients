@@ -63,3 +63,11 @@ test('uncertain attempts retain their transport and native retries request the e
     const failure=failedTelegramAttempt(operation,operation,error);assert.equal(failure.delivery,'unknown');assert.equal(failure.transport,'tdlib');assert.equal(failure.reason,'native-missing');return true;
   });
 });
+
+test('a cold native session is allowed to reconnect before choosing any Mac service',async()=>{
+  const {telegramConnectionForDelivery}=await import('../src/telegram-delivery.js');
+  let checks=0;
+  const direct={status:async()=>++checks===1?{state:'initializing'}:{state:'authorizationStateReady',account:{peerId:'456'}},sendConfirmed:async()=>{}};
+  const result=await telegramConnectionForDelivery({direct,pause:async()=>{},service:async()=>{throw Error('Mac выключен');},serviceAvailable:true});
+  assert.equal(result.transport,'tdlib');assert.equal(checks,2);
+});

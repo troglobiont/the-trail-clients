@@ -69,9 +69,15 @@ export function telegramDeliveryNotice(attempt){
     :reason+' Перед ручной отправкой проверь чат, чтобы не продублировать сообщение.';
 }
 
-export async function telegramConnectionForDelivery({direct,service,serviceAvailable,requiredTransport}){
+export async function telegramConnectionForDelivery({direct,service,serviceAvailable,requiredTransport,pause=()=>new Promise(resolve=>setTimeout(resolve,500))}){
   if(requiredTransport!=='service'&&direct?.sendConfirmed){
-    const status=await direct.status();
+    let status=await direct.status();
+    const starting=value=>['initializing','authorizationStateWaitTdlibParameters'].includes(value.state)&&!value.error;
+    // Restoring a device session is asynchronous after Android opens the app.
+    for(let attempt=0;attempt<16&&starting(status);attempt++){
+      await pause();status=await direct.status();
+    }
+    if(starting(status))throw Error('Telegram ещё подключается на телефоне. Повтори через несколько секунд.');
     if(status.state==='authorizationStateReady'&&status.account?.peerId)return {connected:true,account:status.account,transport:'tdlib'};
     if(requiredTransport==='tdlib'||!serviceAvailable)throw Error('Войди в Telegram через TG → Настройки');
   }
