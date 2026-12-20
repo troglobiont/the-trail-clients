@@ -15,7 +15,7 @@ function messageDate(client){
   return client.lastContact?.channel==='Telegram'?client.lastContact.at:null;
 }
 
-export function createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,clientPanel,send,canManage,canConnect,navigate,bindPerson,openTeam}){
+export function createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,clientPanel,send,canManage,canConnect,navigate,bindPerson,openTeam,connectionForSend}){
   let mode='dialogs',groupId='',query='',selectedId='',limit=20,historyLimit=6,refreshing=false,sending=false,dialogListDraw=null,unreadBadge=null;
   const draft=()=>({template:'',excluded:new Set(),custom:{},approved:new Set()});
   let campaign=draft();
@@ -156,6 +156,15 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     if(location.hash==='#tg')render();else navigate('#tg');
   }
 
+  function refreshChatButton(){
+    const control=button('',()=>direct.refreshChat(),'subtle tg-chat-refresh');
+    control.setAttribute('aria-label','Обновить переписку');control.title='Обновить переписку';
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+    path.setAttribute('d','M20 7v5h-5 M4 17v-5h5 M20 12a8 8 0 0 0-14-5 M4 12a8 8 0 0 0 14 5');
+    path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.8');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);control.append(svg);return control;
+  }
+
   function dialogs(){
     const search=input('search',query,'Найти человека');search.setAttribute('aria-label','Поиск переписки');
     const list=el('div',null,'stack tg-dialog-list');
@@ -180,7 +189,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const area=el('div',null,'stack');
     if(selected?.telegram?.peerId){
       dialogListDraw=null;
-      return append(area,button('← К чатам',async()=>{await direct.leave();selectedId='';render();void direct.refreshSummaries({force:true});},'back subtle'),el('h2',selected.name),
+      return append(area,button('← К чатам',async()=>{await direct.leave();selectedId='';render();void direct.refreshSummaries({force:true});},'back subtle'),append(el('div',null,'tg-chat-heading'),el('h2',selected.name),direct.enabled()&&direct.connected()&&refreshChatButton()),
         direct.enabled()?direct.chatPanel(selected,openSettings):clientPanel(selected),
         direct.enabled()&&section('Действия Telegram','tg-direct-actions-'+selected.id,[clientPanel(selected)]),
         button(isTeamMember(selected)?'Карточка сотрудника':'Карточка клиента',()=>isTeamMember(selected)?openTeam(selected.id):openClient(selected.id,'telegram'),'subtle'));
@@ -196,11 +205,15 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     sending=true;
     try{
       await commit(s=>{if(s.settings.telegramBroadcastRun?.id===run.id)delete s.settings.telegramBroadcastRun.error;},false);
-      const connection=await service('/telegram/status',{});
+      const connection=await connectionForSend();
       const chosen=recipientIds&&new Set(recipientIds);
       if(!connection.connected||run.recipients.some(entry=>(!chosen||chosen.has(entry.clientId))&&
         !['sent','skipped'].includes(entry.status)&&entry.accountPeerId!==connection.account?.peerId))
         throw Error('Аккаунт отправителя не совпадает с привязками');
+      await commit(s=>{const current=s.settings.telegramBroadcastRun;if(current?.id!==run.id)throw Error('Рассылка изменилась');
+        for(const entry of current.recipients)if(entry.status==='waiting'&&!entry.transport&&(!chosen||chosen.has(entry.clientId)))entry.transport=connection.transport;
+      },false);
+      run=state().settings.telegramBroadcastRun;
       const completed=await continueBroadcastRun(run,{
         recipientIds,onlyWaiting,
         save:async(clientId,patch)=>{
@@ -212,10 +225,11 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
           guard();
           const client=state().clients[entry.clientId];
           if(!client||!sameTelegramDestination(client.telegram,entry))throw Error('Привязка клиента изменилась');
-          const result=await send(client,entry.text,null,{broadcast:true,operationKey:entry.key});
+          const result=await send(client,entry.text,null,{broadcast:true,operationKey:entry.key,recipientTransport:entry.transport,recipientStatus:entry.status,dispatchStarted:entry.dispatchStarted===true});
           if(!result){
             const attempt=state().settings.pendingTelegram?.[client.id];
-            throw Error(attempt?telegramDeliveryNotice(attempt):'Сервис не подтвердил отправку');
+            const failure=Error(attempt?telegramDeliveryNotice(attempt):'Telegram не подтвердил отправку');
+            failure.telegramDelivery=attempt?.delivery;throw failure;
           }
           return result;
         }

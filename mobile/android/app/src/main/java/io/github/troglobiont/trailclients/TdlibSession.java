@@ -22,6 +22,7 @@ final class TdlibSession {
 
     private final Context context;
     private final TdlibVault vault;
+    private final TdlibDeliveryLedger deliveries;
     private final java.util.Set<Long> observedPeers = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, CompletableFuture<JSONObject>> requests = new ConcurrentHashMap<>();
     private volatile int clientId;
@@ -37,7 +38,11 @@ final class TdlibSession {
     private volatile long openedChat;
     private final Object chatLock = new Object();
 
-    private TdlibSession(Context context) { this.context = context; this.vault = new TdlibVault(context); }
+    private TdlibSession(Context context) {
+        this.context = context;
+        this.vault = new TdlibVault(context);
+        this.deliveries = new TdlibDeliveryLedger(context.getSharedPreferences("trail-tdlib-deliveries", Context.MODE_PRIVATE));
+    }
 
     static JSONObject object(String type, Object... fields) throws Exception {
         JSONObject result = new JSONObject().put("@type", type);
@@ -102,6 +107,15 @@ final class TdlibSession {
                         || type.equals("updateDeleteMessages") || type.equals("updateMessageContent") || type.equals("updateMessageEdited")) {
                     JSONObject msg = update.optJSONObject("message");
                     long chat = msg == null ? update.optLong("chat_id") : msg.optLong("chat_id");
+                    if (msg != null) {
+                        JSONObject current = account;
+                        String senderAccount = current == null ? deliveries.accountHint() : current.optString("peerId");
+                        if (!senderAccount.isEmpty()) {
+                            if (type.equals("updateNewMessage")) deliveries.observeNew(senderAccount, msg);
+                            else if (type.equals("updateMessageSendSucceeded") || type.equals("updateMessageSendFailed"))
+                                deliveries.observeTerminal(senderAccount, update.optLong("old_message_id"), msg, update.optJSONObject("error"));
+                        }
+                    }
                     // Never deliver arbitrary Telegram chat contents to the WebView through updates.
                     if (chat > 0 && observedPeers.contains(chat)) notifyUpdate("chat", chat);
                 }
@@ -177,6 +191,7 @@ final class TdlibSession {
     private synchronized void authorization(JSONObject value) throws Exception {
         authState = value.optString("@type");
         if ("authorizationStateWaitTdlibParameters".equals(authState)) applyParameters();
+        if ("authorizationStateLoggingOut".equals(authState) || "authorizationStateWaitPhoneNumber".equals(authState)) deliveries.setAccount("");
         if ("authorizationStateClosed".equals(authState)) {
             clientId = 0; account = null; openedChat = 0; observedPeers.clear(); loadedDialogLists.clear();
             for (CompletableFuture<JSONObject> pending : requests.values()) pending.completeExceptionally(new IllegalStateException("Сессия Telegram закрыта"));
@@ -197,7 +212,7 @@ final class TdlibSession {
                 "use_file_database", true, "use_chat_info_database", true, "use_message_database", true,
                 "use_secret_chats", false, "api_id", config.getInt("apiId"), "api_hash", config.getString("apiHash"),
                 "system_language_code", "ru", "device_model", Build.MODEL, "system_version", "Android " + Build.VERSION.RELEASE,
-                "application_version", "THE.TRAIL Clients 0.1.184"));
+                "application_version", "THE.TRAIL Clients 0.1.185"));
             pending.thenAccept(response -> {
                 if ("error".equals(response.optString("@type"))) {
                     parametersSent = false;
@@ -250,6 +265,7 @@ final class TdlibSession {
         current = new JSONObject().put("peerId", Long.toString(me.getLong("id")))
             .put("displayName", (me.optString("first_name") + " " + me.optString("last_name")).trim());
         account = current;
+        deliveries.setAccount(current.getString("peerId"));
         return current;
     }
 
@@ -388,6 +404,44 @@ final class TdlibSession {
         JSONObject content = object("inputMessageText", "text", object("formattedText", "text", text, "entities", new JSONArray()), "clear_draft", false);
         JSONObject message = request(object("sendMessage", "chat_id", chat.getLong("id"), "input_message_content", content));
         return new JSONObject().put("message", projectMessage(message, chat.optLong("last_read_outbox_message_id")));
+    }
+
+    JSONObject sendConfirmed(String expectedAccount, String peerId, String text, String operationKey, boolean resumeOnly) throws Exception {
+        requireAccount(expectedAccount);
+        if (operationKey == null || !operationKey.matches("message-[a-zA-Z0-9-]{1,80}") || text == null || text.trim().isEmpty() ||
+            text.codePointCount(0, text.length()) > 4096) throw new IllegalArgumentException("Проверь параметры отправки");
+        long destination = peer(peerId);
+        String hash = TdlibDeliveryLedger.fingerprint(text);
+        JSONObject previous = deliveries.read(operationKey);
+        if (previous != null) {
+            deliveries.checkDestination(previous, expectedAccount, peerId, hash);
+            String previousState = previous.optString("state");
+            if ("sent".equals(previousState)) return TdlibDeliveryLedger.result(previous);
+            if (!"failed".equals(previousState)) {
+                long chatId = privateChat(destination, true).getLong("id");
+                observedPeers.add(chatId);
+                String temporaryId = previous.optString("temporaryId");
+                if (!temporaryId.isEmpty()) {
+                    try {
+                        JSONObject stored = request(object("getMessage", "chat_id", chatId, "message_id", Long.parseLong(temporaryId)));
+                        deliveries.accept(operationKey, stored);
+                    } catch (TdError ignored) { }
+                }
+                return deliveries.awaitReceipt(operationKey, 12000);
+            }
+        } else if (resumeOnly) return TdlibDeliveryLedger.result(null);
+        long chatId = privateChat(destination, true).getLong("id");
+        observedPeers.add(chatId);
+        JSONObject entry = deliveries.begin(operationKey, expectedAccount, peerId, hash);
+        JSONObject content = object("inputMessageText", "text", object("formattedText", "text", text, "entities", new JSONArray()), "clear_draft", false);
+        try {
+            JSONObject message = request(object("sendMessage", "chat_id", chatId, "input_message_content", content,
+                "options", object("messageSendOptions", "sending_id", entry.getInt("sendingId"))));
+            deliveries.accept(operationKey, message);
+        } catch (TdError error) {
+            deliveries.reject(operationKey, error.code);
+        }
+        return deliveries.awaitReceipt(operationKey, 12000);
     }
 
     private JSONObject reactionMessage(long chatId, long messageId) throws Exception {

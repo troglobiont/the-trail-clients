@@ -5,9 +5,9 @@ import {createStore,browserAdapter} from './store.js';
 import {createUpdater} from './updates.js';
 import {currentServiceOrigin,parseConnection} from './connection.js';
 import {createRecipientSearch} from './telegram-picker.js';
-import {failedTelegramAttempt,prepareTelegramAttempt,sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
+import {failedTelegramAttempt,prepareTelegramAttempt,sameTelegramDestination,telegramDeliveryNotice,requiredTelegramTransport,telegramConnectionForDelivery,sendTelegramOperation} from './telegram-delivery.js';
 import {createTelegramUI} from './telegram-ui.js';
-import {BROADCAST_HISTORY_EVENT,recordBroadcastHistory} from './telegram-broadcast.js';
+import {BROADCAST_HISTORY_EVENT,recordBroadcastHistory,updateBroadcastRecipient} from './telegram-broadcast.js';
 import {personalTelegramTemplate} from './telegram-groups.js';
 import {microphoneAccess,microphoneState} from './microphone.js';
 import {createAccountingUI} from './accounting-ui.js';
@@ -96,7 +96,7 @@ const detailsUI=createClientDetailsUI({state,ui,el,append,button,row,field,input
   openAthleteEntry:(c,id)=>athleteUI.openEntry(c,id)});
 const telegramUI=createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,
   clientPanel:telegramPanel,send:sendTelegramTemplate,navigate,bindPerson:bindTelegram,openTeam:id=>navigate('#admin/team/'+id),
-  canManage:()=>ui.role==='superadmin',canConnect:()=>Boolean(state().settings.serviceURL&&window.TrailNative?.native)});
+  canManage:()=>ui.role==='superadmin',canConnect:canSendTelegram,connectionForSend:telegramConnectionForSend});
 const accountingUI=createAccountingUI({state,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,navigate,message,importLedger:()=>importDatabase(true),
   canManageTeam:()=>ui.role==='superadmin',
   readAccountingSchedule:month=>calendarUI.accountingSchedule(month),
@@ -1998,7 +1998,16 @@ async function openTelegramDraft(c,template){
   await open();
 }
 
-async function sendTelegramTemplate(c,template,taskId,{broadcast=false,operationKey}={}){
+function canSendTelegram(){
+  return Boolean(window.TrailNative?.native&&(state().settings.serviceURL||ui.role==='superadmin'&&window.TrailNative.telegram?.sendConfirmed));
+}
+
+async function telegramConnectionForSend(requiredTransport){
+  return telegramConnectionForDelivery({direct:ui.role==='superadmin'&&window.TrailNative?.telegram,service,
+    serviceAvailable:Boolean(state().settings.serviceURL),requiredTransport});
+}
+
+async function sendTelegramTemplate(c,template,taskId,{broadcast=false,operationKey,recipientTransport,recipientStatus,dispatchStarted=false}={}){
   if(broadcast&&ui.role!=='superadmin')throw Error('Рассылка доступна суперадмину');
   const busy='telegram-'+c.id;
   if(ui.busy.has(busy))throw Error('У клиента уже идёт отправка');
@@ -2006,18 +2015,29 @@ async function sendTelegramTemplate(c,template,taskId,{broadcast=false,operation
   try{
     const previous=state().settings.pendingTelegram?.[c.id];
     const kind=broadcast?'broadcast':undefined;
-    const operation=prepareTelegramAttempt(previous,c.telegram,{key:operationKey??C.id('message'),text:template,taskId,kind});
+    const preferred=requiredTelegramTransport(previous,{text:template,kind,operationKey,recipientTransport,recipientStatus});
+    const connection=await telegramConnectionForSend(preferred);
+    if(!connection.connected||c.telegram?.accountPeerId&&c.telegram.accountPeerId!==connection.account?.peerId||connection.transport==='tdlib'&&!c.telegram?.accountPeerId)
+      throw Error('Аккаунт отправителя не совпадает с привязкой клиента');
+    const operation=prepareTelegramAttempt(previous,c.telegram,{key:operationKey??C.id('message'),text:template,taskId,kind,transport:connection.transport});
     if(operationKey&&operation.key!==operationKey)throw Error('Есть другая попытка отправки. Проверь карточку клиента');
+    const sameAttempt=previous?.key===operation.key;
+    const resumeOnly=operation.transport==='tdlib'&&(sameAttempt?previous.delivery!=='not-sent':dispatchStarted);
     await commit(s=>{
       if(!sameTelegramDestination(s.clients[c.id]?.telegram,operation))throw Error('Получатель изменился. Открой его карточку заново');
       if(taskId&&s.tasks[taskId]?.deletedAt)throw Error('Задача удалена');
-      if(broadcast&&C.clientSection(s.clients[c.id])!=='active')throw Error('Клиент больше не активен');
+      if(broadcast){
+        if(C.clientSection(s.clients[c.id])!=='active')throw Error('Клиент больше не активен');
+        const run=s.settings.telegramBroadcastRun;
+        const recipient=run?.recipients.find(item=>item.clientId===c.id&&item.key===operation.key);
+        if(!recipient||['sent','skipped'].includes(recipient.status))throw Error('Рассылка изменилась');
+        recipient.transport=operation.transport;recipient.dispatchStarted=true;
+      }
       s.settings.pendingTelegram={...s.settings.pendingTelegram,[c.id]:operation};
     },false);
     let result;
     try{
-      result=await service('/telegram/send',{peerId:operation.peerId,accountPeerId:operation.accountPeerId,text:template,idempotencyKey:operation.key,...(kind&&{kind})});
-      if(!result?.messageId||!result.sentAt||!Number.isFinite(Date.parse(result.sentAt)))throw Error('Сервис не подтвердил отправку');
+      result=await sendTelegramOperation(operation,{direct:window.TrailNative?.telegram,service,resumeOnly});
     }catch(error){
       await commit(s=>{
         if(s.settings.pendingTelegram?.[c.id]?.key===operation.key)
@@ -2026,7 +2046,7 @@ async function sendTelegramTemplate(c,template,taskId,{broadcast=false,operation
       return null;
     }
     await commit(s=>{
-      const messageKey=operation.peerId+':'+result.messageId;
+      const messageKey=(operation.transport==='tdlib'?'tdlib:':'')+operation.peerId+':'+result.messageId;
       C.confirmedContact(s,c.id,{at:result.sentAt,messageKey,source:'telegram-api'});
       const current=s.clients[c.id];
       if(sameTelegramDestination(current.telegram,operation)&&Date.parse(result.sentAt)>=(Date.parse(current.telegramActivity?.at)||0))
@@ -2034,6 +2054,11 @@ async function sendTelegramTemplate(c,template,taskId,{broadcast=false,operation
       const task=s.tasks[operation.taskId];
       if(task?.clientId===c.id&&task.needsReply&&task.phase!=='done'){
         C.markSent(s,task.id,result.sentAt,messageKey);ui.sendAck[task.id]=result.sentAt;
+      }
+      if(broadcast){
+        const run=s.settings.telegramBroadcastRun;
+        if(run?.recipients.some(item=>item.clientId===c.id&&item.key===operation.key))
+          updateBroadcastRecipient(s,run.id,c.id,{status:'sent',detail:null,sentAt:result.sentAt});
       }
       if(s.settings.pendingTelegram?.[c.id]?.key===operation.key)delete s.settings.pendingTelegram[c.id];
     },!broadcast);
@@ -2080,7 +2105,7 @@ function telegramPanel(c){
     if(pending)panel.append(telegramAttemptPanel(c,pending));
     return panel;
   }
-  const connected=!!state().settings.serviceURL;
+  const connected=canSendTelegram();
   if(!connected)panel.append(text('Заготовку можно скопировать и отправить в Telegram.'));
   const replies=C.clientTasks(state(),c.id).filter(t=>t.needsReply&&visibleTask(t)),linked=select([['','Без привязки к задаче'],...replies.map(t=>[t.id,t.title])],'');
   if(connected&&replies.length)panel.append(field('Ожидать ответ по задаче',linked));
@@ -2094,7 +2119,7 @@ function telegramPanel(c){
     for(const preset of C.TEMPLATES){
       const template=withName.checked?personalTelegramTemplate(preset,shortName):preset;
       const retry=connected&&pending?.text===template;
-      const send=button(retry?'Повторить · '+template:template,()=>connected
+      const send=button(retry?(pending.transport==='tdlib'&&pending.delivery==='unknown'?'Проверить · ':'Повторить · ')+template:template,()=>connected
         ?sendTelegramTemplate(c,template,linked.value||null):openTelegramDraft(c,template),'template-button');
       send.disabled=Boolean(pending&&(!sameTelegramDestination(c.telegram,pending)
         ||pending.delivery!=='not-sent'&&(!connected||pending.text!==template)));

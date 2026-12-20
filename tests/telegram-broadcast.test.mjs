@@ -149,3 +149,13 @@ test('an open batch can send selected waiting recipients without retrying uncert
     }});
   assert.deepEqual(calls,['client-3']);assert.deepEqual(broadcastHistoryCounts(broadcastHistory(state)[0]),{sent:2,notSent:0,uncertain:2,excluded:0,total:4});
 });
+
+test('a definitively rejected TDLib message remains eligible for the unsent-history continuation',async()=>{
+  const state={settings:{},events:[]},run=createBroadcastRun(state,group,entries.slice(0,2));
+  const original=run.recipients[0].key;
+  const failure=Object.assign(Error('Telegram отклонил отправку'),{telegramDelivery:'not-sent'});
+  assert.equal(await continueBroadcastRun(run,{save:async(id,patch)=>updateBroadcastRecipient(state,run.id,id,patch),send:async()=>{throw failure;},pause:async()=>{}}),false);
+  assert.equal(state.settings.telegramBroadcastRun.recipients[0].status,'waiting');
+  assert.equal(state.settings.telegramBroadcastRun.recipients[0].key,original);
+  assert.equal(broadcastHistoryCounts(broadcastHistory(state)[0]).notSent,2);
+});
