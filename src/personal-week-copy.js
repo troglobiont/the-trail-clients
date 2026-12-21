@@ -1,3 +1,4 @@
+import {canonicalTrainingLocation} from './training-venues.js';
 import {addDays,localDate,TIMEZONE,validDate} from './model-utils.js';
 
 const clock=new Intl.DateTimeFormat('en-GB',{timeZone:TIMEZONE,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -8,7 +9,7 @@ const draftStart=({day,time})=>Date.parse(day+'T00:00Z')/60000+minutes(time);
 export function personalCopyRow(event,client,day){
   return {sourceId:event.id,sourceStart:event.start,sourceEnd:event.end,sourceLocation:event.location,sourceTitle:event.title,
     clientId:client.id,clientName:client.name,day,time:clock.format(new Date(event.start)),
-    minutes:Math.round((Date.parse(event.end)-Date.parse(event.start))/60000),location:event.location,allowSameDay:true};
+    minutes:Math.round((Date.parse(event.end)-Date.parse(event.start))/60000),location:canonicalTrainingLocation(event.location),allowSameDay:true};
 }
 
 export function personalCopyStatus(item, target, from, matchesPlace, now=new Date()){

@@ -272,7 +272,7 @@ test('cloud saves a time-only move on the same day for an existing gym session',
     expected:{start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location}};
   const response=await send(edit);
   assert.equal(response.status,200);
-  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-06.2');
+  assert.equal(response.headers.get('X-Trail-Calendar-Revision'),'2026-12-21.1');
   const {event}=await response.json();
   assert.equal(event.id,raw.id);
   assert.equal(event.start,'2026-12-02T14:00:00.000Z');
@@ -352,4 +352,33 @@ test('outdoor copy keeps the street venue and excludes gyms without duplicating 
   assert.doesNotMatch(copy.description,/Старый протокол/u);
   assert.equal(calendarEvent(copy,'test-calendar').copySource,'street');
   assert.equal(log.length,1);
+});
+
+
+test('cloud replaces a future personal client in the same event and protects identity against stale edits',async()=>{
+  const raw={id:'existing-slot',summary:'Персональная · Клиент Один · Сергей',location:'Зал · Mega Gym',
+    start:{dateTime:'2026-12-25T08:00:00+01:00'},end:{dateTime:'2026-12-25T09:00:00+01:00'},etag:'old',
+    extendedProperties:{private:{trailClientId:'client-1',trailTaskId:'task-1'}}};
+  const {send,rows,log}=await writableCalendar([raw],'2026-12-21T08:00:00Z');
+  const edit={action:'edit-personal',eventId:raw.id,day:'2026-12-25',time:'08:00',minutes:60,location:'Зал · Mega Gym Central',
+    clientId:'client-2',clientName:'Клиент Два',premiumServiceId:'premium-2',expected:{start:raw.start.dateTime,end:raw.end.dateTime,
+      location:raw.location,title:raw.summary,clientId:'client-1',premiumServiceId:null}};
+  const response=await send(edit);assert.equal(response.status,200);
+  const {event}=await response.json();assert.equal(event.id,raw.id);assert.equal(event.clientId,'client-2');
+  assert.equal(event.title,'Персональная · Клиент Два · Сергей');assert.equal(event.premiumServiceId,'premium-2');
+  assert.equal(rows.get(raw.id).extendedProperties.private.trailTaskId,null);
+  assert.equal(Date.parse(event.start),Date.parse(raw.start.dateTime));
+  assert.equal((await send(edit)).status,200);
+  assert.equal((await send({...edit,clientId:'client-3',clientName:'Клиент Три'})).status,409);
+  assert.deepEqual(log,[['PATCH',raw.id]]);
+  const list=await (await send({from:'2026-12-25',to:'2026-12-26'})).json();assert.equal(list.events[0].premiumServiceId,'premium-2');
+});
+
+test('cloud premium booking preserves the inclusion marker and rejects a retry with different billing terms',async()=>{
+  const {send,log}=await writableCalendar([],'2026-12-21T08:00:00Z');
+  const book={action:'book-personal',bookingId:'premium-visit',clientId:'client-1',clientName:'Клиент Премиум',kind:'gym',
+    day:'2026-12-25',time:'10:00',minutes:60,location:'Зал · Mega Gym Central',premiumServiceId:'premium-1'};
+  const first=await (await send(book)).json();assert.equal(first.event.premiumServiceId,'premium-1');
+  assert.equal((await (await send(book)).json()).status,'existing');
+  assert.equal((await send({...book,premiumServiceId:null})).status,409);assert.equal(log.length,1);
 });

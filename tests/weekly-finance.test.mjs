@@ -102,3 +102,14 @@ test('unpriced sessions are visible and the month boundary clips the week',()=>{
   assert.equal(closed.weekTo,'2026-12-31');
   assert.equal(closed.active,false);
 });
+
+
+test('premium included visits are not unpriced sessions and do not add forecast receipts',()=>{
+  const {state,client,tariff,report}=setup();
+  const runner=client('Премиум'),service=tariff(runner,'coaching',15000,{block:'online',currency:'EUR',day:20});
+  const baseline=report('2026-12-10',[]);
+  const visits=[visit(runner,'included-past','2026-12-08',{ended:true,premiumServiceId:service.id}),
+    visit(runner,'included-future','2026-12-22',{premiumServiceId:service.id})];
+  const actual=report('2026-12-10',visits);
+  assert.deepEqual(actual.forecast,baseline.forecast);assert.equal(actual.unpriced,baseline.unpriced);assert.equal(actual.unreviewed,baseline.unreviewed);
+});

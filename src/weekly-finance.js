@@ -82,6 +82,7 @@ export function weeklyFinance(state,{month,entries,schedule=null,now=new Date()}
   const sessions = [], items = [];
   let unpriced=0, unreviewed=0;
   for (const event of schedule?.sessions??[]) {
+    if(event.premiumServiceId&&!event.recorded)continue;
     const choices=(byClient.get(event.clientId)??[]).filter(service=>activeService(service,event.date)
       &&(!event.place||service.place===event.place));
     const service=event.recorded?services[event.recorded.serviceId]:choices.length===1?choices[0]:null;

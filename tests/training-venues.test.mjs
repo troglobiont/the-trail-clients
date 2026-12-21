@@ -36,3 +36,12 @@ test('only Google Maps destinations are accepted, with short share links and loc
     'https://google.com/search?q=maps','https://other.example@www.google.com/maps','javascript:alert(0)','https://goo.gl/abc'])
     assert.equal(googleMapsLink(value),null);
 });
+
+
+test('older Mega Gym spellings resolve to the same canonical place',async()=>{
+  const {canonicalTrainingLocation}=await import('../src/training-venues.js');
+  assert.equal(canonicalTrainingLocation('MegaGym'),'Mega Gym Central');
+  assert.equal(canonicalTrainingLocation('Зал · Mega Gym'),'Зал · Mega Gym Central');
+  assert.equal(canonicalTrainingLocation('Mega Gym Central из-за погоды'),'Mega Gym Central');
+  assert.equal(canonicalTrainingLocation('Калемегдан'),'Калемегдан');
+});

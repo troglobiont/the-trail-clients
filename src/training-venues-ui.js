@@ -1,5 +1,5 @@
 import {inlineSelect} from './inline-select.js';
-import {googleMapsLink,saveTrainingVenue,trainingVenues,trainingVenueValues,VENUE_KINDS,venueForLocation,venueLocation} from './training-venues.js';
+import {canonicalTrainingLocation,googleMapsLink,saveTrainingVenue,trainingVenues,trainingVenueValues,VENUE_KINDS,venueForLocation,venueLocation} from './training-venues.js';
 import {ATTENDANCE_TIMES,saveAttendancePreferences} from './coach-accounting.js';
 
 export function mapsAnchor(el,url,label='Открыть в Google Maps') {
@@ -108,7 +108,7 @@ export function createTrainingVenuesUI({state,el,append,button,row,field,input,t
         const venue=added.values();
         return {location:venueLocation(venue,personal),venue};
       }
-      if(select.value==='previous'||original&&select.value===original.id)return {location:initial};
+      if(select.value==='previous'||original&&select.value===original.id)return {location:canonicalTrainingLocation(initial)};
       const venue=venues.find(entry=>entry.id===select.value);
       if(!venue&&required)throw Error('Выбери место тренировки.');
       return {location:venue?venueLocation(venue,personal):''};

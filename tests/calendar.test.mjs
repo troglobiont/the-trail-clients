@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createClient, emptyState, linkCalendarTask} from '../src/core.js';
 import * as A from '../src/accounting.js';
 import {localDate} from '../src/model-utils.js';
-import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
+import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBillingOptions, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {telegramConnectionForDelivery,sendTelegramOperation} from '../src/telegram-delivery.js';
 import {athleteGroupSchedule,athletePlanSessions,athleteWorkoutType,availableGroupMeeting,canTrainWithGroup,combineAthleteWeek,trainingPlanDisplay} from '../src/training-calendar-ui.js';
@@ -364,4 +364,29 @@ test('planned metric display omits duplicate duration and preserves additional s
   assert.deepEqual(trainingPlanDisplay(racePace),{summary:'Бег · 37 мин',rows:[{name:'Дистанция',value:'6.39',unit:'км'},
     {name:'Средний темп',value:'05:48',unit:'мин/км'},{name:'Нагрузка (TSS)',value:'78',unit:''},{name:'Интенсивность (IF)',value:'1.07',unit:''}]});
   assert.equal(trainingPlanDisplay({...drills,duration:null}).summary,'Бег · 40 мин');
+});
+
+
+test('one included premium session per calendar month is recordable without a separate tariff or charge',()=>{
+  const state=emptyState(),customer=createClient(state,{name:'Премиум'}),service=A.saveService(state,{clientId:customer.id,kind:'coaching',block:'online',
+    currency:'EUR',rate:15000,day:1,reminder:true,place:null,startsOn:'2026-12-01',endsOn:null});
+  const makeEvent=(id,day)=>({id,clientId:customer.id,title:'Персональная · Премиум · Сергей',location:'Зал · Mega Gym Central',
+    start:day+'T10:00:00+01:00',end:day+'T11:00:00+01:00',premiumServiceId:service.id});
+  const first=makeEvent('a','2026-12-25'),second=makeEvent('b','2026-12-26'),next=makeEvent('c','2027-01-02');
+  assert.deepEqual(athleteScheduleKinds(state,customer.id,'2026-12-25'),['gym','outside']);
+  assert.deepEqual(personalBillingOptions(state,customer.id,'gym','2026-12-25'),[[service.id,'Включено в Премиум']]);
+  assert.equal(personalWeekMeetings(state,customer.id,[first]).length,1);
+  const complete=(event,sessionId)=>A.recordPremiumVisit(state,{clientId:customer.id,serviceId:service.id,event,sessionId,place:'Зал'},Date.parse('2027-01-03T12:00:00Z'));
+  const result=complete(first,'calendar-session-a');assert.equal(complete(first,'calendar-session-a'),result);
+  assert.equal(A.premiumVisits(state,customer.id,'2026-12').length,1);
+  assert.deepEqual(personalBillingOptions(state,customer.id,'gym','2026-12-26'),[]);
+  assert.throws(()=>complete(second,'calendar-session-b'),/уже использована/u);
+  complete(next,'calendar-session-c');
+  assert.equal(Object.keys(A.accounting(state).services).length,1);assert.equal(Object.keys(A.accounting(state).operations).length,0);
+  const history=A.clientAccountHistory(state,customer.id,'2027-01-03');
+  assert.equal(history.filter(item=>item.type==='premium-visit').length,2);
+  assert.equal(A.filterClientAccountHistory(state,history,customer.id,'coaching').filter(item=>item.type==='premium-visit').length,2);
+  assert.equal(A.filterClientAccountHistory(state,history,customer.id,'personal-gym').length,2);
+  A.undoPremiumVisit(state,result.id,result.updatedAt);assert.equal(A.premiumVisits(state,customer.id,'2026-12').length,0);
+  complete(second,'calendar-session-b');assert.equal(A.premiumVisits(state,customer.id,'2026-12').length,1);
 });

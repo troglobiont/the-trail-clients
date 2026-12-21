@@ -54,10 +54,10 @@ export function createCalendarData({read,saved,save,now=Date.now}) {
     }
   }
   const loadHistory = async (month,force) => loadRange(historyRange(month),force);
-  function loadMonth(month) {
+  function loadMonth(month,force=false) {
     const from = month+'-01';
     if (!validDate(from)) throw Error('Некорректный месяц расписания');
-    return loadRange({from,to:addDays(from,32).slice(0,7)+'-01'});
+    return loadRange({from,to:addDays(from,32).slice(0,7)+'-01'},force);
   }
   const refresh = (force=false) => {
     if (loading) return loading;

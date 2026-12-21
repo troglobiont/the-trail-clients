@@ -607,6 +607,48 @@ export function activeService(service, date) {
   return service.startsOn <= date && (!service.endsOn || service.endsOn >= date) && !servicePause(service,date);
 }
 
+export const PERSONAL_COMPLETION = 'personal-calendar-completed';
+export const personalOutcomeSessionId=entry=>entry.sessionId||entry.id;
+export function premiumService(state,clientId,date,serviceId=null){
+  return clientServices(state,clientId).find(service=>!service.oneOff&&servicePackage(service)==='coaching'&&
+    (!serviceId||service.id===serviceId)&&activeService(service,date));
+}
+export function premiumVisits(state,clientId,month=null){
+  return state.events.filter(entry=>entry.type===PERSONAL_COMPLETION&&entry.clientId===clientId&&entry.includedServiceId&&
+    !entry.outcome&&!entry.scheduleCancelled&&(!month||localDate(new Date(entry.start)).slice(0,7)===month));
+}
+export function recordPremiumVisit(state,{clientId,serviceId,sessionId,event,place},now=Date.now()){
+  const client=state.clients[clientId],date=localDate(new Date(event.start));
+  if(!client||client.role!=='Клиент'||client.mergedInto||!premiumService(state,clientId,date,serviceId)||
+    event.clientId!==clientId||event.premiumServiceId!==serviceId||!PLACES.includes(place)||
+    !Number.isFinite(Date.parse(event.end))||Date.parse(event.end)>now)throw Error('Проверь тариф Премиум и время тренировки');
+  if(accounting(state).operations[sessionId]&&!accounting(state).operations[sessionId].voided)throw Error('Тренировка уже учтена в оплатах');
+  const previous=state.events.find(entry=>entry.type===PERSONAL_COMPLETION&&personalOutcomeSessionId(entry)===sessionId);
+  if(previous&&!previous.outcome&&previous.includedServiceId===serviceId&&previous.clientId===clientId&&
+    previous.entityId===event.id&&Date.parse(previous.start)===Date.parse(event.start)&&Date.parse(previous.end)===Date.parse(event.end))return previous;
+  if(premiumVisits(state,clientId,date.slice(0,7)).some(entry=>personalOutcomeSessionId(entry)!==sessionId))throw Error('В этом месяце включённая в Премиум тренировка уже использована');
+  if(previous&&!previous.outcome&&previous.includedServiceId)throw Error('Отметка тренировки уже изменилась');
+  const month=date.slice(0,7);
+  let key=clientId;
+  if(key.length>150){
+    let hash=14695981039346656037n;
+    for(const byte of new TextEncoder().encode(key))hash=BigInt.asUintN(64,(hash^BigInt(byte))*1099511628211n);
+    key=hash.toString(16);
+  }
+  // Identical client/month keys also conflict on cloud sync if two owners mark different visits concurrently.
+  const monthlyId='premium-visit-'+key+'-'+month;
+  const priorMonth=state.events.find(entry=>entry.id===monthlyId);
+  const at=new Date(now).toISOString(),entry={id:monthlyId,sessionId,type:PERSONAL_COMPLETION,entityId:event.id,clientId,
+    start:event.start,end:event.end,place,location:event.location||'',includedServiceId:serviceId,at:previous?.at??at,updatedAt:at};
+  state.events=state.events.filter(item=>item!==previous&&item!==priorMonth);state.events.push(entry);
+  return entry;
+}
+export function undoPremiumVisit(state,sessionId,expectedUpdatedAt){
+  const entry=state.events.find(entry=>entry.type===PERSONAL_COMPLETION&&entry.id===sessionId&&entry.includedServiceId&&!entry.outcome);
+  if(!entry||entry.updatedAt!==expectedUpdatedAt)throw Error('Отметка уже изменилась');
+  entry.outcome='pending';entry.updatedAt=new Date().toISOString();
+}
+
 export function stopService(state, serviceId, mode, from, today = localDate()) {
   const service = accounting(state).services[serviceId];
   if (!service || service.oneOff || !['pause','end'].includes(mode) || (service.endsOn && service.endsOn < today)) {
@@ -1641,6 +1683,7 @@ export function clientAccountHistory(state, clientId, today = localDate()) {
     if (entry.type === DEBT_ADJUSTMENT && entry.clientId === clientId)
       history.push({type:'debt-adjustment',date:entry.date,entry});
   }
+  for(const entry of premiumVisits(state,clientId))history.push({type:'premium-visit',date:localDate(new Date(entry.start)),entry});
   const nativeReceipts = new Map();
   for (const operation of recorded) {
     if (operation.kind !== 'payment' || operation.voided) continue;
@@ -1691,6 +1734,7 @@ export function filterClientAccountHistory(state, history, clientId, tariff = 'a
   return history.flatMap(item => {
     if (item.type === 'coverage' || item.type === 'billing-review') return matches(item.service) ? [item] : [];
     if (item.type === 'debt-adjustment') return matches(services[item.entry.serviceId]) ? [item] : [];
+    if(item.type==='premium-visit')return tariff==='coaching'||tariff===tariffKey({kind:'personal',place:item.entry.place})?[item]:[];
     if (item.type === 'operation') {
       const operation = item.operation;
       if (operation.kind === 'session') return matches(services[operation.serviceId]) ? [item] : [];

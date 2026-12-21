@@ -1,3 +1,4 @@
+import {canonicalTrainingLocation} from './training-venues.js';
 import {addDays,id,localDate,validDate} from './model-utils.js';
 import {inlineSelect} from './inline-select.js';
 import {extraWeekSlots,inspectWeekSlot,releaseWeekBooking,reserveWeekBooking,saveExtraWeekSlot,scheduleMonday,settleWeekBooking,sortScheduleSlots,SCHEDULE_TYPES,
@@ -81,7 +82,7 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
     }
     const coachName=coachId=>coaches().find(([id])=>id===coachId)?.[1];
     function slotDetail(slot) {
-      return slot.kind==='group'?coachName(slot.coachId)??'Тренер недоступен':slot.location;
+      return slot.kind==='group'?coachName(slot.coachId)??'Тренер недоступен':canonicalTrainingLocation(slot.location);
     }
     function slotRow(slot,extra) {
       const current=editingTemplate?{}:slotState(slot);
@@ -274,7 +275,7 @@ export function createScheduleTemplateUI({state,isAdmin,el,append,button,row,fie
             if (held.slot.time!==slot.time||held.slot.weekday!==slot.weekday||held.slot.location!==slot.location||
                 held.slot.kind!==slot.kind||held.slot.clientId!==slot.clientId||held.slot.coachId!==slot.coachId||
                 held.slot.minutes!==slot.minutes) throw Error('Выбранный слот обновился. Повтори применение.');
-            const payload={bookingId:held.id,day,time:slot.time,minutes:slot.minutes,location:slot.location};
+            const payload={bookingId:held.id,day,time:slot.time,minutes:slot.minutes,location:canonicalTrainingLocation(slot.location)};
             const group=slot.kind==='group';
             let result;
             try {

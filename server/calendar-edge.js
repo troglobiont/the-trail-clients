@@ -2,7 +2,7 @@
 // Google credentials stay in server secrets; callers use their existing app login.
 const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type',
   'Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store','Content-Type':'application/json'};
-const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-06.2'};
+const responseHeaders={...cors,'X-Trail-Calendar-Revision':'2026-12-21.1'};
 const fields = 'id,summary,start,end,location,status,colorId,description,extendedProperties,recurringEventId,recurrence,attendees(self),etag';
 const encoder = new TextEncoder();
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/u,'');
@@ -73,7 +73,7 @@ export function calendarEvent(raw,calendar,includeGroups=false) {
   const copySource=properties?.trailOutdoorCopySource??properties?.trailGymCopySource;
   const copyWeek=properties?.trailOutdoorCopyWeek??properties?.trailGymCopyWeek;
   return {id:raw.id,title,start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location||'',
-    clientId:properties?.trailClientId||null,...(copySource&&{copySource}),...(copyWeek&&{copyWeek}),
+    clientId:properties?.trailClientId||null,...(properties?.trailPremiumServiceId&&{premiumServiceId:properties.trailPremiumServiceId}),...(copySource&&{copySource}),...(copyWeek&&{copyWeek}),
     canEdit:Boolean(raw.etag && !raw.recurrence),canAlign:!Boolean(raw.attendees?.length || raw.recurringEventId || raw.recurrence),
     url};
 }
@@ -83,7 +83,7 @@ const label=value=>typeof value==='string'&&/^[^·\r\n]{1,180}$/u.test(value)&&B
 const eventId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,300}$/u.test(value);
 const clientKey=value=>eventId(value)&&value.length<=180;
 const validLocation=value=>typeof value==='string'&&value.trim().length<=180&&!/[\r\n]/u.test(value);
-const gymPlace=value=>!/^улица\s*·/iu.test(value)&&/\bgym\b|teretana|(^|\s)зал(\s|$)|fitness|фитнес/iu.test(value);
+const gymPlace=value=>!/^улица\s*·/iu.test(value)&&/\bgym\b|mega\s*gym|teretana|(^|\s)зал(\s|$)|fitness|фитнес/iu.test(value);
 const outdoorPlace=value=>!gymPlace(value)&&/кал[еи]мегдан|kalemegdan|улица|outdoor|\bpark\b|парк|ада циганлия|ada ciganlija/iu.test(value);
 const personalTitle=name=>'Персональная · '+name.trim()+' · Сергей';
 const normalizedName=title=>title.split('·')[1]?.trim().toLowerCase().replaceAll('ё','е').split(/\s+/u).sort().join(' ');
@@ -122,7 +122,7 @@ function requireCalendarWrite(response){
   if(!response.ok)throw Error('Calendar write failed');
 }
 
-async function changePersonal({input,calendarId,google}){
+async function changePersonal({input,calendarId,google,now}){
   const {action,eventId:id}=input;
   if(!eventId(id))throw changeError(400,'Проверь тренировку');
   const align=action==='align-personal',cancel=action==='cancel-personal';
@@ -151,7 +151,25 @@ async function changePersonal({input,calendarId,google}){
     if(!cancel){
       if(!validLocation(input.location))throw changeError(400,'Проверь место тренировки');
       body={...personalTimes(input),location:input.location.trim()};
-      if(sameSlot(event,body,body.location))return {event};
+      const changeClient=Object.hasOwn(input,'clientId'),changePremium=Object.hasOwn(input,'premiumServiceId');
+      if(changeClient&&(!clientKey(input.clientId)||!label(input.clientName))||
+        changePremium&&input.premiumServiceId!==null&&!clientKey(input.premiumServiceId))throw changeError(400,'Проверь клиента и тариф');
+      const title=changeClient?personalTitle(input.clientName):event.title;
+      const clientId=changeClient?input.clientId:event.clientId;
+      const premiumServiceId=changePremium?input.premiumServiceId:event.premiumServiceId??null;
+      const replaced=title!==event.title||clientId!==event.clientId;
+      const changedBenefit=premiumServiceId!==(event.premiumServiceId??null);
+      if(sameSlot(event,body,body.location)&&!replaced&&!changedBenefit)return {event};
+      if(changeClient||changePremium){
+        if(input.expected?.title!==event.title||(input.expected?.clientId??null)!==(event.clientId??null)||
+          (input.expected?.premiumServiceId??null)!==(event.premiumServiceId??null))throw conflict();
+        if(replaced&&(Date.parse(event.start)<=now()||Date.parse(body.start.dateTime)<=now()||raw.attendees?.length))
+          throw changeError(400,'Клиента можно заменить в предстоящей тренировке без приглашённых участников.');
+        if(premiumServiceId&&!clientId)throw changeError(400,'Выбери клиента для занятия Премиум');
+        const properties={...raw.extendedProperties?.private,trailClientId:clientId,trailPremiumServiceId:premiumServiceId};
+        if(replaced)properties.trailTaskId=null;
+        body={...body,summary:title,extendedProperties:{private:properties}};
+      }
     }
     if(!['start','end'].every(key=>Date.parse(event[key])===Date.parse(input.expected?.[key]))
         ||event.location!==input.expected?.location)throw conflict();
@@ -170,11 +188,11 @@ async function changePersonal({input,calendarId,google}){
 }
 
 async function bookPersonal({input,calendarId,google,listEvents,now}){
-  const {action,clientId,clientName,bookingId,taskId,kind,completed}=input;
+  const {action,clientId,clientName,bookingId,taskId,kind,completed,premiumServiceId}=input;
   const task=action==='book-task';
   const matchesPlace=kind==='gym'?gymPlace:kind==='outside'?outdoorPlace:null;
   if(!clientKey(clientId)||!clientKey(task?taskId:bookingId)||!label(clientName)||!validLocation(input.location)
-      ||(!task&&!matchesPlace?.(input.location.trim())))throw changeError(400,'Проверь клиента и место тренировки.');
+      ||(!task&&!matchesPlace?.(input.location.trim()))||premiumServiceId!=null&&(task||!clientKey(premiumServiceId)))throw changeError(400,'Проверь клиента и место тренировки.');
   const location=input.location.trim();
   const timing=personalTimes(input,15,180),start=Date.parse(timing.start.dateTime),end=Date.parse(timing.end.dateTime),current=now();
   if(!task){
@@ -185,10 +203,10 @@ async function bookPersonal({input,calendarId,google,listEvents,now}){
   // Match IDs written by the previous calendar service, including its UTC suffix.
   const when=timing.start.dateTime.replace('.000Z','+00:00');
   const id=task?await stableId(clientId+':'+taskId,32):await stableId(`${kind}-booking\n${bookingId}\n${clientId}\n${when}`);
-  const body=personalBody(id,clientName,location,timing,{trailClientId:clientId,...(task&&{trailTaskId:taskId})});
+  const body=personalBody(id,clientName,location,timing,{trailClientId:clientId,...(task&&{trailTaskId:taskId}),...(premiumServiceId&&{trailPremiumServiceId:premiumServiceId})});
   const receipt=(event,status)=>{
     const linked=task?event?.clientId===clientId:event&&sameClient(event,clientId,body.summary);
-    if(linked&&sameSlot(event,timing,location))return {event,...(!task&&{status})};
+    if(linked&&sameSlot(event,timing,location)&&(event.premiumServiceId??null)===(premiumServiceId??null))return {event,...(!task&&{status})};
     throw changeError(409,task?'Для задачи уже есть тренировка с другим временем. Проверь календарь.':
       'На это время у Сергея уже есть занятие. Выбери другой час или измени существующую встречу.');
   };
