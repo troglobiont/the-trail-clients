@@ -27,7 +27,6 @@ export function partnerAudienceGroups(state,day=localDate()){
     {id:'city-unknown',title:'Город не указан',category:'city',clientIds:byCity(city=>!city)},
     {id:'format-local',title:'Очно',category:'format',clientIds:byFormat('Очно')},
     {id:'format-online',title:'Дистанционно',category:'format',clientIds:byFormat('Дистанционно')},
-    {id:'format-unknown',title:'Формат уточняется',category:'format',clientIds:byFormat('Уточнить')},
     {id:'tariff-in-person',title:'Все очные услуги',category:'local',clientIds:idsFor(service=>['belgrade','personal'].includes(service.kind))},
     {id:'tariff-belgrade-group',title:'Групповые',category:'local',clientIds:idsFor(service=>service.kind==='belgrade')},
     {id:'tariff-personal',title:'Все персональные',category:'local',clientIds:idsFor(service=>service.kind==='personal')},
@@ -40,6 +39,7 @@ export function partnerAudienceGroups(state,day=localDate()){
     {id:'tariff-gym-plan',title:'План Gym',category:'plan',clientIds:byPackage('gym')},
     ...broadcastGroups(state).map(group=>({id:'audience-'+group.id,title:group.title,category:'saved',clientIds:group.clientIds.filter(id=>activeIds.has(id))})),
     // Previous access rules keep their exact audience when opened or saved again.
+    {id:'format-unknown',title:'Формат уточняется',category:'legacy',clientIds:byFormat('Уточнить')},
     {id:'tariff-belgrade',title:'Белград · прежний набор (с Планом Gym)',category:'legacy',clientIds:idsFor(service=>['belgrade','personal'].includes(service.block))}
   ];
 }
