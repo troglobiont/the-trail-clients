@@ -1,3 +1,4 @@
+import {athleteVisiblePartners} from './partner-access.js';
 import {sharesTeamProfile} from './team.js';
 import {groupStaffing} from './coach-accounting.js';
 import {activeService,clientServices} from './accounting.js';
@@ -14,8 +15,7 @@ export const athleteBenefitsPaused=client=>client?.role==='Клиент'&&client
 const available=client=>client?.role==='Клиент'&&!client.mergedInto;
 
 export function athletePartnerAccess(state,client,day=localDate()){
-  return available(client)&&client.status==='Активный'&&clientServices(state,client.id).some(service=>
-    !service.oneOff&&['belgrade','personal'].includes(service.block)&&activeService(service,day));
+  return athleteVisiblePartners(state,client,day).length>0;
 }
 
 export function previewAthletes(state){
