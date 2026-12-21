@@ -13,6 +13,11 @@ export const isAthlete=role=>role==='athlete';
 export const athleteBenefitsPaused=client=>client?.role==='Клиент'&&client.status==='На паузе';
 const available=client=>client?.role==='Клиент'&&!client.mergedInto;
 
+export function athletePartnerAccess(state,client,day=localDate()){
+  return available(client)&&client.status==='Активный'&&clientServices(state,client.id).some(service=>
+    !service.oneOff&&['belgrade','personal'].includes(service.block)&&activeService(service,day));
+}
+
 export function previewAthletes(state){
   return Object.values(state.clients).filter(available).sort((left,right)=>left.name.localeCompare(right.name,'ru'));
 }
@@ -116,7 +121,14 @@ export function sportProfilesVisible(state,client,{role,coachId=OWNER_COACH}){
   return available(client)&&(role==='superadmin'||role==='coach'&&coachClientVisible(state,client,{role,coachId})&&isCoachAssigned(state,client,coachId));
 }
 
-export function previewRoute(hash,{role,athleteId}){
+export function previewRoute(hash,{role,athleteId,partnerAccess=false}){
+  if(isAthlete(role)){
+    if(hash==='#admin'||hash.startsWith('#admin/'))return '#club';
+    if(hash==='#partners'||hash.startsWith('#partners/')){
+      if(!partnerAccess||/^#partners\/[^/]+\//u.test(hash))return '#club';
+    }
+  }
+  if(!isAthlete(role)&&(hash==='#club'||hash==='#profile/details'))return '#clients';
   if(hash==='#tg'&&role!=='superadmin')return '#todo';
   if(hash==='#races'&&role==='superadmin')return '#admin/races';
   if(hash==='#admin/races'&&role!=='superadmin')return role==='accountant'?'#todo':'#races';
@@ -137,7 +149,6 @@ export function previewRoute(hash,{role,athleteId}){
     if(hash==='#todo/birthdays'||hash==='#todo/returns')return '#todo';
     if(hash==='#clients'||hash.startsWith('#clients/')||hash.startsWith('#client/')&&hash.split('/')[1]!==athleteId)return '#profile';
     if(hash==='#client/'+athleteId+'/training-plan')return '#calendar';
-    if(hash.startsWith('#admin/')||/^#partners\/[^/]+\//u.test(hash))return '#admin';
   }
   return hash;
 }
