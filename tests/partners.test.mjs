@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createClient,emptyState,validateState,exportState,parseImport,mergeState} from '../src/core.js';
+import {createClient,editClient,saveClientCity,emptyState,validateState,exportState,parseImport,mergeState} from '../src/core.js';
 import {savePartner,savePartnerTask,completePartnerTask,partnerTasks,savePartnerTerm,termConfirmation,partnerURL,savePartnerAccess} from '../src/partners.js';
 import {athleteCanSeePartner,athleteVisiblePartners,emptyPartnerAccess,partnerAccessClients,partnerAudienceGroups} from '../src/partner-access.js';
 import {saveService} from '../src/accounting.js';
@@ -150,4 +150,26 @@ test('partner audiences distinguish client format, active tariff services and sa
   assert.deepEqual(groups['audience-'+list.id],[gymPlan.id,noService.id]);
   const access={...emptyPartnerAccess(),groupIds:['format-local','tariff-in-person','tariff-personal-gym','tariff-personal-outside'],excludedClientIds:[noService.id]};
   assert.deepEqual(partnerAccessClients(state,access,day).map(c=>c.id),[local.id]);
+});
+
+
+test('changing the city and coaching format updates access audiences without changing other profile data',()=>{
+  const state=emptyState(),day='2026-12-21',client=createClient(state,{name:'Клиент',format:'Очно'});
+  client.profile={city:'Москва',email:'athlete@example.test',profession:'Инженер'};
+  const original=partner(state),access={...emptyPartnerAccess(),groupIds:['city-belgrade']};
+  savePartnerAccess(state,original.id,access,emptyPartnerAccess());
+  assert(!athleteCanSeePartner(state,state.partners[original.id],client,day));
+  saveClientCity(state,client.id,' Beograd ');
+  editClient(state,client.id,{format:'Дистанционно',currentFormat:null},day);
+  assert.deepEqual(client.profile,{city:'Белград',email:'athlete@example.test',profession:'Инженер'});
+  assert(athleteCanSeePartner(state,state.partners[original.id],client,day));
+  const group=id=>partnerAudienceGroups(state,day).find(entry=>entry.id===id).clientIds;
+  assert.deepEqual(group('city-belgrade'),[client.id]);
+  assert.deepEqual(group('format-online'),[client.id]);
+  assert.deepEqual(group('format-local'),[]);
+  saveClientCity(state,client.id,'');
+  assert.deepEqual(group('city-unknown'),[client.id]);
+  assert(!athleteCanSeePartner(state,state.partners[original.id],client,day));
+  assert.equal(client.profile.email,'athlete@example.test');
+  assert.throws(()=>saveClientCity(state,client.id,'а'.repeat(121)),/Слишком длинное/u);
 });

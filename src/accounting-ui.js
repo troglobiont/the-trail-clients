@@ -2184,6 +2184,17 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     historySection.id='account-history-client-panel';
     historySection.tabIndex=-1;
     const gaps=A.monthlyBillingGaps(state(),date,client.id);
+    const tariffSection=section('Тарифы', `${client.id}-tariffs`, [
+        ...active.map(s=>tariffLine(s,()=>serviceActions(s))),
+        (previous.length || previousFromHistory.length) && section('Ранее', `${client.id}-previous-tariffs`, [
+          ...restoreAssigned, ...previousFromHistory,
+          previousDebt && button('Записать оплату долга', () => editPayment({clientId:client.id,serviceId:previousDebt.service.id,
+            period:previousDebt.month,suggested:previousDebt.remaining}), 'subtle')
+        ]),
+        future.length && text('Будущие тарифы'), ...future.map(s=>tariffLine(s,()=>editService(client.id,s))),
+        button('Добавить тариф', () => editService(client.id), 'subtle')
+      ]);
+    tariffSection.id='tariffs-client-panel';tariffSection.tabIndex=-1;
     const panel=section('Оплаты и занятия', `${client.id}-account`, [
       client.billingNote && text(client.billingNote),
       ...active.map(currentStatus), !active.length && !client.billingNote &&
@@ -2199,16 +2210,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       monthlyDebtPeriods(client.id).length>0&&button('Урегулировать долг',()=>editMonthlyDebt(client.id),'subtle account-move-date'),
       row(payments.length && button('Принять оплату',()=>quickEntry(client.id,null,false,{tariffs:payments}),'primary account-main-action'),
         button('Внести аванс',()=>editClientAdvance(client.id),'subtle')),
-      section('Тарифы', `${client.id}-tariffs`, [
-        ...active.map(s=>tariffLine(s,()=>serviceActions(s))),
-        (previous.length || previousFromHistory.length) && section('Ранее', `${client.id}-previous-tariffs`, [
-          ...restoreAssigned, ...previousFromHistory,
-          previousDebt && button('Записать оплату долга', () => editPayment({clientId:client.id,serviceId:previousDebt.service.id,
-            period:previousDebt.month,suggested:previousDebt.remaining}), 'subtle')
-        ]),
-        future.length && text('Будущие тарифы'), ...future.map(s=>tariffLine(s,()=>editService(client.id,s))),
-        button('Добавить тариф', () => editService(client.id), 'subtle')
-      ]),
+      tariffSection,
       summaryFold('Расходы к возмещению',client.id+'-reimbursements',[reimbursementsPanel({manage:true,clientId:client.id})]),
       historySection
     ]);
@@ -2471,7 +2473,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       })));
   }
 
-  return { page, clientPanel, tariffsPanel, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
+  return { page, clientPanel, tariffsPanel, selectAdminTariff:key=>{if(Object.hasOwn(A.TARIFF_LABELS,key))adminTariff=key;}, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
     reimbursementsPanel,
     scheduledSession, addScheduledTariff:(clientId,scheduled)=>editService(clientId,undefined,{scheduled}) };
 }

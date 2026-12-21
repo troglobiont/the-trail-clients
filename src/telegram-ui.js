@@ -80,7 +80,9 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     modal(group?'Состав группы':'Новая группа рассылки',(form,enable)=>{
       const name=input('text',group?.title??'');name.maxLength=60;
       const search=input('search','','Имя клиента');search.setAttribute('aria-label','Поиск участников');
-      const fixed=new Set(group?.clientIds??[]),clients=broadcastClients(state());
+      const fixed=new Set(group?.clientIds??[]);
+      const clients=[...new Set([...broadcastClients(state()),...Array.from(fixed,id=>state().clients[id]).filter(Boolean)])]
+        .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
       const list=el('div',null,'tg-member-list'),count=text('');
       const update=()=>{
         count.textContent='Выбрано · '+fixed.size;
@@ -91,7 +93,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
         list.replaceChildren(...clients.filter(client=>words.every(word=>normalizeSearch(client.name).includes(word))).map(client=>{
           const checked=input('checkbox');checked.checked=fixed.has(client.id);
           checked.addEventListener('change',()=>{if(checked.checked)fixed.add(client.id);else fixed.delete(client.id);update();});
-          return append(el('label',null,'checkbox'),checked,el('span',client.name));
+          return append(el('label',null,'checkbox'),checked,el('span',client.name+(client.status==='Активный'?'':' · '+client.status)));
         }));
       };
       search.addEventListener('input',draw);name.addEventListener('input',update);
@@ -489,5 +491,5 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const chat=content.classList.contains('tg-active-chat');
     return append(el('div',null,'stack tg-page'+(chat?' tg-page-chat':'')),!chat&&append(el('div',null,'page-title'),el('h1','TG')),navigation,content);
   }
-  return {page,addressing,resetChats,openChat,connectionPanel:direct.connectionPanel};
+  return {page,addressing,resetChats,openChat,editGroup,connectionPanel:direct.connectionPanel};
 }

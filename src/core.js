@@ -5,7 +5,7 @@ import { activeService, clientServices, isAccountEvent, mergeAccounting, overdue
 import { nameKey, validateStoredLedger } from './ledger-import.js';
 import { validateCloudState } from './cloud-state.js';
 import { validateTrainingPeaksLoad } from './trainingpeaks-load.js';
-import { raceById, raceCatalog, raceDefinition, raceGoal, sameRace, setProfile, setTraining } from './client-details.js';
+import { normalizeClientCity, raceById, raceCatalog, raceDefinition, raceGoal, sameRace, setProfile, setTraining } from './client-details.js';
 import {validatePartners} from './partners.js';
 import {validateTeam} from './team.js';
 import {COACH_CASH,GROUP_STAFFING,isGroupRecord,validateCoachAccounting} from './coach-accounting.js';
@@ -246,6 +246,14 @@ function ensureUniqueName(s,name,except) {
 }
 export function saveProfile(s,clientId,values,options){
   setProfile(s.clients[clientId],values,options);
+  event(s,'profile-edited',clientId,clientId);
+}
+export function saveClientCity(s,clientId,value){
+  const client=s.clients[clientId],city=normalizeClientCity(value);
+  if(!client||client.role!=='Клиент'||client.mergedInto)throw Error('Клиент не найден');
+  if(city.length>120)throw Error('Слишком длинное название города');
+  client.profile={...client.profile};
+  if(city)client.profile.city=city;else delete client.profile.city;
   event(s,'profile-edited',clientId,clientId);
 }
 export function saveTraining(s,clientId,values){
