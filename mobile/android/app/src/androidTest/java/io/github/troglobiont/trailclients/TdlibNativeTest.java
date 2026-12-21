@@ -44,6 +44,20 @@ public class TdlibNativeTest {
         assertEquals("❤️", options.getJSONObject(2).getString("emoji"));
     }
 
+    @Test public void exposesOnlyVerifiedRegularUserIdentity() throws Exception {
+        JSONObject user = new JSONObject("{\"id\":201,\"first_name\":\"Тест\",\"last_name\":\"Пользователь\",\"usernames\":{\"active_usernames\":[\"test_name\"]},\"phone_number\":\"+12345678900\",\"have_access\":true,\"type\":{\"@type\":\"userTypeRegular\"}}");
+        JSONObject contact = TdlibSession.projectRecipient(user, "101");
+        assertEquals("201", contact.getString("peerId"));
+        assertEquals("Тест Пользователь", contact.getString("displayName"));
+        assertEquals("test_name", contact.getString("username"));
+        assertEquals(3, contact.length());
+        assertTrue(TdlibSession.projectRecipient(user, "201") == null);
+        user.put("type", new JSONObject().put("@type", "userTypeBot"));
+        assertTrue(TdlibSession.projectRecipient(user, "101") == null);
+        user.put("type", new JSONObject().put("@type", "userTypeRegular")).put("have_access", false);
+        assertTrue(TdlibSession.projectRecipient(user, "101") == null);
+    }
+
     @Test public void initializesOfficialTdlib() throws Exception {
         JSONObject version = new JSONObject(JsonClient.execute("{\"@type\":\"getOption\",\"name\":\"version\"}"));
         assertEquals("optionValueString", version.getString("@type"));

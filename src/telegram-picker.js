@@ -30,3 +30,24 @@ export function createRecipientSearch({search,onChange}){
     dispose(){generation++;}
   };
 }
+
+// A selected recipient is checked against the same Telegram account before saving.
+export function recipientSearchTransport(connection,{direct,service,refreshConnection}){
+  const account=connection.account?.peerId;
+  const native=connection.transport==='tdlib';
+  if(!connection.connected||!account)throw Error('Личный аккаунт Telegram не подтверждён');
+  if(native&&(!direct?.searchRecipients||!direct?.verifyRecipient))throw Error('Для поиска Telegram нужен новый Android APK');
+  return {
+    search:query=>native?direct.searchRecipients(account,query):service('/telegram/search',{query}),
+    async verify(selected){
+      const current=await refreshConnection(connection.transport);
+      if(!current.connected||current.account?.peerId!==account)throw Error('Аккаунт Telegram изменился. Открой поиск заново');
+      if(!native)return selected;
+      const response=await direct.verifyRecipient(account,selected.peerId);
+      const contact=response?.contact;
+      if(!contact||contact.peerId!==selected.peerId||typeof contact.displayName!=='string'||!contact.displayName.trim())
+        throw Error('Telegram не подтвердил выбранного получателя');
+      return {peerId:contact.peerId,displayName:contact.displayName,username:contact.username||null};
+    }
+  };
+}
