@@ -1012,7 +1012,7 @@ function todoTiles(entries,today){
     const b=button('',item.open,item.birthday?'task-tile birthday-tile':'task-tile');
     const due=item.review?'На проверке':item.due===today?'Сегодня':item.due?formatDate(item.due):item.question?'':'Без срока';
     const overdue=item.payment&&item.due&&item.due<today;
-    if(overdue||item.wellbeing)b.classList.add('task-tile-overdue');
+    if(overdue||item.wellbeing&&!item.telegramAction)b.classList.add('task-tile-overdue');
     const title=item.birthday
       ? append(el('span',null,'task-title birthday-action'),el('span','Поздравить'),el('span','›','birthday-arrow'))
       : el('span',item.title,item.question?'task-title feature-copy':'task-title');
@@ -1022,7 +1022,11 @@ function todoTiles(entries,today){
       item.partner&&el('span','Партнёр','chip'),item.payment&&el('span','$ Оплата','chip payment-chip'),item.birthday&&el('span','🎂 ДР','chip birthday-chip')),
       title,metadata&&text(metadata,overdue?'danger-text small':undefined));
     if(item.warning)b.append(text(item.warning.text,item.warning.level==='danger'?'danger-text small':'warning-text small'));
-    list.append(b);
+    if(item.telegramAction){
+      const contact=button(item.telegramAction.label,item.telegramAction.open,'subtle wellbeing-telegram');
+      contact.setAttribute('aria-label',item.telegramAction.label==='Telegram'?'Написать в Telegram · '+item.name:'Привязать Telegram · '+item.name);
+      list.append(append(el('div',null,'wellbeing-task-row task-tile-overdue'),b,contact));
+    }else list.append(b);
   }
   return list;
 }
@@ -1057,8 +1061,15 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
   const categories=taskCategories(state());
   const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>{
     const question=t.kind==='athlete-question',wellbeing=t.kind==='athlete-wellbeing';
-    return {name:state().clients[t.clientId].name,title:question?(state().records[t.sourceRecordId]?.text||t.title):t.title,
-      due:C.taskDate(t),question,wellbeing,next:question?(coach?'':questionCoachLabel(t)):t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),
+    const client=state().clients[t.clientId];
+    const hasTelegram=wellbeing&&(telegramPeer(client.telegram?.peerId)||profileTelegramUsername(client));
+    const telegramAction=hasTelegram?{label:'Telegram',open:()=>{
+      const current=state().clients[t.clientId],task=state().tasks[t.id];
+      if(!current||!task||task.phase==='done'||!visibleTask(task))return;
+      return detailsUI.openTelegram(current,undefined,{recordOpen:!coach||ui.previewCoachId===OWNER_COACH});
+    }}:wellbeing&&ui.role==='superadmin'?{label:'Привязать TG',open:()=>openClient(t.clientId,'telegram')}:null;
+    return {name:client.name,title:question?(state().records[t.sourceRecordId]?.text||t.title):t.title,
+      due:C.taskDate(t),question,wellbeing,telegramAction,next:question?(coach?'':questionCoachLabel(t)):t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),
       reply:!athlete&&t.needsReply,warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,
       category:taskCategory(t,categories),open:()=>openClient(t.clientId,'task',t.id)};
   });
