@@ -16,14 +16,26 @@ export function partnerAudienceGroups(state,day=localDate()){
   const activeIds=new Set(clients.map(client=>client.id));
   const services=Object.values(accounting(state).services).filter(service=>activeIds.has(service.clientId)&&!service.oneOff&&activeService(service,day));
   const idsFor=predicate=>[...new Set(services.filter(predicate).map(service=>service.clientId))];
+  const byFormat=value=>clients.filter(client=>(client.currentFormat||client.format||'Уточнить')===value).map(client=>client.id);
+  const byPackage=value=>idsFor(service=>servicePackage(service)===value);
   return [
-    {id:'tariff-all-active',title:'Все активные',clientIds:[...activeIds]},
-    {id:'tariff-belgrade',title:'Белград · все местные',clientIds:idsFor(service=>['belgrade','personal'].includes(service.block))},
-    {id:'tariff-belgrade-group',title:'Белград · группа',clientIds:idsFor(service=>service.kind==='belgrade')},
-    {id:'tariff-personal',title:'Белград · персональные',clientIds:idsFor(service=>service.kind==='personal')},
-    {id:'tariff-gym-plan',title:'План Gym',clientIds:idsFor(service=>servicePackage(service)==='gym')},
-    {id:'tariff-online',title:'Онлайн',clientIds:idsFor(service=>service.block==='online')},
-    ...broadcastGroups(state).map(group=>({id:'audience-'+group.id,title:'Группа · '+group.title,clientIds:group.clientIds.filter(id=>activeIds.has(id))}))
+    {id:'tariff-all-active',title:'Все активные',category:'all',clientIds:[...activeIds]},
+    {id:'format-local',title:'Белград · очно',category:'format',clientIds:byFormat('Очно')},
+    {id:'format-online',title:'Дистанционно',category:'format',clientIds:byFormat('Дистанционно')},
+    {id:'format-unknown',title:'Формат уточняется',category:'format',clientIds:byFormat('Уточнить')},
+    {id:'tariff-in-person',title:'Все очные услуги',category:'local',clientIds:idsFor(service=>['belgrade','personal'].includes(service.kind))},
+    {id:'tariff-belgrade-group',title:'Групповые',category:'local',clientIds:idsFor(service=>service.kind==='belgrade')},
+    {id:'tariff-personal',title:'Все персональные',category:'local',clientIds:idsFor(service=>service.kind==='personal')},
+    {id:'tariff-personal-gym',title:'Зал',category:'local',clientIds:idsFor(service=>service.kind==='personal'&&service.place==='Зал')},
+    {id:'tariff-personal-outside',title:'Улица',category:'local',clientIds:idsFor(service=>service.kind==='personal'&&service.place==='Улица')},
+    {id:'tariff-online',title:'Все онлайн-услуги',category:'online',clientIds:idsFor(service=>service.block==='online')},
+    {id:'tariff-online-basic',title:'Онлайн-ведение',category:'online',clientIds:byPackage('online')},
+    {id:'tariff-online-premium',title:'Премиум',category:'online',clientIds:byPackage('coaching')},
+    {id:'tariff-trainingpeaks',title:'TrainingPeaks',category:'online',clientIds:byPackage('trainingpeaks')},
+    {id:'tariff-gym-plan',title:'План Gym',category:'plan',clientIds:byPackage('gym')},
+    ...broadcastGroups(state).map(group=>({id:'audience-'+group.id,title:group.title,category:'saved',clientIds:group.clientIds.filter(id=>activeIds.has(id))})),
+    // Previous access rules keep their exact audience when opened or saved again.
+    {id:'tariff-belgrade',title:'Белград · прежний набор (с Планом Gym)',category:'legacy',clientIds:idsFor(service=>['belgrade','personal'].includes(service.block))}
   ];
 }
 

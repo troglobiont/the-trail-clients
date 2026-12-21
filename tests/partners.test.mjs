@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createClient,emptyState,validateState,exportState,parseImport,mergeState} from '../src/core.js';
 import {savePartner,savePartnerTask,completePartnerTask,partnerTasks,savePartnerTerm,termConfirmation,partnerURL,savePartnerAccess} from '../src/partners.js';
-import {athleteCanSeePartner,athleteVisiblePartners,emptyPartnerAccess,partnerAccessClients} from '../src/partner-access.js';
+import {athleteCanSeePartner,athleteVisiblePartners,emptyPartnerAccess,partnerAccessClients,partnerAudienceGroups} from '../src/partner-access.js';
 import {saveService} from '../src/accounting.js';
 import {saveBroadcastGroup} from '../src/telegram-groups.js';
 import {beginCloudSync,cloudData,prepareCloudWrite,receiveCloudData} from '../src/cloud-state.js';
@@ -104,4 +104,41 @@ test('partner visibility defaults to private and is granted independently by tar
   assert.deepEqual(restored.partners[a.id].access,state.partners[a.id].access);
   assert.deepEqual(athleteVisiblePartners(restored,restored.clients[online.id],day).map(p=>p.id),athleteVisiblePartners(state,online,day).map(p=>p.id));
   validateState(restored);
+});
+
+
+test('partner audiences distinguish client format, active tariff services and saved broadcast lists',()=>{
+  const state=emptyState(),day='2026-12-21';
+  const local=createClient(state,{name:'Очно',format:'Очно'}),gymPlan=createClient(state,{name:'План Gym'}),
+    basic=createClient(state,{name:'Онлайн',format:'Очно',currentFormat:'Дистанционно'}),
+    premium=createClient(state,{name:'Премиум',format:'Дистанционно'}),
+    noService=createClient(state,{name:'Очно без тарифа',format:'Очно'}),
+    paused=createClient(state,{name:'Пауза',format:'Очно',status:'На паузе'});
+  const base={startsOn:'2026-11-01',endsOn:null,currency:'RSD',rate:800000,day:1,reminder:true,place:null};
+  saveService(state,{...base,clientId:local.id,kind:'belgrade',block:'belgrade'});
+  for(const place of ['Зал','Улица'])saveService(state,{...base,clientId:local.id,kind:'personal',block:'personal',day:null,reminder:false,place});
+  saveService(state,{...base,clientId:gymPlan.id,kind:'coaching',package:'gym',block:'belgrade'});
+  saveService(state,{...base,clientId:basic.id,kind:'online',block:'online'});
+  saveService(state,{...base,clientId:basic.id,kind:'coaching',package:'trainingpeaks',block:'online'});
+  saveService(state,{...base,clientId:premium.id,kind:'coaching',block:'online'});
+  saveService(state,{...base,clientId:paused.id,kind:'belgrade',block:'belgrade'});
+  const list=saveBroadcastGroup(state,null,{title:'BG',clientIds:[gymPlan.id,noService.id,paused.id]});
+  const groups=Object.fromEntries(partnerAudienceGroups(state,day).map(group=>[group.id,group.clientIds]));
+  assert.deepEqual(groups['format-local'],[local.id,noService.id]);
+  assert.deepEqual(groups['format-online'],[basic.id,premium.id]);
+  assert.deepEqual(groups['format-unknown'],[gymPlan.id]);
+  assert.deepEqual(groups['tariff-in-person'],[local.id]);
+  assert.deepEqual(groups['tariff-belgrade-group'],[local.id]);
+  assert.deepEqual(groups['tariff-personal'],[local.id]);
+  assert.deepEqual(groups['tariff-personal-gym'],[local.id]);
+  assert.deepEqual(groups['tariff-personal-outside'],[local.id]);
+  assert.deepEqual(groups['tariff-gym-plan'],[gymPlan.id]);
+  assert.deepEqual(groups['tariff-belgrade'],[local.id,gymPlan.id]);
+  assert.deepEqual(groups['tariff-online'],[basic.id,premium.id]);
+  assert.deepEqual(groups['tariff-online-basic'],[basic.id]);
+  assert.deepEqual(groups['tariff-trainingpeaks'],[basic.id]);
+  assert.deepEqual(groups['tariff-online-premium'],[premium.id]);
+  assert.deepEqual(groups['audience-'+list.id],[gymPlan.id,noService.id]);
+  const access={...emptyPartnerAccess(),groupIds:['format-local','tariff-in-person','tariff-personal-gym','tariff-personal-outside'],excludedClientIds:[noService.id]};
+  assert.deepEqual(partnerAccessClients(state,access,day).map(c=>c.id),[local.id]);
 });

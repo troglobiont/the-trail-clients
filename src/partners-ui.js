@@ -204,15 +204,31 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
         if(individualFold)individualFold.firstElementChild.textContent='Отдельные спортсмены · '+individuals.size;
         if(exceptionFold)exceptionFold.firstElementChild.textContent='Исключения · '+excluded.size;
       }
-      const choices=groups.map(group=>{
+      const choice=group=>{
         const box=input('checkbox');box.checked=selectedGroups.has(group.id);
         box.addEventListener('change',()=>{if(box.checked)selectedGroups.add(group.id);else selectedGroups.delete(group.id);refresh();});
         return append(el('label',null,'checkbox'),box,el('span',group.title+' · '+group.clientIds.length));
-      });
-      const groupFold=section('Группы',partner.id+'-access-edit-groups',choices);groupFold.open=true;
+      };
+      const category=(key,title,hint)=>{
+        const entries=groups.filter(group=>group.category===key);
+        if(!entries.length)return null;
+        const fold=section(title,partner.id+'-access-edit-'+key,[hint&&text(hint),...entries.map(choice)].filter(Boolean));
+        if(entries.some(group=>selectedGroups.has(group.id)))fold.open=true;
+        return fold;
+      };
+      const legacy=groups.filter(group=>group.category==='legacy'&&selectedGroups.has(group.id));
+      const groupFold=section('Группы',partner.id+'-access-edit-groups',[
+        ...groups.filter(group=>group.category==='all').map(choice),
+        category('format','Формат клиентов','По классификации в карточке клиента, включая клиентов без действующей услуги.'),
+        category('local','Очные тарифы','Групповые и персональные занятия по действующим услугам. Один клиент может иметь несколько услуг.'),
+        category('online','Онлайн-тарифы','По действующим услугам онлайн-ведения и TrainingPeaks.'),
+        category('plan','Отдельные планы','План Gym не означает персональное занятие в зале.'),
+        category('saved','Сохранённые списки рассылок','Состав выбран вручную в TG и может отличаться от действующих тарифов.'),
+        ...legacy.map(choice)
+      ].filter(Boolean));groupFold.open=true;
       individualFold=section('Отдельные спортсмены · '+individuals.size,partner.id+'-access-edit-people',[direct.element]);
       exceptionFold=section('Исключения · '+excluded.size,partner.id+'-access-edit-exclude',[exceptions.element]);
-      append(form,count,text('Доступ определяется действующими услугами, составом групп и статусом клиента.'),groupFold,individualFold,exceptionFold);
+      append(form,count,text('Можно выбрать несколько групп. Совпадающие клиенты учитываются один раз; исключения имеют приоритет.'),groupFold,individualFold,exceptionFold);
       refresh();
       return ()=>{
         if(!canManageAccess())throw Error('Доступы меняет суперадмин');
@@ -271,8 +287,6 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
         return append(a,arrow);
       })));
     if(readOnly)return page;
-    if(canManageAccess())page.append(accessPanel(p));
-
     const contacts=p.contacts.map((contact,index)=>append(el('div',null,'stack'),contact.name&&el('strong',contact.name),
       contact.email&&contactLink(contact.email,'mailto:',contact.email),contact.phone&&contactLink(contact.phone,'tel:',contact.phone.replace(/[^+\d]/gu,'')),
       contact.sourceDate&&text('Данные · '+dated(contact.sourceDate)),contact.note&&text(contact.note),button('Изменить контакт',()=>editContact(p,index),'subtle')));
@@ -283,6 +297,7 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
     if(!contacts.length)contacts.push(text('Подтверждённые контакты пока не заполнены.'));
     contacts.push(button('+ Контакт',()=>editContact(p),'subtle'));
     page.append(section('Контакты',p.id+'-contacts',contacts.filter(Boolean)));
+    if(canManageAccess())page.append(accessPanel(p));
 
     const tasks=partnerTasks(state(),p.id),done=partnerTasks(state(),p.id,true);
     const suggestion=p.nextStep?.text;
