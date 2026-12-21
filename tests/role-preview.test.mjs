@@ -3,6 +3,8 @@ import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,shareTaskWithAthlete} from '../src/core.js';
 import {assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService,stopService} from '../src/accounting.js';
+import {savePartner,savePartnerAccess} from '../src/partners.js';
+import {emptyPartnerAccess} from '../src/partner-access.js';
 import {saveCoachClientAccess,saveTeamVisibility} from '../src/team.js';
 import {taskCategory} from '../src/task-category.js';
 
@@ -187,6 +189,9 @@ test('club partner access comes from a current local service and denies direct U
   const group={kind:'belgrade',block:'belgrade',startsOn:'2026-11-12',endsOn:null,currency:'RSD',rate:800000,day:12,reminder:true,place:null};
   const local=saveService(state,{...group,clientId:athlete.id});
   saveService(state,{...group,kind:'coaching',block:'online',currency:'RUB',clientId:online.id});
+  const partner=savePartner(state,{name:'Тестовый партнёр'});
+  assert(!athletePartnerAccess(state,athlete,day));
+  savePartnerAccess(state,partner.id,{...emptyPartnerAccess(),groupIds:['tariff-belgrade']},emptyPartnerAccess());
   assert(athletePartnerAccess(state,athlete,day));
   assert(!athletePartnerAccess(state,online,day));
   assert(!athletePartnerAccess(state,undefined,day));

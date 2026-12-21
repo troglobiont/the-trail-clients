@@ -1,5 +1,7 @@
 import {PARTNER_CATEGORIES,PARTNER_STATUSES,partnerList,partnerTasks,partnerURL,savePartner,savePartnerTask,
-  completePartnerTask,savePartnerTerm,termConfirmation} from './partners.js';
+  completePartnerTask,savePartnerTerm,termConfirmation,savePartnerAccess} from './partners.js';
+import {athleteCanSeePartner,athleteVisiblePartners,emptyPartnerAccess,partnerAccessClients,partnerAudienceGroups} from './partner-access.js';
+import {inlineSelect} from './inline-select.js';
 import {localDate} from './model-utils.js';
 
 const fullDate=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/Belgrade'});
@@ -25,7 +27,7 @@ const presentations=new Map([
     address:'Golsvordijeva 37, Белград',links:[['Студия на карте','https://yandex.com/maps/org/recovery_point/244062064341/']]}]
 ]);
 
-export function createPartnersUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,message,openList=()=>navigate('#partners')}) {
+export function createPartnersUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,message,canManageAccess=()=>false,openList=()=>navigate('#partners')}) {
   const link=(label,value)=>{
     const url=partnerURL(value);if(!url)return text(label);
     const a=el('a',label,'partner-link');a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;
@@ -143,9 +145,9 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
     return art;
   }
 
-  function page({embedded=false,readOnly=false}={}) {
+  function page({embedded=false,readOnly=false,client}={}) {
     const page=el('div',null,'stack-lg');
-    const partners=partnerList(state()).filter(p=>!readOnly||!p.archivedAt);
+    const partners=readOnly?athleteVisiblePartners(state(),client):partnerList(state());
     const list=el('div',null,'partner-list');
     for(const p of partners){
       const discounts=[...new Set(p.benefits.filter(term=>term.discountPercent!=null)
@@ -161,9 +163,80 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
       !readOnly&&button('+ Добавить',()=>editPartner(),'subtle')),partners.length?list:text('Партнёров пока нет.'));
   }
 
-  function card(partnerId,taskId=null,{readOnly=false}={}) {
+  function actionFold(title,key,children,label,onAction,ariaLabel=label){
+    const fold=section(title,key,children);
+    const action=button(label,onAction,'subtle admin-section-action');
+    action.setAttribute('aria-label',ariaLabel);
+    return {fold,element:append(el('div',null,'admin-section-with-action'),fold,action)};
+  }
+
+  function editAccess(partner){
+    if(!canManageAccess())throw Error('Доступы меняет суперадмин');
+    modal('Доступы · '+partner.name,form=>{
+      const current=state(),expected=JSON.parse(JSON.stringify(current.partners[partner.id].access??emptyPartnerAccess()));
+      const groups=partnerAudienceGroups(current),groupKeys=new Set(groups.map(group=>group.id));
+      const clients=Object.values(current.clients).filter(client=>client.role==='Клиент'&&!client.mergedInto).sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+      const people=new Map(clients.map(client=>[client.id,client]));
+      const selectedGroups=new Set(expected.groupIds.filter(id=>groupKeys.has(id)));
+      const individuals=new Set(expected.clientIds.filter(id=>people.has(id)));
+      const excluded=new Set(expected.excludedClientIds.filter(id=>people.has(id)));
+      const count=text('','partner-access-count');
+      count.setAttribute('aria-live','polite');
+      const access=()=>({groupIds:[...selectedGroups],clientIds:[...individuals],excludedClientIds:[...excluded]});
+      const selection=(set,label,opposite)=>{
+        const options=[['','Выбрать спортсмена'],...clients.map(client=>[client.id,client.name+(client.status==='Активный'?'':' · '+client.status)])];
+        const picker=inlineSelect(form.ownerDocument,options,'',label,{search:'Фамилия или имя'});
+        const list=el('div',null,'stack');
+        function draw(){list.replaceChildren(...[...set].map(id=>{
+          const name=people.get(id)?.name||'Карточка недоступна';
+          const remove=button('×',()=>{set.delete(id);refresh();},'subtle');
+          remove.setAttribute('aria-label','Убрать '+name);
+          return append(el('div',null,'row between'),el('span',name),remove);
+        }));}
+        picker.element.addEventListener('change',()=>{if(picker.value){set.add(picker.value);opposite.delete(picker.value);picker.set('');refresh();}});
+        return {element:append(el('div',null,'stack'),picker.field,list),draw};
+      };
+      const direct=selection(individuals,'Добавить спортсмена',excluded),exceptions=selection(excluded,'Исключить спортсмена',individuals);
+      let individualFold,exceptionFold;
+      function refresh(){
+        direct.draw();exceptions.draw();
+        count.textContent='Видят партнёра · '+partnerAccessClients(current,access(),localDate(),groups).length;
+        if(individualFold)individualFold.firstElementChild.textContent='Отдельные спортсмены · '+individuals.size;
+        if(exceptionFold)exceptionFold.firstElementChild.textContent='Исключения · '+excluded.size;
+      }
+      const choices=groups.map(group=>{
+        const box=input('checkbox');box.checked=selectedGroups.has(group.id);
+        box.addEventListener('change',()=>{if(box.checked)selectedGroups.add(group.id);else selectedGroups.delete(group.id);refresh();});
+        return append(el('label',null,'checkbox'),box,el('span',group.title+' · '+group.clientIds.length));
+      });
+      const groupFold=section('Группы',partner.id+'-access-edit-groups',choices);groupFold.open=true;
+      individualFold=section('Отдельные спортсмены · '+individuals.size,partner.id+'-access-edit-people',[direct.element]);
+      exceptionFold=section('Исключения · '+excluded.size,partner.id+'-access-edit-exclude',[exceptions.element]);
+      append(form,count,text('Доступ определяется действующими услугами, составом групп и статусом клиента.'),groupFold,individualFold,exceptionFold);
+      refresh();
+      return ()=>{
+        if(!canManageAccess())throw Error('Доступы меняет суперадмин');
+        return commit(s=>savePartnerAccess(s,partner.id,access(),expected));
+      };
+    });
+  }
+
+  function accessPanel(partner){
+    const current=state(),access=partner.access??emptyPartnerAccess();
+    const groups=partnerAudienceGroups(current),audience=partnerAccessClients(current,access,localDate(),groups);
+    const names=ids=>ids.map(id=>current.clients[id]?.name||'Карточка недоступна');
+    const groupNames=access.groupIds.map(id=>groups.find(group=>group.id===id)?.title||'Группа больше не существует');
+    const contents=[!audience.length&&text('Сейчас спортсмены не видят этого партнёра.'),
+      groupNames.length?text('Группы · '+groupNames.join(', ')):text('Группы не назначены'),
+      access.clientIds.length&&text('Отдельные спортсмены · '+names(access.clientIds).join(', ')),
+      access.excludedClientIds.length&&text('Исключения · '+names(access.excludedClientIds).join(', ')),
+      audience.length&&section('Кто видит · '+audience.length,partner.id+'-access-audience',audience.map(client=>text(client.name)))];
+    return actionFold('Доступы · '+audience.length,partner.id+'-access',contents,'Изменить',()=>editAccess(partner),'Изменить доступы').element;
+  }
+
+  function card(partnerId,taskId=null,{readOnly=false,client}={}) {
     const p=state().partners?.[partnerId];
-    if(!p||readOnly&&p.archivedAt)return append(el('div',null,'stack'),button('← К партнёрам',openList,'back subtle'),text('Карточка не найдена. Проверь синхронизацию.'));
+    if(!p||readOnly&&!athleteCanSeePartner(state(),p,client))return append(el('div',null,'stack'),button('← К партнёрам',openList,'back subtle'),text('Карточка не найдена. Проверь синхронизацию.'));
     const presentation=presentations.get(p.id),status=displayStatus(p);
     const page=append(el('div',null,'stack-lg partner-page'),
       append(el('div',null,'row between'),button('← К партнёрам',openList,'back subtle'),
@@ -198,6 +271,7 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
         return append(a,arrow);
       })));
     if(readOnly)return page;
+    if(canManageAccess())page.append(accessPanel(p));
 
     const contacts=p.contacts.map((contact,index)=>append(el('div',null,'stack'),contact.name&&el('strong',contact.name),
       contact.email&&contactLink(contact.email,'mailto:',contact.email),contact.phone&&contactLink(contact.phone,'tel:',contact.phone.replace(/[^+\d]/gu,'')),
@@ -211,14 +285,18 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
     page.append(section('Контакты',p.id+'-contacts',contacts.filter(Boolean)));
 
     const tasks=partnerTasks(state(),p.id),done=partnerTasks(state(),p.id,true);
-    const actions=append(el('section',null,'stack'),append(el('div',null,'row between'),el('h2','Задачи'),button('+ Задача',()=>editTask(p.id),'subtle')));
-    append(actions,...tasks.map(taskCard));
     const suggestion=p.nextStep?.text;
-    if(!tasks.length)actions.append(text('Открытых задач нет.'));
-    if(suggestion&&![...tasks,...done].some(task=>task.title===suggestion))append(actions,text(suggestion),
-      button('Добавить в ToDo',()=>editTask(p.id,null,suggestion),'subtle'));
-    if(done.length)actions.append(section('Выполнено · '+done.length,p.id+'-done',done.map(taskCard)));
-    page.append(actions);
+    const pendingSuggestion=suggestion&&![...tasks,...done].some(task=>task.title===suggestion)?suggestion:'';
+    const finished=done.length?section('Выполнено · '+done.length,p.id+'-done',done.map(taskCard)):null;
+    const action=actionFold('Задачи · '+tasks.length,p.id+'-tasks',[
+      ...(tasks.length?tasks.map(taskCard):[text('Открытых задач нет.')]),
+      pendingSuggestion&&text('Следующее действие · '+pendingSuggestion),finished
+    ],'+ Добавить',()=>editTask(p.id,null,pendingSuggestion),'Добавить задачу');
+    if(taskId&&[...tasks,...done].some(task=>task.id===taskId)){
+      action.fold.open=true;
+      if(finished&&done.some(task=>task.id===taskId))finished.open=true;
+    }
+    page.append(action.element);
 
     const questions=(p.openQuestions||[]).map(question=>text('• '+question));
     for(const candidate of p.contactCandidates||[])questions.push(append(el('div',null,'panel stack'),

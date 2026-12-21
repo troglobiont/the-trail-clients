@@ -1,4 +1,5 @@
 import {id,localDate,validDate} from './model-utils.js';
+import {emptyPartnerAccess,partnerAudienceGroups,validPartnerAccess} from './partner-access.js';
 
 export const PARTNER_STATUSES={draft:'Знакомство',terms_agreed:'Условия согласованы',owner_confirmed:'Подтверждено Сергеем',
   partner_confirmed_terms_unknown:'Условия уточняются',active:'Сотрудничаем',paused:'На паузе'};
@@ -21,7 +22,7 @@ export function validatePartners(state) {
     if(!key(k)||p?.id!==k||!short(p.name,180)||!p.name.trim()||!short(p.category,100)
         ||!Object.hasOwn(PARTNER_STATUSES,p.relationshipStatus)||!Array.isArray(p.benefits)||p.benefits.length>50
         ||!Array.isArray(p.contacts)||p.contacts.length>30||!Array.isArray(p.sources)||p.sources.length>100
-        ||p.notes!==undefined&&!short(p.notes,4000)) throw Error('Некорректная карточка партнёра');
+        ||p.notes!==undefined&&!short(p.notes,4000)||p.access!==undefined&&!validPartnerAccess(p.access)) throw Error('Некорректная карточка партнёра');
     for(const term of p.benefits) if(!key(term.id)||!short(term.description||term.service||'',1000)
         ||term.discountPercent!=null&&(!Number.isFinite(term.discountPercent)||term.discountPercent<0||term.discountPercent>100)
         ||term.price!=null&&(!Number.isFinite(term.price)||term.price<0||term.price>1e9)
@@ -39,10 +40,23 @@ export function savePartner(state,values) {
   const partner={...old,...values,id:old?.id||id('partner'),name:String(values.name??old?.name??'').trim(),
     category:values.category??old?.category??'Другое',relationshipStatus:values.relationshipStatus??old?.relationshipStatus??'draft',
     contacts:values.contacts??old?.contacts??[],benefits:values.benefits??old?.benefits??[],sources:values.sources??old?.sources??[],
+    access:values.access??old?.access??emptyPartnerAccess(),
     createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};
   validatePartners({partners:{...state.partners,[partner.id]:partner},partnerTasks:state.partnerTasks});
   (state.partners??={})[partner.id]=partner;
   return partner;
+}
+
+export function savePartnerAccess(state,partnerId,access,expected){
+  const partner=state.partners?.[partnerId];
+  if(!partner)throw Error('Партнёр не найден');
+  const signature=value=>JSON.stringify(['groupIds','clientIds','excludedClientIds'].map(key=>[...(value?.[key]??[])].sort()));
+  if(signature(partner.access)!==signature(expected))throw Error('Доступы изменились. Открой карточку заново');
+  if(!validPartnerAccess(access))throw Error('Проверь доступы партнёра');
+  const groups=new Set(partnerAudienceGroups(state).map(group=>group.id));
+  if(access.groupIds.some(id=>!groups.has(id)))throw Error('Одна из групп больше не существует');
+  if([...access.clientIds,...access.excludedClientIds].some(id=>state.clients[id]?.role!=='Клиент'||state.clients[id]?.mergedInto))throw Error('Одна из карточек спортсменов изменилась');
+  return savePartner(state,{id:partnerId,access:{groupIds:[...access.groupIds],clientIds:[...access.clientIds],excludedClientIds:[...access.excludedClientIds]}});
 }
 
 export function savePartnerTask(state,partnerId,values) {

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyState,validateState,exportState,parseImport,mergeState} from '../src/core.js';
-import {savePartner,savePartnerTask,completePartnerTask,partnerTasks,savePartnerTerm,termConfirmation,partnerURL} from '../src/partners.js';
+import {createClient,emptyState,validateState,exportState,parseImport,mergeState} from '../src/core.js';
+import {savePartner,savePartnerTask,completePartnerTask,partnerTasks,savePartnerTerm,termConfirmation,partnerURL,savePartnerAccess} from '../src/partners.js';
+import {athleteCanSeePartner,athleteVisiblePartners,emptyPartnerAccess,partnerAccessClients} from '../src/partner-access.js';
+import {saveService} from '../src/accounting.js';
+import {saveBroadcastGroup} from '../src/telegram-groups.js';
 import {beginCloudSync,cloudData,prepareCloudWrite,receiveCloudData} from '../src/cloud-state.js';
 
 const owner='10000000-0000-4000-8000-000000000001';
@@ -69,4 +72,36 @@ test('backup restores partner data and tasks and importing an old backup preserv
   assert.equal(partnerURL('javascript:alert(1)'),null);
   assert.equal(partnerURL('https://password@example.test'),null);
   assert.equal(partnerURL('https://example.test'),'https://example.test/');
+});
+
+
+test('partner visibility defaults to private and is granted independently by tariff, custom group or client; exclusions and pauses revoke access',()=>{
+  const state=emptyState(),local=createClient(state,{name:'Группа'}),online=createClient(state,{name:'Онлайн'}),other=createClient(state,{name:'Другой'});
+  const day='2026-12-21',base={startsOn:'2026-11-01',endsOn:null,currency:'RSD',rate:800000,day:1,reminder:true,place:null};
+  saveService(state,{...base,clientId:local.id,kind:'belgrade',block:'belgrade'});
+  saveService(state,{...base,clientId:online.id,kind:'online',block:'online'});
+  const a=partner(state),b=savePartner(state,{name:'Второй партнёр'});
+  assert.deepEqual(athleteVisiblePartners(state,local,day),[]);
+  const access={groupIds:['tariff-belgrade-group'],clientIds:[online.id],excludedClientIds:[]};
+  savePartnerAccess(state,a.id,access,emptyPartnerAccess());
+  assert(athleteCanSeePartner(state,state.partners[a.id],local,day));
+  assert(athleteCanSeePartner(state,state.partners[a.id],online,day));
+  assert(!athleteCanSeePartner(state,state.partners[b.id],local,day));
+  assert(!athleteCanSeePartner(state,state.partners[a.id],other,day));
+  savePartnerAccess(state,a.id,{...access,excludedClientIds:[local.id]},access);
+  assert(!athleteCanSeePartner(state,state.partners[a.id],local,day));
+  online.status='На паузе';assert(!athleteCanSeePartner(state,state.partners[a.id],online,day));
+  online.status='Активный';assert(athleteCanSeePartner(state,state.partners[a.id],online,day));
+  const group=saveBroadcastGroup(state,null,{title:'Тестовая группа',clientIds:[other.id]});
+  savePartnerAccess(state,b.id,{...emptyPartnerAccess(),groupIds:['audience-'+group.id]},emptyPartnerAccess());
+  assert(athleteCanSeePartner(state,state.partners[b.id],other,day));
+  saveBroadcastGroup(state,group,{title:'Тестовая группа',clientIds:[online.id]});
+  assert(!athleteCanSeePartner(state,state.partners[b.id],other,day));
+  assert(athleteCanSeePartner(state,state.partners[b.id],online,day));
+  assert.equal(partnerAccessClients(state,state.partners[a.id].access,day).length,1);
+  assert.throws(()=>savePartnerAccess(state,a.id,emptyPartnerAccess(),access),/Доступы изменились/u);
+  const restored=parseImport(exportState(state));
+  assert.deepEqual(restored.partners[a.id].access,state.partners[a.id].access);
+  assert.deepEqual(athleteVisiblePartners(restored,restored.clients[online.id],day).map(p=>p.id),athleteVisiblePartners(state,online,day).map(p=>p.id));
+  validateState(restored);
 });
