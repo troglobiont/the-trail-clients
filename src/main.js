@@ -1,3 +1,4 @@
+import {knowledgePage,KNOWLEDGE_ROUTE} from './knowledge-ui.js';
 import * as C from './core.js';
 import { assistantKind, mentionsCompletedSession, suggestAssistantClients } from './assistant.js';
 import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentStatuses, clientServices, isAccountEvent, matchingTariffClients, money as accountingMoney, serviceBalance, tariffLabel } from './accounting.js';
@@ -284,9 +285,9 @@ function renderRoleSwitch(){
   }
   menu.replaceChildren(...[text('Просмотр ролей'),...choices,person].filter(Boolean));
   const nav=document.querySelector('.app-nav');
-  if(isAthlete(ui.role)!==isAthlete(nav.dataset.role)){
+  if(nav.dataset.role!==ui.role){
     const order=isAthlete(ui.role)?['#todo','#club','#calendar','#account','#profile','#clients','#coach','#tg','#admin','#races']:
-      ['#todo','#clients','#calendar','#coach','#account','#races','#tg','#admin','#profile','#club'];
+      ['#todo','#clients','#calendar','#club','#coach','#account','#races','#tg','#admin','#profile'];
     for(const hash of order)nav.append(nav.querySelector('a[href="'+hash+'"]'));
   }
   nav.dataset.role=ui.role;
@@ -294,8 +295,8 @@ function renderRoleSwitch(){
     link.hidden=(
       link.hash==='#clients'&&isAthlete(ui.role)||link.hash==='#profile'&&!isAthlete(ui.role)||
       link.hash==='#account'&&!hasFinance(ui.role)&&!isAthlete(ui.role)||link.hash==='#calendar'&&!['coach','athlete'].includes(ui.role)||
-      link.hash==='#coach'||link.hash==='#admin'&&isAthlete(ui.role)||link.hash==='#club'&&!isAthlete(ui.role)||
-      link.hash==='#races'&&ui.role!=='coach'||link.hash==='#tg'&&ui.role!=='superadmin'
+      link.hash==='#coach'||link.hash==='#admin'&&isAthlete(ui.role)||link.hash==='#club'&&!isAthlete(ui.role)&&ui.role!=='coach'||
+      link.hash==='#races'||link.hash==='#tg'&&ui.role!=='superadmin'
     );
     if(link.hash==='#todo')link.textContent=isAthlete(ui.role)?'Сегодня':'ToDo';
     if(link.hash==='#account')link.textContent=isAthlete(ui.role)?'Оплаты':'Учёт';
@@ -1560,7 +1561,14 @@ function athleteClubPage(client){
   return append(el('div',null,'stack-lg'),el('h1','Клуб'),
     athleteLink('Старты','Календарь стартов и участие','#races'),
     athleteLink('Тренер','Задать вопрос, переписка и ответы','#coach'),
+    athleteLink('База знаний','Тренировки и тестирование',KNOWLEDGE_ROUTE),
     athletePartnerAccess(state(),client)&&athleteLink('Партнёры','Предложения для участников THE.TRAIL','#partners'));
+}
+function coachClubPage(){
+  return append(el('div',null,'stack-lg'),el('h1','Клуб'),
+    athleteLink('Старты','Календарь стартов и участие','#races'),
+    athleteLink('Клиенты','Карточки доступных спортсменов','#clients'),
+    athleteLink('База знаний','Тренировки и тестирование',KNOWLEDGE_ROUTE));
 }
 function subpageHeading(title,parentRoute,parentLabel,action=null){
   const back=button('‹',()=>navigate(parentRoute),'subpage-back');
@@ -2383,6 +2391,7 @@ function render(){
   const birthdayRoute=route=>['#todo/birthdays','#clients/birthdays'].includes(route);
   const sectionTab=route=>birthdayRoute(route)||route.startsWith('#todo/')||route==='#assistant'?'#todo':route==='#partners'||route.startsWith('#partners/')||route.startsWith('#admin/')?'#admin':route.startsWith('#clients/')?'#clients':route;
   let activeTab=sectionTab(hash.startsWith('#client/')?ui.returnTo:hash);
+  if(hash.startsWith('#club/')||ui.role==='coach'&&hash==='#races')activeTab='#club';
   if(athlete){
     if(hash.startsWith('#calendar/'))activeTab='#calendar';
     else if(['#progress','#profile/details','#settings'].includes(hash))activeTab='#profile';
@@ -2396,7 +2405,10 @@ function render(){
     text('Тренировочный план, прогресс и партнёрские преимущества станут доступны после возобновления.'),
     button('← К профилю',()=>navigate('#profile'),'back subtle'));
   if(athlete&&hash==='#todo')root.append(person?athleteToday(person):chooseAthlete());
-  else if(hash==='#club')root.append(person?athleteClubPage(person):chooseAthlete());
+  else if(hash==='#club')root.append(ui.role==='coach'?coachClubPage():person?athleteClubPage(person):chooseAthlete());
+  else if(hash===KNOWLEDGE_ROUTE||hash.startsWith(KNOWLEDGE_ROUTE+'/'))root.append(knowledgePage({route:hash,
+    coach:ui.role==='coach',readCoach:cloud?(section,id)=>cloud.knowledgeCoach(section,id):null,
+    el,append,text,button,navigate,heading:subpageHeading,shortcut:athleteLink}));
   else if(hash==='#coach')root.append(person?athleteCoachPage(person):chooseAthlete());
   else if(hash==='#progress')root.append(pausedBenefits?pausedPage():person?athleteProgress(person):chooseAthlete());
   else if(hash==='#profile')root.append(person?athleteProfile(person):chooseAthlete());
@@ -2477,7 +2489,7 @@ function render(){
     :chooseAthlete()):accountingUI.page());
   else if(hash==='#races'){
     const races=detailsUI.races({participantId:athlete?person?.id||null:undefined,visibleClient:clientVisible});
-    root.append(athlete?append(el('div',null,'stack-lg'),button('← К клубу',()=>navigate('#club'),'back subtle'),races):races);
+    root.append(athlete||ui.role==='coach'?append(el('div',null,'stack-lg'),button('← К клубу',()=>navigate('#club'),'back subtle'),races):races);
   }
   else if(hash==='#admin/races')root.append(detailsUI.races({heading:action=>subpageHeading('Старты','#admin','К админу',action)}));
   else if(hash==='#tg')root.append(telegramUI.page());
