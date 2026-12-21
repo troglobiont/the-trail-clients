@@ -86,7 +86,7 @@ begin
   select data #>> array['clients', p_client_id, 'athlete', 'trainingPeaksId']
     into athlete from trail_private.sync_state
     where owner = uid and data #>> array['clients', p_client_id, 'role'] = 'Клиент'
-      and coalesce(data #>> array['clients', p_client_id, 'mergedInto'], '') = '';
+      and coalesce(data #>> array['clients', p_client_id, 'mergedInto'], '') = '' for update;
   update trail_private.training_week_publications set published = trail_private.training_week_visible(prepared), published_at = prepared_at
     where owner = uid and client_id = p_client_id and week_start = p_week_start
       and prepared_at = p_checked_at and prepared ->> 'athleteId' = athlete

@@ -56,7 +56,7 @@ begin
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(uid::text,2719));
-  select data->'clients' into roster from trail_private.sync_state where owner=uid for share;
+  select data->'clients' into roster from trail_private.sync_state where owner=uid for update;
   for source in select value from jsonb_array_elements(p_weeks)
   loop
     begin

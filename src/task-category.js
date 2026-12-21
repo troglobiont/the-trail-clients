@@ -2,6 +2,7 @@ import {id} from './model-utils.js';
 
 export const TASK_CATEGORY_EVENT = 'task-category';
 export const TASK_CATEGORIES = {
+  'athlete-wellbeing': 'Самочувствие спортсменов',
   'athlete-question': 'Вопросы спортсменов',
   coaching: 'Тренерские задачи',
   schedule: 'График и ограничения',
@@ -47,6 +48,7 @@ export function validateTaskCategories(state) {
 }
 
 export function taskCategory(task, categories = TASK_CATEGORIES) {
+  if (task.kind === 'athlete-wellbeing') return 'athlete-wellbeing';
   if (task.kind === 'athlete-question') return 'athlete-question';
   if (Object.hasOwn(categories, task.category)) return task.category;
   const title = (task.title || '').toLowerCase();

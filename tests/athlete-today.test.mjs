@@ -58,3 +58,35 @@ test('next race also includes a committed upcoming club start, ignores unselecte
   }
   assert.deepEqual(nextAthleteRace(state,athlete.id,today,[]),{day:'2027-01-10',title:'future',route:'#races',days:19});
 });
+
+test('poor wellbeing is a single urgent task for the assigned coach, with correction and renewed alert',async()=>{
+  const state=emptyState(),athlete=createClient(state,{name:'Спортсмен'});
+  const coach=createClient(state,{name:'Тренер',role:'Тренер'});
+  athlete.coachId=coach.id;
+  const {previewTaskVisible,OWNER_COACH}=await import('../src/role-preview.js');
+  const {completeTask}=await import('../src/core.js');
+  const {taskCategory}=await import('../src/task-category.js');
+  const id=await athleteWellbeingId(athlete.id,today);
+  saveAthleteWellbeing(state,athlete.id,today,'poor',id,today);
+  const task=state.tasks['task-'+id];
+  assert.equal(task.coachId,coach.id);
+  assert.equal(taskCategory(task),'athlete-wellbeing');
+  assert.equal(task.sourceRecordId,id);
+  assert.equal(task.due,today);
+  assert(previewTaskVisible(task,{role:'coach',coachId:coach.id}));
+  assert(!previewTaskVisible(task,{role:'coach',coachId:OWNER_COACH}));
+  assert(!previewTaskVisible(task,{role:'accountant'}));
+  assert(!previewTaskVisible(task,{role:'athlete',athleteId:athlete.id}));
+  assert(previewTaskVisible(task,{role:'superadmin'}));
+  completeTask(state,task.id);
+  saveAthleteWellbeing(state,athlete.id,today,'poor',id,today);
+  assert.equal(task.phase,'done');
+  saveAthleteWellbeing(state,athlete.id,today,'good',id,today);
+  saveAthleteWellbeing(state,athlete.id,today,'poor',id,today);
+  assert.equal(task.phase,'todo');
+  saveAthleteWellbeing(state,athlete.id,today,'normal',id,today);
+  assert.equal(task.phase,'done');
+  assert.equal(Object.keys(state.tasks).length,1);
+  assert.equal(cloudData(state).tasks[task.id].phase,'done');
+  validateState(state);
+});
