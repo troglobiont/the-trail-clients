@@ -1522,7 +1522,7 @@ function athleteToday(client){
   async function showWorkouts(){
     const week=await trainingCalendarUI.readAthleteWeek(client,start);
     if(!page.isConnected)return;
-    const clubToday=week.sessions.filter(item=>item.day===today&&availableGroupMeeting(item));
+    const clubToday=week.groupMeetings.filter(item=>item.day===today&&!item.cancelled);
     const entries=week.sessions.filter(item=>item.kind!=='weekly-report'&&!availableGroupMeeting(item));
     const planned=entries.filter(item=>item.day===today);
     const next=entries.find(item=>item.day>today);
@@ -1530,7 +1530,7 @@ function athleteToday(client){
     workouts.replaceChildren(...(planned.length?planned.map(workoutCard):
       [text(stale?'Расписание за сегодня могло не обновиться.':'На сегодня нет личных заданий и назначенных встреч.'),
        next&&el('h2','Ближайшая тренировка'),next&&workoutCard(next)].filter(Boolean)),
-      ...[clubToday.length&&athleteLink('Групповые встречи · '+clubToday.length,'Расписание клуба','#calendar/'+today),stale&&planned.length&&text('Часть расписания может быть устаревшей.'),
+      ...[clubToday.length&&athleteLink('Групповые встречи · '+clubToday.length,null,'#calendar/group/'+today),stale&&planned.length&&text('Часть расписания может быть устаревшей.'),
         athleteLink('Календарь',null,'#calendar')].filter(Boolean));
   }
   if(paused)status.textContent='Тренировочный план и прогресс на паузе.';
@@ -2435,8 +2435,9 @@ function render(){
   else if(hash==='#clients'||hash.startsWith('#clients/')){
     const view=hash.split('/')[1];root.append(renderCatalog(Object.hasOwn(catalogViews,view)&&(view!=='candidates'||ui.role==='superadmin')?view:'active'));renderCatalogResults();
   }else if(hash==='#calendar'||athlete&&hash.startsWith('#calendar/')){
-    const day=hash.slice('#calendar/'.length);
-    if(athlete)root.append(pausedBenefits?pausedPage():person?trainingCalendarUI.page(person,{calendar:true,selectedDay:C.validDate(day)?day:undefined}):chooseAthlete());
+    const group=hash.startsWith('#calendar/group/');
+    const day=hash.slice((group?'#calendar/group/':'#calendar/').length);
+    if(athlete)root.append(pausedBenefits?pausedPage():person?trainingCalendarUI.page(person,{calendar:true,selectedTab:group?'group':'plan',selectedDay:C.validDate(day)?day:undefined}):chooseAthlete());
     else root.append(canReadGroupWeek()?trainingWeekUI.page(TRAINING_WEEK_ROUTE,{canImport:false,calendar:true}):
       append(el('div',null,'stack'),el('h1','Календарь'),text('У этого тренера пока нет загруженной недели группы.')));
   }
