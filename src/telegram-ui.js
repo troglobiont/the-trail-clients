@@ -153,7 +153,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const person=state().clients[personId];
     if(!telegramDialogPerson(person)||!telegramPeer(person.telegram?.peerId))throw Error('Сначала привяжи переписку');
     mode='dialogs';selectedId=personId;dialogListDraw=null;
-    if(location.hash==='#tg')render();else navigate('#tg');
+    if(location.hash==='#tg'){render();window.scrollTo(0,0);}else navigate('#tg');
   }
 
   function refreshChatButton(){
@@ -189,10 +189,11 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     const area=el('div',null,'stack');
     if(selected?.telegram?.peerId){
       dialogListDraw=null;
-      return append(area,button('← К чатам',async()=>{await direct.leave();selectedId='';render();void direct.refreshSummaries({force:true});},'back subtle'),append(el('div',null,'tg-chat-heading'),el('h2',selected.name),direct.enabled()&&direct.connected()&&refreshChatButton()),
-        direct.enabled()?direct.chatPanel(selected,openSettings):clientPanel(selected),
-        direct.enabled()&&section('Действия Telegram','tg-direct-actions-'+selected.id,[clientPanel(selected)]),
-        button(isTeamMember(selected)?'Карточка сотрудника':'Карточка клиента',()=>isTeamMember(selected)?openTeam(selected.id):openClient(selected.id,'telegram'),'subtle'));
+      const back=button('←',async()=>{await direct.leave();selectedId='';render();window.scrollTo(0,0);void direct.refreshSummaries({force:true});},'subtle tg-chat-back');
+      back.setAttribute('aria-label','К чатам');
+      if(direct.enabled())area.classList.add('tg-active-chat');
+      return append(area,append(el('div',null,'tg-chat-heading'),back,el('h2',selected.name),direct.enabled()&&direct.connected()&&refreshChatButton()),
+        direct.enabled()?direct.chatPanel(selected,openSettings):append(el('div',null,'stack'),text('Переписка доступна в установленном Android-приложении.'),button('Действия Telegram',openSettings,'subtle')));
     }
     dialogListDraw=()=>{if(list.isConnected)draw();};
     search.addEventListener('input',()=>{query=search.value;limit=20;draw();});draw();
@@ -422,14 +423,17 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
 
   async function setMode(key){
     if(mode==='dialogs'&&key!=='dialogs'){dialogListDraw=null;await direct.leave();}
-    mode=key;render();
+    mode=key;render();window.scrollTo(0,0);
     if(direct.enabled())void direct.refreshStatus().then(()=>direct.refreshSummaries({force:true}));
   }
   function openSettings(){return setMode('settings');}
   function settings(){
     const connection=section('Подключение','tg-settings-connection',[direct.connectionPanel()||text('Прямое подключение доступно в Android-приложении.')]);
     if(!direct.connected())connection.open=true;
-    return append(el('div',null,'stack'),connection,section('История рассылок','tg-settings-history',[history()]));
+    const selected=state().clients[selectedId];
+    const actions=selected?.telegram?.peerId&&section('Действия Telegram · '+selected.name,'tg-direct-actions-'+selected.id,[clientPanel(selected),
+      button(isTeamMember(selected)?'Карточка сотрудника':'Карточка клиента',()=>isTeamMember(selected)?openTeam(selected.id):openClient(selected.id,'telegram'),'subtle')]);
+    return append(el('div',null,'stack'),connection,actions,section('История рассылок','tg-settings-history',[history()]));
   }
   function page(){
     const navigation=el('div',null,'tg-tabs');
@@ -441,8 +445,9 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       tab.setAttribute('aria-pressed',String(mode===key));navigation.append(tab);
     }
     if(direct.enabled())queueMicrotask(()=>void direct.refreshStatus());
-    return append(el('div',null,'stack tg-page'),append(el('div',null,'page-title'),el('h1','TG')),navigation,
-      mode==='broadcast'?broadcast():mode==='settings'?settings():dialogs());
+    const content=mode==='broadcast'?broadcast():mode==='settings'?settings():dialogs();
+    const chat=content.classList.contains('tg-active-chat');
+    return append(el('div',null,'stack tg-page'+(chat?' tg-page-chat':'')),!chat&&append(el('div',null,'page-title'),el('h1','TG')),navigation,content);
   }
   return {page,addressing,resetChats,openChat};
 }
