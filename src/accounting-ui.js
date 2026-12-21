@@ -2131,11 +2131,15 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       advance.scopes[scope]?[label+' · '+totals(advance.scopes[scope])]:[]);
     const advanceLine=advance.receipts.size>0&&line('Баланс аванса',advanceScopes.join(' / '),
       Object.keys(advance.totals).length?totals(advance.totals):'Исчерпан');
-    if(readOnly)return append(el('div',null,'stack-lg account-page'),el('h1','Учёт'),
+    if(readOnly){
+      const debt=A.outstandingClientDebts(state(),date).people.find(person=>person.client.id===client.id);
+      return append(el('div',null,'stack-lg account-page'),el('h1','Оплаты'),
+      debt&&append(el('section',null,'panel stack'),el('h2','Накопленный долг'),el('strong',totals(debt.totals),'account-value')),
       append(el('section',null,'stack account-section'),el('h2','Оплаты и занятия'),advanceLine,...active.map(currentStatus),
         ...unpaidVisits.map(({service,debt})=>line(serviceCaption(service),'К оплате',A.money(debt,service.currency))),
         !active.length&&!unpaidVisits.length&&text('Нет действующих услуг')),
       group('История оплат и занятий',clientHistory(history,client.id,historyByTariff,{readOnly:true})));
+    }
     const payments = quickOptions(client.id,active,statuses);
     const previous = services.filter(s => !s.oneOff && s.startsOn <= date && !active.includes(s))
       .sort((a,b) => b.startsOn.localeCompare(a.startsOn));

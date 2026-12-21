@@ -1,6 +1,8 @@
 import * as C from './core.js';
 import {inlineSelect} from './inline-select.js';
 import {bodyMass} from './body-mass.js';
+import {TEST_RESULT_LABELS,thresholdTestRecords,currentTestThreshold,validTestResult} from './test-results.js';
+import {WELLBEING_OPTIONS} from './athlete-today.js';
 import {SPORT_SERVICES,SPORT_PROFILE_TYPES,removeSportProfile,saveSportProfile,sportProfileUrl} from './sport-profiles.js';
 import { GOAL_TYPES, RACE_STAGES, REQUIRED_PROFILE_FIELDS, goalType, instagramProfileLink, normalizeClientCity, profileTelegramUsername, raceById, raceCatalog, raceCategory, raceParticipants, telegramLink, telegramPeer } from './client-details.js';
 
@@ -166,29 +168,32 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     if(data.birthday)items.push(append(el('div',null,'detail-line'),text('День рождения'),el('div',formatDate('2000-'+data.birthday.slice(-5))+(!coach&&data.birthday.length===10?' '+data.birthday.slice(0,4):''))));
     return [...(items.length||links.length?items:[text('Контактные данные пока не внесены')]),contactLinks(c,links),!coach&&button('Изменить данные',()=>editProfile(c),'subtle')].filter(Boolean);
   }
-  function editTraining(c) {
-    modal('Тренировочные данные',form=>{
+  function editTraining(c,{bodyOnly=false}={}) {
+    modal(bodyOnly?'Антропометрия':'Тренировочные данные',form=>{
       const data=c.training||{}, values={};
-      for(const [key,label,min,max,step] of trainingFields.filter(([key])=>!c.athlete||['height','weight'].includes(key))){
+      for(const [key,label,min,max,step] of trainingFields.filter(([key])=>bodyOnly?['height','weight'].includes(key):!c.athlete&&!['height','weight'].includes(key))){
         const control=input('number',data[key]??'');control.min=min;control.max=max;control.step=step;
         form.append(field(label,control));values[key]=control;
       }
       const date=input('date',data.date||''),status=select(trainingStatuses,data.status||''),source=input('text',data.source||'','Например, тест 30 минут');source.maxLength=180;
-      if(!c.athlete)append(form,field('Дата измерения',date),field('Статус LTHR',status),field('Источник',source));
+      if(!bodyOnly&&!c.athlete)append(form,field('Дата измерения',date),field('Статус LTHR',status),field('Источник',source));
       return ()=>commit(s=>C.saveTraining(s,c.id,{...Object.fromEntries(Object.entries(values).map(([k,v])=>[k,v.value])),
-        ...(!c.athlete&&{date:date.value,status:status.value,source:source.value})}));
+        ...(!bodyOnly&&!c.athlete&&{date:date.value,status:status.value,source:source.value})}));
     });
   }
-  function training(c,{showZones=true}={}) {
-    const out=[],data=c.training||{};
+  function bodyMeasurements(c) {
+    const data=c.training||{};
     const bmi=bodyMass(c,C.localDate());
     const body=[...trainingFields.filter(([key])=>['height','weight'].includes(key)).map(([key,label])=>
       append(el('div',null,'detail-line'),text(label),el('strong',data[key]!=null?String(data[key]):'Не указан'))),
       append(el('div',null,'detail-line'),text('ИМТ'),el('strong',bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1})+' кг/м²':'—')),
       bmi&&text(bmi.label,'bmi-status '+bmi.tone),
       text(bmi?.adult?'Обычный диапазон для взрослых: 18,5–24,9. ИМТ не учитывает соотношение мышц и жира.':'ИМТ рассчитывается по росту и весу.'),
-      button('Изменить рост и вес',()=>editTraining(c),'subtle')];
-    out.push(section('ИМТ',c.id+'-bmi',body));
+      button('Изменить рост и вес',()=>editTraining(c,{bodyOnly:true}),'subtle')];
+    return section('Антропометрия'+(bmi?' · ИМТ '+bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1}):''),c.id+'-bmi',body);
+  }
+  function training(c,{showZones=true}={}) {
+    const out=[],data=c.training||{};
     if(c.athlete){
       return out;
     }
@@ -235,6 +240,36 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       };
     });
   }
+  function testCard(c,entry,{readOnly=false,showSource=false,inJournal=false}={}) {
+    const result=entry.testResult,threshold=currentTestThreshold(c);
+    const number=value=>value.toLocaleString('ru-RU',{maximumFractionDigits:1});
+    const value=result.value==null?TEST_RESULT_LABELS[result.status]:number(result.value)+(result.upper!=null?'–'+number(result.upper):'')+' уд/мин';
+    const fieldLine=(label,content)=>append(el('div',null,'detail-line'),text(label),el('strong',content));
+    const detail=section('Подробности',entry.id+(inJournal?'-journal-test-details':'-test-details'),[
+      text('Целевой протокол · 30 минут'),result.duration&&text('Фактическая работа · '+result.duration),result.comment&&text(result.comment),
+      text('Источник · TrainingPeaks и разбор тренера'),
+      threshold?.day&&text('Дата рабочего порога · '+formatDate(threshold.day)),
+      !readOnly&&showSource&&append(el('div',null,'stack'),text('Исходная запись тренера'),text(entry.text,'feature-copy'))
+    ]);
+    return append(el('article',null,'panel stack test-result-card'),
+      append(el('div',null,'stack'),el('h3','Пороговый тест 30 мин'),text(formatDate(entry.day)+' '+entry.day.slice(0,4))),
+      fieldLine('Цель теста','Определить беговой LT2'),
+      fieldLine('Результат',value),result.value!=null&&text(TEST_RESULT_LABELS[result.status]),
+      fieldLine('Текущий рабочий LT2',threshold?number(threshold.value)+' уд/мин':'Не определён'),detail);
+  }
+  function tests(c,{readOnly=false,otherTests=[]}={}) {
+    const records=thresholdTestRecords(state(),c.id);
+    if(!records.length&&!otherTests.length)return null;
+    return section('Тесты и результаты · '+(records.length+otherTests.length),c.id+'-test-results',[
+      ...records.map(entry=>testCard(c,entry,{readOnly,showSource:!readOnly})),...otherTests
+    ]);
+  }
+  function wellbeingHistory(c){
+    const entries=Object.values(state().records).filter(r=>r.clientId===c.id&&r.kind==='journal'&&Object.hasOwn(WELLBEING_OPTIONS,r.athleteWellbeing))
+      .sort((a,b)=>b.day.localeCompare(a.day));
+    if(!entries.length)return null;
+    return section('История самочувствия',c.id+'-wellbeing-history',entries.map(entry=>append(el('div',null,'detail-line'),text(formatDate(entry.day)+' '+entry.day.slice(0,4)),el('strong',WELLBEING_OPTIONS[entry.athleteWellbeing].label))));
+  }
   function journal(c,{readOnly=false,allowTask=()=>true}={}) {
     const entries=Object.values(state().records).filter(r=>r.clientId===c.id&&r.kind==='journal')
       .sort((a,b)=>b.day.localeCompare(a.day)||b.createdAt.localeCompare(a.createdAt));
@@ -244,8 +279,8 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       const linked=tasks.filter(t=>t.sourceRecordId===entry.id).map(t=>t.phase==='done'
         ? text('Выполнено · '+t.title)
         : button(t.title,()=>focusCard('task',t.id),'subtle journal-task'));
-      return append(el('article',null,'journal-entry stack'),row(text(formatDate(entry.day)+' '+entry.day.slice(0,4)),status&&el('span',status,'chip')),
-        el('h3',entry.title),el('div',entry.text,'feature-copy'),
+      return append(el('article',null,'journal-entry stack'),validTestResult(entry.testResult)?testCard(c,entry,{readOnly,showSource:true,inJournal:true}):append(el('div',null,'stack'),row(text(formatDate(entry.day)+' '+entry.day.slice(0,4)),status&&el('span',status,'chip')),
+        el('h3',entry.title),el('div',entry.text,'feature-copy')),
         ...(entry.athleteRefs||[]).map(id=>button(state().clients[c.id].athlete.entries[id].title,()=>openAthleteEntry(c,id),'subtle athlete-journal-link')),
         linked.length&&append(el('div',null,'stack'),text('Задачи'),...linked),
         !readOnly&&row(button('Изменить',()=>editJournal(c,entry),'subtle'),button('+ Задача',()=>addJournalTask(c,entry),'subtle')));
@@ -546,5 +581,5 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       append(el('div',null,'race-list-tools'),view,history),list);
     setView();refresh();return page;
   }
-  return {profile,profileEditor,training,journal,telegramOptions,openTelegram,goals,races,reviewGoal:(c,proposal,onSave,onSaved)=>editGoal({...proposal,clientId:c.id,id:'new-'+c.id},onSave,onSaved)};
+  return {profile,profileEditor,training,bodyMeasurements,tests,wellbeingHistory,journal,telegramOptions,openTelegram,goals,races,reviewGoal:(c,proposal,onSave,onSaved)=>editGoal({...proposal,clientId:c.id,id:'new-'+c.id},onSave,onSaved)};
 }
