@@ -11,6 +11,19 @@ const ownerNames=new Set([ownerName,'Сергей Шелковой'].map(normali
 export const isOwnerPerson=client=>ownerNames.has(normalizeSearch(client?.name));
 export const hasFinance=role=>role==='superadmin'||role==='accountant';
 export const isAthlete=role=>role==='athlete';
+export const ADMIN_SECTIONS=[
+  {key:'races',title:'Старты',roles:['superadmin']},
+  {key:'my-account',title:'Мой учёт',roles:['coach']},
+  {key:'partners',title:'Партнёры',roles:['superadmin','coach','accountant']},
+  {key:'team',title:'Команда',roles:['superadmin','coach','accountant']},
+  {key:'tariffs',title:'Тарифы',roles:['superadmin','accountant']},
+  {key:'client-groups',title:'Группы клиентов',roles:['superadmin']},
+  {key:'training-venues',title:'Места тренировок',roles:['superadmin','coach']},
+  {key:'task-types',title:'Типы задач',roles:['superadmin']},
+  {key:'training-import',title:'Импорт тренировочных планов',roles:['superadmin']}
+];
+export const adminSections=role=>ADMIN_SECTIONS.filter(section=>section.roles.includes(role));
+
 export const athleteBenefitsPaused=client=>client?.role==='Клиент'&&client.status==='На паузе';
 const available=client=>client?.role==='Клиент'&&!client.mergedInto;
 
@@ -133,9 +146,10 @@ export function previewRoute(hash,{role,athleteId,partnerAccess=false}){
   if(hash==='#races'&&role==='superadmin')return '#admin/races';
   if(hash==='#admin/races'&&role!=='superadmin')return role==='accountant'?'#todo':'#races';
   if(role!=='superadmin'&&hash==='#assistant')return '#todo';
-  if(role!=='coach'&&hash==='#admin/my-account')return '#admin';
+  if(!isAthlete(role)&&hash==='#partners')return '#admin/partners';
   if(role!=='superadmin'&&hash.startsWith('#admin/team/'))return '#admin';
-  if(hash==='#admin/tariffs'&&!hasFinance(role))return '#admin';
+  const adminSection=hash.match(/^#admin\/([^/]+)$/u);
+  if(adminSection&&!adminSections(role).some(section=>section.key===adminSection[1]))return '#admin';
   if(hash==='#todo/reimbursements'&&!hasFinance(role))return '#todo';
   if(role==='accountant'&&hash==='#races')return '#todo';
   if(role==='coach'&&(hash==='#account'||hash==='#todo/payments'))return '#todo';

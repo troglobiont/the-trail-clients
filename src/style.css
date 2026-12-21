@@ -880,3 +880,9 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 .client-group-member+.client-group-member{border-top:1px solid var(--line)}
 .client-group-member-name{min-width:0;overflow-wrap:anywhere}
 .client-group-member-name strong{font-size:14px;font-weight:600}
+
+.subpage-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.subpage-title{display:flex;align-items:center;gap:4px;min-width:0;flex:1}
+.subpage-title h1{min-width:0;overflow-wrap:anywhere}
+.subpage-back{font-size:32px;line-height:1;min-width:40px;min-height:44px;padding:0 9px;flex:none;margin-inline-start:-9px;display:grid;place-items:center}
+.subpage-heading>.subtle{white-space:nowrap;flex:none}
