@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,shareTaskWithAthlete} from '../src/core.js';
-import {assignedCoach,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
-import {saveService} from '../src/accounting.js';
+import {assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
+import {saveService,stopService} from '../src/accounting.js';
 import {saveCoachClientAccess,saveTeamVisibility} from '../src/team.js';
 import {taskCategory} from '../src/task-category.js';
 
@@ -59,13 +59,18 @@ test('role routes do not open hidden pages or another athlete card',()=>{
   const personal={role:'athlete',athleteId:athlete.id};
   assert.equal(previewRoute('#client/'+owner.id+'/training',personal),'#profile');
   assert.equal(previewRoute('#client/'+athlete.id+'/load',personal),'#client/'+athlete.id+'/load');
-  assert.equal(previewRoute('#admin/team/somebody',personal),'#admin');
-  assert.equal(previewRoute('#partners/some-partner',personal),'#partners/some-partner');
-  assert.equal(previewRoute('#partners/some-partner/task/one',personal),'#admin');
+  assert.equal(previewRoute('#admin/team/somebody',personal),'#club');
+  assert.equal(previewRoute('#partners/some-partner',personal),'#club');
+  assert.equal(previewRoute('#partners/some-partner/task/one',{...personal,partnerAccess:true}),'#club');
   for(const role of ['coach','accountant'])assert.equal(previewRoute('#admin/team/somebody',{role}),'#admin');
   assert.equal(previewRoute('#admin/team/somebody',{role:'superadmin'}),'#admin/team/somebody');
   for(const role of ['superadmin','accountant'])assert.equal(previewRoute('#admin/tariffs',{role}),'#admin/tariffs');
-  for(const role of ['coach','athlete'])assert.equal(previewRoute('#admin/tariffs',{role}),'#admin');
+  assert.equal(previewRoute('#admin/tariffs',{role:'coach'}),'#admin');
+  assert.equal(previewRoute('#admin/tariffs',personal),'#club');
+  assert.equal(previewRoute('#admin',personal),'#club');
+  assert.equal(previewRoute('#club',personal),'#club');
+  assert.equal(previewRoute('#profile/details',personal),'#profile/details');
+  assert.equal(previewRoute('#partners/some-partner',{...personal,partnerAccess:true}),'#partners/some-partner');
   assert.equal(previewRoute('#settings',personal),'#settings');
   assert.equal(previewRoute('#settings',{role:'coach'}),'#settings');
   assert.equal(previewRoute('#settings',{role:'accountant'}),'#settings');
@@ -172,4 +177,28 @@ test('question recipients include the lead, available group coach and point assi
   assert.equal(state.records['unavailable-recipient'],undefined);
   saveTeamVisibility(state,additional.id,false);
   assert.deepEqual(recipients(),[OWNER_COACH,coach.id]);
+});
+
+
+test('club partner access comes from a current local service and denies direct URLs without access',()=>{
+  const {state,athlete}=fixture();
+  const online=createClient(state,{name:'Онлайн',format:'Дистанционно'});
+  const day='2026-12-21';
+  const group={kind:'belgrade',block:'belgrade',startsOn:'2026-11-12',endsOn:null,currency:'RSD',rate:800000,day:12,reminder:true,place:null};
+  const local=saveService(state,{...group,clientId:athlete.id});
+  saveService(state,{...group,kind:'coaching',block:'online',currency:'RUB',clientId:online.id});
+  assert(athletePartnerAccess(state,athlete,day));
+  assert(!athletePartnerAccess(state,online,day));
+  assert(!athletePartnerAccess(state,undefined,day));
+  assert(!athletePartnerAccess(state,athlete,'2026-11-11'));
+  assert.equal(previewRoute('#partners',{role:'athlete',athleteId:online.id,partnerAccess:false}),'#club');
+  assert.equal(previewRoute('#partners/p',{role:'athlete',athleteId:online.id,partnerAccess:false}),'#club');
+  assert.equal(previewRoute('#partners/p',{role:'athlete',athleteId:athlete.id,partnerAccess:true}),'#partners/p');
+  athlete.status='На паузе';
+  assert(!athletePartnerAccess(state,athlete,day));
+  athlete.status='Активный';
+  stopService(state,local.id,'pause',day,day);
+  assert(!athletePartnerAccess(state,athlete,day));
+  saveService(state,{...group,clientId:online.id});
+  assert(athletePartnerAccess(state,online,day));
 });

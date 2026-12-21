@@ -126,11 +126,11 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
       !tomorrow&&contents.unavailable&&entries.length>0&&text('Часть расписания может быть устаревшей.','warning-text small'));
   }
 
-  function page(client,{today=localDate(),paused=false,feedback=[],payments=[],coach,progress}={}){
+  function page(client,{today=localDate(),paused=false,feedback=[],payments=[]}={}){
     const tomorrow=addDays(today,1),start=athleteWeekStart(today),tomorrowWeek=athleteWeekStart(tomorrow);
     const raceBlock=el('div',null,'stack athlete-today-race'),workouts=el('div',null,'stack'),next=el('div',null,'stack'),notes=el('div',null,'stack');
-    const body=append(el('div',null,'stack-lg athlete-today'),append(el('header',null,'stack'),append(el('div',null,'row between'),el('h1','Сегодня'),coach),text(dayFormat.format(new Date(today+'T12:00:00Z')))),
-      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next,...payments,!paused&&progress);
+    const body=append(el('div',null,'stack-lg athlete-today'),append(el('header',null,'stack'),el('h1','Сегодня'),text(dayFormat.format(new Date(today+'T12:00:00Z')))),
+      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next,...payments);
     function showRace(sessions){
       const race=nextAthleteRace(state(),client.id,today,sessions);
       raceBlock.replaceChildren(...(race?[append(button('',()=>navigate(race.route),'panel athlete-today-race-card'),
