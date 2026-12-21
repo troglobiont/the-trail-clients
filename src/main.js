@@ -138,6 +138,8 @@ const trainingWeekUI=createTrainingWeekUI({state,el,append,text,button,row,secti
 const trainingVenuesUI=createTrainingVenuesUI({state,el,append,button,row,field,input,text,modal,commit,message,
   canManage:()=>ui.role==='superadmin'});
 const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,row,field,input,select,text,section,modal,commit,formatDate,navigate,openClient,message,venues:trainingVenuesUI,
+  canNotifyTelegram:()=>Boolean(window.TrailNative?.telegram?.sendConfirmed),telegramConnectionForSend,
+  sendCancellationOperation:(operation,{resumeOnly})=>sendTelegramOperation(operation,{direct:window.TrailNative?.telegram,service,resumeOnly}),
   readCalendar:async(from,to)=>{
     await cloudReady;
     if(!cloud)throw Error('Подключи облачную синхронизацию для расписания');
@@ -2211,8 +2213,13 @@ function telegramConnectionCheck(){
   const wrap=el('div',null,'stack'),result=text('');
   append(wrap,button('Проверить подключение Telegram',async()=>{
     result.textContent='Проверяю…';
-    try{const status=await service('/telegram/status',{});result.textContent=status.connected?'Подключён: '+status.account.displayName+(status.account.username?' · @'+status.account.username:''):'Личный аккаунт Telegram ещё не авторизован в сервисе';}
-    catch(error){result.textContent=error.message;throw error;}
+    try{
+      const status=await telegramConnectionForSend('tdlib');
+      const network={connectionStateReady:'Сеть подключена',connectionStateWaitingForNetwork:'Ожидание сети',
+        connectionStateConnecting:'Соединение устанавливается',connectionStateConnectingToProxy:'Подключение к прокси',
+        connectionStateUpdating:'Обновление данных'}[status.connection];
+      result.textContent=['Telegram напрямую: '+status.account.displayName+(status.account.username?' · @'+status.account.username:''),network].filter(Boolean).join(' · ');
+    }catch(error){result.textContent=error.message;}
   }),result);return wrap;
 }
 function importDatabase(ledgerOnly=false){const picker=input('file');picker.hidden=true;document.body.append(picker);picker.addEventListener('cancel',()=>picker.remove(),{once:true});picker.accept='.json,application/json';picker.addEventListener('change',()=>run(async()=>{const file=picker.files?.[0];picker.remove();if(!file)return;if(file.size>8*1024*1024)throw Error('Файл превышает 8 МБ');const raw=await file.text();const parsed=JSON.parse(raw);

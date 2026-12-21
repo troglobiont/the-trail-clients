@@ -5,6 +5,7 @@ import * as A from '../src/accounting.js';
 import {localDate} from '../src/model-utils.js';
 import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
+import {telegramConnectionForDelivery,sendTelegramOperation} from '../src/telegram-delivery.js';
 import {athletePlanSessions,combineAthleteWeek} from '../src/training-calendar-ui.js';
 import {personalCopyStatus} from '../src/personal-week-copy.js';
 import {calendarEvent} from '../server/calendar-edge.js';
@@ -153,26 +154,47 @@ test('cancellation includes the calendar roster and only an unambiguous personal
   assert.deepEqual(cancellationRecipients(state,personal,first.id).map(c=>c.id),[first.id]);
 });
 
-test('cancellation retries use the same key and never send to a changed or duplicated recipient',async()=>{
+test('cancellation notifications use TDLib without Mac and retry only existing uncertain sends',async()=>{
   const event={id:'group',kind:'group',start:'2026-11-28T18:00:00+01:00',location:'Парк'};
   const body=cancellationText(event,'28 нояб.','18:00–19:00','Из-за погоды');
   const binding={peerId:'123',accountPeerId:'456'};
   const clients={a:{id:'a',telegram:binding},b:{id:'b',telegram:binding},c:{id:'c',telegram:{...binding,peerId:'789'}}};
   const calls=[];
-  const send=(recipients)=>notifyCancellation({event,body,state:()=>({clients}),
-    recipients:recipients.map(client=>({client,binding})),service:async(path,payload)=>{
-      if(path==='/telegram/status')return {connected:true,account:{peerId:'456'}};
-      calls.push(payload);
-      return calls.length===1?{error:'timeout'}:{messageId:'10',sentAt:'2026-11-27T13:00:00Z'};
-    }});
-  const results=await send(Object.values(clients));
+  const direct={status:async()=>({state:'authorizationStateReady',connection:'connectionStateReady',account:{peerId:'456'}}),
+    sendConfirmed:async(...args)=>{
+      calls.push(args);
+      return calls.length===1?{delivery:'unknown',reason:'native-pending'}:{delivery:'sent',messageId:'10',sentAt:'2026-11-27T13:00:00Z'};
+    }};
+  const service=async()=>{assert.fail('Mac service must not be called');};
+  const send=(recipients)=>notifyCancellation({event,body,state:()=>({clients}),recipients,
+    connectionForSend:requiredTransport=>telegramConnectionForDelivery({direct,service,serviceAvailable:false,requiredTransport}),
+    sendOperation:(operation,{resumeOnly})=>sendTelegramOperation(operation,{direct,service,resumeOnly})});
+  const results=await send(Object.values(clients).map(client=>({client,binding})));
   assert.equal(calls.length,1);
   assert.match(results[0].error,/не подтвердил/u);
   assert.equal(results[1].error,results[0].error);
   assert.match(results[2].error,/изменилась/u);
-  assert.equal((await send([clients.a]))[0].error,null);
-  assert.deepEqual(calls[0],calls[1]);
-  assert.match(calls[0].text,/18:00–19:00 · Парк\nИз-за погоды/u);
+  assert.equal((await send(results.slice(0,2)))[0].error,null);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[0].slice(0,4),calls[1].slice(0,4));
+  assert.match(calls[0][3],/^message-[a-zA-Z0-9-]{1,80}$/);
+  assert.match(calls[0][2],/18:00–19:00 · Парк\nИз-за погоды/u);
+  assert.equal(calls[0][4],false);assert.equal(calls[1][4],true);
+});
+
+test('cancellation checks the Telegram session and bound account before sending',async()=>{
+  const event={id:'personal',kind:'personal',start:'2026-11-28T18:00:00+01:00'};
+  const binding={peerId:'123',accountPeerId:'456'};
+  const client={id:'a',telegram:binding};
+  const params={event,body:'Тренировка отменена',state:()=>({clients:{a:client}}),recipients:[{client,binding}],
+    sendOperation:async()=>assert.fail('Unverified recipient must not be sent a message')};
+  const offline=await notifyCancellation({...params,connectionForSend:async()=>{throw Error('Войди в Telegram через TG → Настройки');}});
+  assert.match(offline[0].error,/Войди в Telegram/u);
+  assert.equal(offline[0].attempt,undefined);
+  const differentAccount=await notifyCancellation({...params,connectionForSend:async()=>({connected:true,transport:'tdlib',account:{peerId:'999'}})});
+  assert.match(differentAccount[0].error,/аккаунту Telegram/u);
+  const legacy=await notifyCancellation({...params,connectionForSend:async()=>({connected:true,transport:'service',account:{peerId:'456'}})});
+  assert.match(legacy[0].error,/Подключи Telegram/u);
 });
 
 test('the athlete week requires an unambiguous client and a personal tariff at the venue on that date', () => {

@@ -197,14 +197,15 @@ export function calendarTodayEvents(state,events,day=localDate()){
 }
 
 export function createCalendarUI({state, service, readCalendar, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
-    navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues}) {
+    navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues, canNotifyTelegram, telegramConnectionForSend, sendCancellationOperation}) {
   const dataSource = createCalendarData({read:readCalendar,saved:()=>state().settings.calendarCache,save:saveCalendar});
   const selectedClients = new Map();
   const aligning = new Set();
   let archiveView,staffingWeek,lastRetroBooking,activeSchedule;
   const load = dataSource.load;
   const timeRange = event => clock.format(new Date(event.start)) + '–' + clock.format(new Date(event.end));
-  const cancelTraining=createScheduleCancellation({state,service,roleContext,el,append,text,button,field,input,modal,formatDate,timeRange,message,
+  const cancelTraining=createScheduleCancellation({state,canNotifyTelegram,connectionForSend:telegramConnectionForSend,sendOperation:sendCancellationOperation,
+    roleContext,el,append,text,button,field,input,modal,formatDate,timeRange,message,
     recipientsFor:event=>cancellationRecipients(state(),event,selectedClients.get(event.id))});
   async function athleteMeetings(clientId, weekStart) {
     const services=clientServices(state(),clientId);
