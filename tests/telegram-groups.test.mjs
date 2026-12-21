@@ -26,3 +26,16 @@ test('a synced group keeps ID-based addressing, exclusions and separate text for
   ]);
   assert.equal(broadcastPreview(state,group,new Set(), 'Привет!',{[special.id]:'Brate, kako si?'})[1].text,'Brate, kako si?');
 });
+
+
+test('default broadcast salutation requires body text and remains optional',()=>{
+  const state=emptyState();
+  const person=createClient(state,{name:'Тестовый клиент',telegram:{peerId:'10',accountPeerId:'1'},telegramAddressing:{shortName:'Саша'}});
+  const group=saveBroadcastGroup(state,null,{title:'Тест',clientIds:[person.id]});
+  assert.equal(broadcastPreview(state,group,new Set(),SHORT_NAME+', ')[0].problem,'Введи текст');
+  assert.equal(broadcastPreview(state,group,new Set(),SHORT_NAME)[0].problem,'Введи текст');
+  const withName=broadcastPreview(state,group,new Set(),SHORT_NAME+', привет!')[0];
+  assert.equal(withName.text,'Саша, привет!');assert.equal(withName.problem,null);
+  const withoutName=broadcastPreview(state,group,new Set(),'Привет!')[0];
+  assert.equal(withoutName.text,'Привет!');assert.equal(withoutName.problem,null);
+});
