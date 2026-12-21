@@ -19,7 +19,8 @@ import {birthdayGreeting,birthdayReminders,normalizeTelegramUsername,pingActivit
 import {cloudConfig} from './cloud-config.js';
 import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_ROUTE,CALENDAR_REVIEW_SECTION,CALENDAR_TODAY_ROUTE,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
-import {athleteWeekStart,availableGroupMeeting,createTrainingCalendarUI} from './training-calendar-ui.js';
+import {createTrainingCalendarUI} from './training-calendar-ui.js';
+import {athleteWellbeingId,createAthleteTodayUI,saveAthleteWellbeing} from './athlete-today.js';
 import {todoPeriodEntries} from './todo-period.js';
 import {taskCategory,taskCategories} from './task-category.js';
 import {createPartnersUI} from './partners-ui.js';
@@ -1507,45 +1508,25 @@ function athleteCoachPage(client){
       }))]:[]),contactCoach(client));
 }
 function athleteToday(client){
-  const today=C.localDate(),start=athleteWeekStart(today);
-  const paused=athleteBenefitsPaused(client);
-  const dayFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:C.TIMEZONE,weekday:'long',day:'numeric',month:'long'});
-  const workouts=el('section',null,'stack'),page=append(el('div',null,'stack-lg'),
-    append(el('header',null,'stack'),el('h1','Сегодня'),text(dayFormat.format(new Date(today+'T12:00:00Z')))),workouts);
-  const status=text('Загружаю календарь…');
-  workouts.append(status);
-  function workoutCard(item){
-    return append(button('',()=>navigate('#calendar/'+item.day),'panel athlete-today-workout'),
-      text([item.day!==today&&formatDate(item.day),item.subtitle].filter(Boolean).join(' · ')),
-      el('strong',item.title),text('Открыть в календаре'));
-  }
-  async function showWorkouts(){
-    const week=await trainingCalendarUI.readAthleteWeek(client,start);
-    if(!page.isConnected)return;
-    const clubToday=week.groupMeetings.filter(item=>item.day===today&&!item.cancelled);
-    const entries=week.sessions.filter(item=>item.kind!=='weekly-report'&&!availableGroupMeeting(item));
-    const planned=entries.filter(item=>item.day===today);
-    const next=entries.find(item=>item.day>today);
-    const stale=week.planUnavailable||week.meetingsUnavailable||week.savedMeetings;
-    workouts.replaceChildren(...(planned.length?planned.map(workoutCard):
-      [text(stale?'Расписание за сегодня могло не обновиться.':'На сегодня нет личных заданий и назначенных встреч.'),
-       next&&el('h2','Ближайшая тренировка'),next&&workoutCard(next)].filter(Boolean)),
-      ...[clubToday.length&&athleteLink('Групповые встречи · '+clubToday.length,null,'#calendar/group/'+today),stale&&planned.length&&text('Часть расписания может быть устаревшей.'),
-        athleteLink('Календарь',null,'#calendar')].filter(Boolean));
-  }
-  if(paused)status.textContent='Тренировочный план и прогресс на паузе.';
-  else void showWorkouts().catch(()=>{status.textContent='Не удалось загрузить календарь.';});
+  const today=C.localDate(),paused=athleteBenefitsPaused(client);
   const tasks=C.clientTasks(state(),client.id).filter(visibleTask).filter(t=>!t.due||t.due<=today);
-  const payments=accountingUI.todoItems(0,{clientId:client.id});
-  if(tasks.length)page.append(section('Задачи от тренера · '+tasks.length,client.id+'-today-tasks',tasks.map(task)));
-  const answers=C.athleteAnswers(state(),client.id).filter(({unread},index)=>unread||index===0);
-  if(answers.length)page.append(append(el('section',null,'stack'),el('h2','Ответы тренеров'),
-    ...answers.map(({task,unread})=>append(button('',()=>openAthleteAnswer(client,task,unread),
-      'panel athlete-answer-card'+(unread?' athlete-answer-unread':'')),
-      append(el('span',null,'row between'),el('strong',answerCoachName(task)),unread&&el('span','Новый ответ','chip attention')),
+  const answers=C.athleteAnswers(state(),client.id).filter(({unread})=>unread);
+  const feedback=[];
+  if(tasks.length)feedback.push(section('Задачи от тренера · '+tasks.length,client.id+'-today-tasks',tasks.map(task)));
+  if(answers.length)feedback.push(append(el('section',null,'stack'),el('h2','Ответы тренеров'),
+    ...answers.map(({task,unread})=>append(button('',()=>openAthleteAnswer(client,task,unread),'panel athlete-answer-card athlete-answer-unread'),
+      append(el('span',null,'row between'),el('strong',answerCoachName(task)),el('span','Новый ответ','chip attention')),
       el('span',task.coachAnswer.text,'feature-copy')))));
-  for(const item of payments.slice(0,1))page.append(athleteLink(item.title,formatDate(item.due)+' · '+item.next,'#account'));
-  return append(page,!paused&&athleteLink('Прогресс','Нагрузка, восстановление и тренировочные данные','#progress'));
+  const payments=[...accountingUI.todoItems(-1,{clientId:client.id}),...accountingUI.todoItems(3,{clientId:client.id})];
+  const reminders=payments.map(item=>athleteLink(item.title,[item.due<today?'Просрочено':item.due===today?'Сегодня':'',formatDate(item.due),item.next].filter(Boolean).join(' · '),'#account'));
+  const todayUI=createAthleteTodayUI({state,el,append,text,button,formatDate,navigate,
+    readAthleteWeek:(clientId,start)=>trainingCalendarUI.readAthleteWeek(state().clients[clientId],start),
+    saveWellbeing:async(clientId,day,value)=>{
+      const recordId=await athleteWellbeingId(clientId,day);
+      if(!isAthlete(ui.role)||ownAthlete()?.id!==clientId)throw Error('Открой свою карточку спортсмена.');
+      await commit(s=>saveAthleteWellbeing(s,clientId,day,value,recordId),false);
+    }});
+  return todayUI.page(client,{today,paused,feedback,payments:reminders,progress:athleteLink('Прогресс','Нагрузка, восстановление и тренировочные данные','#progress')});
 }
 function athleteProfile(client){
   return append(el('div',null,'stack-lg'),

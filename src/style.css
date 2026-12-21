@@ -850,3 +850,20 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 :is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=race]{--training-kind-color:#ba802e}
 :is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=weekly-report]{--training-kind-color:#517c9f}
 :is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=note]{--training-kind-color:#9297a1}
+
+.athlete-today{gap:14px}
+.athlete-today h2{font-size:1rem;margin:0}
+.athlete-today-section{gap:6px}
+.athlete-today-race:empty,.athlete-today>.stack:empty{display:none}
+.athlete-today-race-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;width:100%;min-width:0;color:var(--text)}
+.athlete-today-race-card>.stack{gap:2px;min-width:0;overflow-wrap:anywhere}
+.athlete-race-count{font-size:1.35rem;color:var(--ink);white-space:nowrap}
+.athlete-today-card{padding:10px 12px;gap:4px}
+.athlete-today-card .athlete-today-workout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:48px;padding:0;border:0;text-align:left}
+.athlete-today-card .athlete-today-workout>.stack{gap:3px;min-width:0}
+.athlete-wellbeing{gap:8px}
+.athlete-wellbeing-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+.athlete-wellbeing-choice{display:grid;gap:1px;justify-items:center;padding:5px 2px;border:1px solid var(--line);font-size:.8rem;min-width:0}
+.athlete-wellbeing-emoji{font-size:1.4rem;line-height:1.4}
+.athlete-wellbeing-choice[aria-pressed=true]{background:var(--soft);border-color:var(--ink);color:var(--ink);font-weight:700}
+.athlete-today-note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:left;min-width:0;align-items:center;border:1px solid var(--line);padding:8px;background:var(--panel)}
