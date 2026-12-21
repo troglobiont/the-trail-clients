@@ -348,19 +348,43 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       draft.value=(draft.value.trim()?draft.value.trimEnd()+'\n':'')+template.value;
       drafts.set(client.id,draft.value);template.set('');draft.focus();
     });
+    const sendNotice=text('','warning-text small tg-chat-indicator');
+    sendNotice.setAttribute('role','status');
+    let restoreDraftFocus=false;
     const sendButton=button('Отправить',async()=>{
+      const keepFocus=restoreDraftFocus||document.activeElement===draft;
+      restoreDraftFocus=false;
       if(!current()||sending)return;
       const value=draft.value;if(!value.trim())return;
-      sending=true;
+      if(keepFocus)draft.focus({preventScroll:true});
+      sending=true;sendButton.textContent='Отправляю…';sendNotice.textContent='';
+      // Clear only the submitted text, allowing the next message to be typed while TDLib responds.
+      drafts.delete(client.id);draft.value='';
       try{
         const response=await native().sendText(client.telegram.accountPeerId,client.telegram.peerId,value);
         if(!response.message)throw Error('Telegram не вернул сообщение');
-        drafts.delete(client.id);draft.value='';
-        if(current()){messages.set(response.message.id,response.message);indicator.textContent='';draw({scroll:true});await load();}
-      }catch(error){if(current()){await load();if(current())indicator.textContent=(error.message||'Отправка не подтверждена')+' Проверь переписку перед повтором.';}}
-      finally{sending=false;}
+        if(current()){messages.set(response.message.id,response.message);indicator.textContent='';draw({scroll:true});requestRefresh();}
+      }catch(error){
+        const linked=state().clients[client.id];
+        if(matching(linked)&&linked.telegram.peerId===client.telegram.peerId){
+          const next=drafts.get(client.id),restored=value+(next?'\n'+next:'');
+          drafts.set(client.id,restored);
+          if(current())draft.value=restored;
+        }
+        if(current()){
+          sendNotice.textContent=(error.message||'Отправка не подтверждена')+' Проверь переписку перед повтором.';
+          requestRefresh();
+        }
+      }finally{sending=false;sendButton.textContent='Отправить';}
     },'primary');
-    append(area,list,indicator,append(el('div',null,'tg-direct-compose'),draft,
+    // The keyboard must stay open until the click completes. Otherwise the chat changes height between pointer down and up.
+    const keepKeyboard=event=>{
+      if(event.button===0&&document.activeElement===draft){restoreDraftFocus=true;event.preventDefault();}
+    };
+    sendButton.addEventListener('pointerdown',event=>{restoreDraftFocus=false;keepKeyboard(event);});
+    sendButton.addEventListener('mousedown',keepKeyboard);
+    sendButton.addEventListener('pointercancel',()=>{restoreDraftFocus=false;});
+    append(area,list,indicator,append(el('div',null,'tg-direct-compose'),sendNotice,draft,
       append(el('div',null,'tg-direct-compose-actions'),template.element,sendButton)));
     indicator.classList.add('tg-chat-indicator');
     mounted={area,client,refresh:requestRefresh,updateReactions,dispose:()=>{resizeObserver?.disconnect();clearTimeout(refreshTimer);clearTimeout(olderTimer);}};

@@ -17,7 +17,7 @@ function messageDate(client){
 
 export function createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,clientPanel,send,canManage,canConnect,navigate,bindPerson,openTeam,connectionForSend,openConnection}){
   let mode='dialogs',groupId='',query='',selectedId='',scope='active',segment='all',pingEnabled=false,pingDays=7,oldestFirst=false,limit=20,historyLimit=6,refreshing=false,sending=false,dialogListDraw=null,unreadBadge=null;
-  const draft=()=>({template:'',excluded:new Set(),custom:{},approved:new Set()});
+  const draft=()=>({template:SHORT_NAME+', ',excluded:new Set(),custom:{},approved:new Set()});
   let campaign=draft();
   const greetings=['Привет! Как дела? Как самочувствие?',...TEMPLATES];
   const templates=greetings.map(template=>SHORT_NAME+', '+template.charAt(0).toLowerCase()+template.slice(1));
@@ -208,7 +208,15 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       filters.hidden=ping.hidden=words.length>0;
       pingFilters.hidden=!pingEnabled||words.length>0;
       ping.setAttribute('aria-pressed',String(pingEnabled));
-      for(const {days,control} of thresholds)control.setAttribute('aria-pressed',String(days===pingDays));
+      if(pingEnabled&&!words.length){
+        for(const {days,control} of thresholds){
+          const total=Object.values(s.clients).filter(person=>matchesTelegramChat(s,person,{scope:'ping',segment,
+            summary:direct.summary(person),today,pingDays:days})).length;
+          control.textContent='> '+days+' дн. · '+total;
+          control.setAttribute('aria-label','Больше '+days+' дней · '+total+' клиентов');
+          control.setAttribute('aria-pressed',String(days===pingDays));
+        }
+      }
       sort.textContent=oldestFirst?'Давние сверху':'Свежие сверху';sort.setAttribute('aria-pressed',String(oldestFirst));
       const people=Object.values(s.clients).filter(person=>telegramDialogPerson(person)&&
         (telegramPeer(person.telegram?.peerId)||words.length)&&
@@ -349,7 +357,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
     groupId=group.id;
     const selectGroup=inlineSelect(document,groups.map(entry=>[entry.id,entry.title]),group.id,'Группа рассылки');
     selectGroup.element.addEventListener('change',()=>{groupId=selectGroup.value;campaign=draft();render();});
-    const body=el('textarea');body.rows=3;body.maxLength=MESSAGE_LIMIT;body.value=campaign.template;
+    const body=el('textarea');body.rows=3;body.maxLength=MESSAGE_LIMIT;body.value=campaign.template;body.setSelectionRange(body.value.length,body.value.length);
     const preset=inlineSelect(document,[['','Выбрать заготовку'],...greetings.map((value,index)=>[String(index),value])],'','Заготовки');
     const contacts=el('div',null,'stack'),summary=text(''),selection=section('Получатели','tg-recipients-'+group.id,[contacts]);
     const ready=button('Проверить рассылку',()=>confirmBroadcast(group,calculate()),'primary');
@@ -388,7 +396,6 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       append(special,field('Отдельный текст · '+client.name,separate),append(el('label',null,'checkbox'),approval,el('span','Подтверждаю текст на сербском')));
     }
     append(area,selectGroup.field,row(create,button('Изменить состав',()=>editGroup(group),'subtle')),preset.field,field('Сообщение',body),
-      button('+ Короткое имя',()=>{body.setRangeText(SHORT_NAME,body.selectionStart,body.selectionEnd,'end');body.focus();updateBody();},'subtle'),
       selection,special,summary,ready);
     draw();return area;
   }

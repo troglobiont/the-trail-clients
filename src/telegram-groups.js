@@ -44,13 +44,15 @@ export function broadcastPreview(state,group,excluded,template,custom={}){
     const special=addressing?.language==='sr-Latn';
     const shortName=addressing?.shortName;
     const source=special?(custom[clientId]??''):template;
-    const text=source.trim().split(SHORT_NAME).join(shortName||'');
+    const original=source.trim();
+    const text=original.split(SHORT_NAME).join(shortName||'');
+    const hasMessage=Boolean(original)&&original!==SHORT_NAME&&original!==SHORT_NAME+',';
     const linked=telegramPeer(binding?.peerId)&&telegramPeer(binding?.accountPeerId)&&binding.peerId!==binding.accountPeerId;
     const duplicate=linked&&claimed.has(binding.peerId);
     if(linked)claimed.add(binding.peerId);
     const problem=excluded.has(clientId)?'Исключён из этой отправки':!linked?'Нужна подтверждённая личная привязка':
       duplicate?'Этот чат уже есть в списке':special&&!source.trim()?'Нужен отдельный текст на сербском':
-      !source.trim()?'Введи текст':source.includes(SHORT_NAME)&&!shortName?'Укажи короткое имя':
+      !hasMessage?'Введи текст':source.includes(SHORT_NAME)&&!shortName?'Укажи короткое имя':
       text.length>MESSAGE_LIMIT?'Сообщение слишком длинное':null;
     return [{client,special,text,problem,linked,excluded:excluded.has(clientId)}];
   });
