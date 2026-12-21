@@ -873,3 +873,10 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 
 .test-result-card .detail-line{gap:8px;align-items:flex-start}
 .test-result-card .detail-line strong{text-align:right;overflow-wrap:anywhere}
+
+.client-groups-panel .client-group-detail{margin-inline-start:7px;padding-inline-start:9px;border-inline-start:2px solid var(--line);border-top:0}
+.client-group-detail>.fold-body{gap:6px}
+.client-group-member{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:9px 2px;border:0;border-radius:0;background:transparent;color:var(--text)}
+.client-group-member+.client-group-member{border-top:1px solid var(--line)}
+.client-group-member-name{min-width:0;overflow-wrap:anywhere}
+.client-group-member-name strong{font-size:14px;font-weight:600}

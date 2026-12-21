@@ -1,6 +1,6 @@
 import {PARTNER_CATEGORIES,PARTNER_STATUSES,partnerList,partnerTasks,partnerURL,savePartner,savePartnerTask,
   completePartnerTask,savePartnerTerm,termConfirmation,savePartnerAccess} from './partners.js';
-import {athleteCanSeePartner,athleteVisiblePartners,emptyPartnerAccess,partnerAccessClients,partnerAudienceGroups} from './partner-access.js';
+import {athleteCanSeePartner,athleteVisiblePartners,CLIENT_GROUP_CATEGORIES,emptyPartnerAccess,partnerAccessClients,partnerAudienceGroups} from './partner-access.js';
 import {inlineSelect} from './inline-select.js';
 import {localDate} from './model-utils.js';
 
@@ -209,22 +209,17 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
         box.addEventListener('change',()=>{if(box.checked)selectedGroups.add(group.id);else selectedGroups.delete(group.id);refresh();});
         return append(el('label',null,'checkbox'),box,el('span',group.title+' · '+group.clientIds.length));
       };
-      const category=(key,title,hint)=>{
+      const category=({key,title,description})=>{
         const entries=groups.filter(group=>group.category===key);
         if(!entries.length)return null;
-        const fold=section(title,partner.id+'-access-edit-'+key,[hint&&text(hint),...entries.map(choice)].filter(Boolean));
+        const fold=section(title,partner.id+'-access-edit-'+key,[text(description),...entries.map(choice)]);
         if(entries.some(group=>selectedGroups.has(group.id)))fold.open=true;
         return fold;
       };
       const legacy=groups.filter(group=>group.category==='legacy'&&selectedGroups.has(group.id));
       const groupFold=section('Группы',partner.id+'-access-edit-groups',[
         ...groups.filter(group=>group.category==='all').map(choice),
-        category('city','Город','Основной город из личных данных клиента, независимо от формата работы.'),
-        category('format','Формат клиентов','По классификации в карточке клиента, включая клиентов без действующей услуги.'),
-        category('local','Очные тарифы','Групповые и персональные занятия по действующим услугам. Один клиент может иметь несколько услуг.'),
-        category('online','Онлайн-тарифы','По действующим услугам онлайн-ведения и TrainingPeaks.'),
-        category('plan','Отдельные планы','План Gym не означает персональное занятие в зале.'),
-        category('saved','Сохранённые списки рассылок','Состав выбран вручную в TG и может отличаться от действующих тарифов.'),
+        ...CLIENT_GROUP_CATEGORIES.map(category),
         ...legacy.map(choice)
       ].filter(Boolean));groupFold.open=true;
       individualFold=section('Отдельные спортсмены · '+individuals.size,partner.id+'-access-edit-people',[direct.element]);

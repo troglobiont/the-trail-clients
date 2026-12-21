@@ -7,6 +7,15 @@ const validKey=value=>typeof value==='string'&&/^[-a-zA-Z0-9_]{1,180}$/u.test(va
 const uniqueKeys=values=>Array.isArray(values)&&values.length<=10000&&values.every(validKey)&&new Set(values).size===values.length;
 const eligible=client=>client?.role==='Клиент'&&!client.mergedInto&&client.status==='Активный';
 
+export const CLIENT_GROUP_CATEGORIES=[
+  {key:'city',title:'Город',description:'Основной город из личных данных клиента, независимо от формата работы.'},
+  {key:'format',title:'Формат клиентов',description:'Текущий формат из классификации клиента, включая клиентов без действующей услуги.'},
+  {key:'local',title:'Очные тарифы',description:'Действующие групповые и персональные услуги. Один клиент может иметь несколько услуг.'},
+  {key:'online',title:'Онлайн-тарифы',description:'Действующие услуги онлайн-ведения и TrainingPeaks.'},
+  {key:'plan',title:'Отдельные планы',description:'План Gym — самостоятельный план занятий в зале.'},
+  {key:'saved',title:'Сохранённые списки рассылок',description:'Состав выбирается вручную и используется также в TG.'}
+];
+
 export const emptyPartnerAccess=()=>({groupIds:[],clientIds:[],excludedClientIds:[]});
 export function validPartnerAccess(access){
   return !!access&&uniqueKeys(access.groupIds)&&uniqueKeys(access.clientIds)&&uniqueKeys(access.excludedClientIds);

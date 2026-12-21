@@ -165,6 +165,11 @@ const coachAccountingUI=createCoachAccountingUI({state,
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}).filter(clientVisible)});
 const adminUI=createAdminUI({state,ui,el,append,button,row,text,field,input,select,section,modal,commit,navigate,openClient,render,formatDate,partnersUI,cashPanel:coachAccountingUI.own,
   tariffsPanel:accountingUI.tariffsPanel,venuesUI:trainingVenuesUI,telegramContact:member=>member.telegram?.peerId?telegramUI.openChat(member.id):bindTelegram(member,()=>telegramUI.openChat(member.id)),trainingImportPanel:trainingCalendarUI.importPanel,
+  editSavedGroup:telegramUI.editGroup,openTariffs(key){
+    if(ui.role!=='superadmin')return;
+    accountingUI.selectAdminTariff(key);ui.open.add('admin-tariffs');render();
+    requestAnimationFrame(()=>document.querySelector('[data-fold-key="admin-tariffs"]')?.scrollIntoView({block:'start'}));
+  },
   addCoach:()=>editClient(null,'Тренер'),
   openTraining(entry){
     const route=CALENDAR_ARCHIVE_ROUTE+'/'+entry.day.slice(0,7)+'/'+encodeURIComponent(entry.calendarRef||entry.id);
@@ -1606,7 +1611,7 @@ function renderClient(clientId,targetType,targetId){
     return athleteProfile(c);
   }
   const backLabel=ui.returnTo==='#admin/tariffs'?'← К тарифам':ui.returnTo.startsWith('#admin/team/')?'← К работе и выплатам':ui.returnTo.startsWith(scheduleRoute+'/')?'← К тренировке':
-    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#admin/races':'← К стартам','#tg':'← К TG','#todo/birthdays':'← К дням рождения','#todo/returns':'← К возвратам'}[ui.returnTo]||'← К списку клиентов';
+    {'#todo':'← К ToDo','#todo/payments':'← К оплатам ToDo','#account':'← К учёту','#races':'← К стартам','#admin/races':'← К стартам','#admin':'← К админу','#tg':'← К TG','#todo/birthdays':'← К дням рождения','#todo/returns':'← К возвратам'}[ui.returnTo]||'← К списку клиентов';
   page.append(button(backLabel,()=>navigate(ui.returnTo),'back subtle'));
   const header=el('header',null,'stack client-header');
   append(header,append(el('div',null,'page-title'),el('h1',c.name),hasFinance(ui.role)&&button('Изменить',()=>editClient(c.id),'subtle')),chips(c),
