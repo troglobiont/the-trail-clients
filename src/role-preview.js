@@ -141,7 +141,8 @@ export function previewRoute(hash,{role,athleteId,partnerAccess=false}){
       if(!partnerAccess||/^#partners\/[^/]+\//u.test(hash))return '#club';
     }
   }
-  if(!isAthlete(role)&&(hash==='#club'||hash==='#profile/details'))return '#clients';
+  if(!isAthlete(role)&&hash==='#profile/details')return '#clients';
+  if(!isAthlete(role)&&role!=='coach'&&(hash==='#club'||hash.startsWith('#club/')))return '#clients';
   if(hash==='#tg'&&role!=='superadmin')return '#todo';
   if(hash==='#races'&&role==='superadmin')return '#admin/races';
   if(hash==='#admin/races'&&role!=='superadmin')return role==='accountant'?'#todo':'#races';

@@ -105,6 +105,7 @@ export function createCloudSync({ store, api, vault, onChange = () => {}, onRece
     state: () => view,
     sync,
     calendar: range => request(token=>api.calendar(range,token)),
+    knowledgeCoach: (section,id) => request(token=>api.knowledgeCoach(section,id,token)),
     groupWeek: day => request(token=>api.groupWeek(day,token)),
     garmin: clientId => request(token=>api.garmin(clientId,token)),
     garminConnection: (clientId,action) => request(token=>api.garminConnection(clientId,action,token)),
