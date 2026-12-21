@@ -219,6 +219,7 @@ export function createPartnersUI({state,el,append,button,row,text,field,input,se
       const legacy=groups.filter(group=>group.category==='legacy'&&selectedGroups.has(group.id));
       const groupFold=section('Группы',partner.id+'-access-edit-groups',[
         ...groups.filter(group=>group.category==='all').map(choice),
+        category('city','Город','Основной город из личных данных клиента, независимо от формата работы.'),
         category('format','Формат клиентов','По классификации в карточке клиента, включая клиентов без действующей услуги.'),
         category('local','Очные тарифы','Групповые и персональные занятия по действующим услугам. Один клиент может иметь несколько услуг.'),
         category('online','Онлайн-тарифы','По действующим услугам онлайн-ведения и TrainingPeaks.'),

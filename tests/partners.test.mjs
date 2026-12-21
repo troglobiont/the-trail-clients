@@ -123,7 +123,13 @@ test('partner audiences distinguish client format, active tariff services and sa
   saveService(state,{...base,clientId:premium.id,kind:'coaching',block:'online'});
   saveService(state,{...base,clientId:paused.id,kind:'belgrade',block:'belgrade'});
   const list=saveBroadcastGroup(state,null,{title:'BG',clientIds:[gymPlan.id,noService.id,paused.id]});
+  basic.profile={city:' Belgrade '};
+  gymPlan.profile={city:'Белград'};
+  premium.profile={city:'Москва'};
   const groups=Object.fromEntries(partnerAudienceGroups(state,day).map(group=>[group.id,group.clientIds]));
+  assert.deepEqual(groups['city-belgrade'],[gymPlan.id,basic.id]);
+  assert.deepEqual(groups['city-other'],[premium.id]);
+  assert.deepEqual(groups['city-unknown'],[local.id,noService.id]);
   assert.deepEqual(groups['format-local'],[local.id,noService.id]);
   assert.deepEqual(groups['format-online'],[basic.id,premium.id]);
   assert.deepEqual(groups['format-unknown'],[gymPlan.id]);
