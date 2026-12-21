@@ -142,19 +142,20 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
   }
 
   async function leave(){
-    mounted=null;
+    mounted?.dispose();mounted=null;
     clearTimeout(updateTimer);updateTimer=null;
     if(connected())try{await native().closeChat();}catch{}
   }
 
   function chatPanel(client,openSettings){
+    mounted?.dispose();mounted=null;
     if(!enabled())return null;
     if(!status||!connected())return append(el('div',null,'stack'),text('Подключи Telegram в настройках TG.'),button('Настройки',openSettings,'subtle'));
     if(!matching(client))return text('Telegram подключён под другим аккаунтом. Проверь привязку клиента.','warning-text small');
     const area=el('div',null,'stack tg-direct-chat'),list=el('div',null,'tg-message-list'),indicator=text('Загружаю переписку…');
-    const draft=el('textarea');draft.rows=2;draft.maxLength=4096;draft.placeholder='Сообщение';draft.value=drafts.get(client.id)||'';
+    const draft=el('textarea');draft.rows=2;draft.maxLength=4096;draft.placeholder='Сообщение';draft.setAttribute('aria-label','Сообщение');draft.value=drafts.get(client.id)||'';
     draft.addEventListener('input',()=>drafts.set(client.id,draft.value));
-    const messages=new Map(),reactionsDuringLoad=new Map();let loading=false,sending=false,hasMore=true;
+    const messages=new Map(),reactionsDuringLoad=new Map();let loading=false,sending=false,hasMore=true,visibleCount=3,followLatest=true;
     const current=()=>{const linked=state().clients[client.id];return allowed()&&area.isConnected&&mounted?.area===area&&matching(linked)&&linked.telegram.peerId===client.telegram.peerId;};
     function reactionRow(entry){
       const reactions=Array.isArray(entry.reactions)?entry.reactions.filter(reaction=>reaction?.emoji&&reaction.count>0):[];
@@ -222,10 +223,26 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       bubble.addEventListener('keydown',event=>{if(['Enter',' ','ContextMenu'].includes(event.key)||(event.shiftKey&&event.key==='F10')){event.preventDefault();show();}});
       return bubble;
     }
-    function draw({scroll=false,oldHeight=0,oldTop=0}={}){
-      const sorted=[...messages.values()].sort((a,b)=>a.date-b.date||(BigInt(a.id)<BigInt(b.id)?-1:1));
-      list.replaceChildren(...sorted.map(messageBubble));
-      if(scroll)list.scrollTop=list.scrollHeight;else if(oldHeight)list.scrollTop=oldTop+(list.scrollHeight-oldHeight);
+    const nearLatest=()=>list.scrollTop+list.clientHeight>=list.scrollHeight-40;
+    let measuredHeight=0,measuredScrollHeight=0;
+    const measure=()=>{measuredHeight=list.clientHeight;measuredScrollHeight=list.scrollHeight;};
+    list.addEventListener('scroll',()=>{
+      if(measuredHeight===list.clientHeight&&measuredScrollHeight===list.scrollHeight)followLatest=nearLatest();
+    });
+    const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(()=>{
+      if(!current())return;
+      if(followLatest)list.scrollTop=list.scrollHeight;
+      measure();
+    }):null;
+    resizeObserver?.observe(list);
+    const sortedMessages=()=>[...messages.values()].sort((a,b)=>a.date-b.date||(BigInt(a.id)<BigInt(b.id)?-1:1));
+    function draw({scroll=false,showOlder=false,oldHeight=0,oldTop=0}={}){
+      list.replaceChildren(...sortedMessages().slice(-visibleCount).map(messageBubble));
+      olderButton.hidden=messages.size<=visibleCount&&!hasMore||!messages.size;
+      if(scroll){followLatest=true;list.scrollTop=list.scrollHeight;}
+      else if(showOlder){list.scrollTop=0;followLatest=nearLatest();}
+      else if(oldHeight)list.scrollTop=oldTop+(list.scrollHeight-oldHeight);
+      measure();
     }
     function updateReactions(id,reactions){
       if(!current()||!id||!Array.isArray(reactions))return;
@@ -236,33 +253,50 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       messages.set(id,{...entry,reactions});
       draw({scroll:oldTop+list.clientHeight>=oldHeight-40,oldHeight,oldTop});
     }
+    async function fetchOlder(){
+      const first=[...messages.values()].filter(item=>BigInt(item.id)>0n).sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:1)[0];
+      if(!first){hasMore=false;return;}
+      const response=await native().history(client.telegram.accountPeerId,client.telegram.peerId,first.id);
+      if(!current())return;
+      const previousCount=messages.size;
+      for(const entry of response.messages||[])messages.set(entry.id,reactionsDuringLoad.has(entry.id)?{...entry,reactions:reactionsDuringLoad.get(entry.id)}:entry);
+      hasMore=Boolean(response.hasMore)&&messages.size>previousCount;
+    }
     async function load(older=false){
       if(!current()||loading)return;
-      loading=true;reactionsDuringLoad.clear();
+      loading=true;olderButton.disabled=true;reactionsDuringLoad.clear();
+      const oldHeight=list.scrollHeight,oldTop=list.scrollTop;
+      const lastScroll=oldTop+list.clientHeight>=oldHeight-40;
       try{
-        const first=[...messages.values()].filter(item=>BigInt(item.id)>0n).sort((a,b)=>BigInt(a.id)<BigInt(b.id)?-1:1)[0];
-        const from=older&&first?first.id:'';
-        const lastScroll=list.scrollTop+list.clientHeight>=list.scrollHeight-40;
-        const oldHeight=list.scrollHeight,oldTop=list.scrollTop;
-        const response=await native().history(client.telegram.accountPeerId,client.telegram.peerId,from);
-        if(!current())return;
-        const incoming=response.messages||[];
-        if(!older){const last=incoming.filter(entry=>entry.status==='sent').sort((a,b)=>b.date-a.date)[0];if(last)void onActivity(client.telegram.accountPeerId,[{peerId:client.telegram.peerId,last}]).catch(()=>{});}
-        if(!older){
+        if(older)visibleCount+=3;
+        else{
+          const firstVisible=sortedMessages().slice(-visibleCount)[0]?.id;
+          const response=await native().history(client.telegram.accountPeerId,client.telegram.peerId,'');
+          if(!current())return;
+          const incoming=response.messages||[];
+          const last=incoming.filter(entry=>entry.status==='sent').sort((a,b)=>b.date-a.date)[0];
+          if(last)void onActivity(client.telegram.accountPeerId,[{peerId:client.telegram.peerId,last}]).catch(()=>{});
           // Replace the newest page, including changed, deleted and pending messages.
           const min=incoming.length?incoming.reduce((n,item)=>BigInt(item.id)<n?BigInt(item.id):n,BigInt(incoming[0].id)):0n;
+          const hadOlder=messages.size&&[...messages.keys()].some(id=>BigInt(id)<min);
           for(const [id,item] of messages)if(!incoming.length||item.status==='pending'||BigInt(id)>=min)messages.delete(id);
+          for(const entry of incoming)messages.set(entry.id,reactionsDuringLoad.has(entry.id)?{...entry,reactions:reactionsDuringLoad.get(entry.id)}:entry);
+          if(!hadOlder)hasMore=Boolean(response.hasMore)&&messages.size>0;
+          if(!lastScroll&&firstVisible){
+            const sorted=sortedMessages(),index=sorted.findIndex(item=>item.id===firstVisible);
+            if(index>=0)visibleCount=Math.max(visibleCount,sorted.length-index);
+          }
         }
-        const previousCount=messages.size;for(const entry of incoming)messages.set(entry.id,reactionsDuringLoad.has(entry.id)?{...entry,reactions:reactionsDuringLoad.get(entry.id)}:entry);
-        if(older)hasMore=Boolean(response.hasMore)&&messages.size>previousCount;
-        else if(!messages.size)hasMore=false;
+        while(current()&&hasMore&&messages.size<=visibleCount)await fetchOlder();
+        if(!current())return;
         indicator.textContent=messages.size?'':'Переписка пока пуста.';
-        olderButton.hidden=!hasMore||!messages.size;
-        draw({scroll:!older&&(lastScroll||oldHeight===0),oldHeight:older?oldHeight:0,oldTop});
+        draw({scroll:!older&&(lastScroll||!oldHeight),showOlder:older,oldTop});
+        if(!older&&!lastScroll)list.scrollTop=oldTop;
       }catch(error){if(current())indicator.textContent=error.message||'Не удалось открыть переписку';}
-      finally{loading=false;reactionsDuringLoad.clear();}
+      finally{loading=false;olderButton.disabled=false;reactionsDuringLoad.clear();}
     }
-    const olderButton=button('Показать предыдущие сообщения',()=>load(true),'subtle');olderButton.hidden=true;
+    const olderButton=button('+ ещё',()=>load(true),'subtle tg-older-messages');olderButton.hidden=true;
+    olderButton.setAttribute('aria-label','+ ещё сообщения');
     const shortName=client.telegramAddressing?.shortName?.trim();
     const templateOptions=[['','Заготовка'],...TEMPLATES.map(value=>[value,value]),
       ...(shortName?TEMPLATES.map(value=>{const personal=personalTelegramTemplate(value,shortName);return [personal,personal];}):[])];
@@ -284,8 +318,10 @@ export function createDirectTelegramUI({native,state,el,append,button,row,field,
       }catch(error){if(current()){await load();if(current())indicator.textContent=(error.message||'Отправка не подтверждена')+' Проверь переписку перед повтором.';}}
       finally{sending=false;}
     },'primary');
-    append(area,olderButton,list,indicator,template.element,append(el('div',null,'tg-direct-compose'),draft,sendButton));
-    mounted={area,client,refresh:()=>load(),updateReactions};
+    append(area,olderButton,list,indicator,append(el('div',null,'tg-direct-compose'),draft,
+      append(el('div',null,'tg-direct-compose-actions'),template.element,sendButton)));
+    indicator.classList.add('tg-chat-indicator');
+    mounted={area,client,refresh:()=>load(),updateReactions,dispose:()=>resizeObserver?.disconnect()};
     queueMicrotask(()=>void load());
     return area;
   }
