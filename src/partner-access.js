@@ -1,6 +1,7 @@
 import {accounting,activeService,servicePackage} from './accounting.js';
 import {localDate} from './model-utils.js';
 import {broadcastGroups} from './telegram-groups.js';
+import {normalizeClientCity} from './client-details.js';
 
 const validKey=value=>typeof value==='string'&&/^[-a-zA-Z0-9_]{1,180}$/u.test(value)&&!['__proto__','constructor','prototype'].includes(value);
 const uniqueKeys=values=>Array.isArray(values)&&values.length<=10000&&values.every(validKey)&&new Set(values).size===values.length;
@@ -18,9 +19,13 @@ export function partnerAudienceGroups(state,day=localDate()){
   const idsFor=predicate=>[...new Set(services.filter(predicate).map(service=>service.clientId))];
   const byFormat=value=>clients.filter(client=>(client.currentFormat||client.format||'Уточнить')===value).map(client=>client.id);
   const byPackage=value=>idsFor(service=>servicePackage(service)===value);
+  const byCity=predicate=>clients.filter(client=>predicate(normalizeClientCity(client.profile?.city))).map(client=>client.id);
   return [
     {id:'tariff-all-active',title:'Все активные',category:'all',clientIds:[...activeIds]},
-    {id:'format-local',title:'Белград · очно',category:'format',clientIds:byFormat('Очно')},
+    {id:'city-belgrade',title:'Белград',category:'city',clientIds:byCity(city=>city==='Белград')},
+    {id:'city-other',title:'Другие города',category:'city',clientIds:byCity(city=>!!city&&city!=='Белград')},
+    {id:'city-unknown',title:'Город не указан',category:'city',clientIds:byCity(city=>!city)},
+    {id:'format-local',title:'Очно',category:'format',clientIds:byFormat('Очно')},
     {id:'format-online',title:'Дистанционно',category:'format',clientIds:byFormat('Дистанционно')},
     {id:'format-unknown',title:'Формат уточняется',category:'format',clientIds:byFormat('Уточнить')},
     {id:'tariff-in-person',title:'Все очные услуги',category:'local',clientIds:idsFor(service=>['belgrade','personal'].includes(service.kind))},
