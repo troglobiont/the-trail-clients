@@ -6,7 +6,7 @@ import {localDate} from '../src/model-utils.js';
 import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {telegramConnectionForDelivery,sendTelegramOperation} from '../src/telegram-delivery.js';
-import {athleteGroupSchedule,athletePlanSessions,availableGroupMeeting,canTrainWithGroup,combineAthleteWeek} from '../src/training-calendar-ui.js';
+import {athleteGroupSchedule,athletePlanSessions,athleteWorkoutType,availableGroupMeeting,canTrainWithGroup,combineAthleteWeek,trainingPlanDisplay} from '../src/training-calendar-ui.js';
 import {personalCopyStatus} from '../src/personal-week-copy.js';
 import {calendarEvent} from '../server/calendar-edge.js';
 import {OWNER_COACH,previewGroupScheduleVisible} from '../src/role-preview.js';
@@ -222,7 +222,7 @@ test('the athlete week requires an unambiguous client and a personal tariff at t
   assert.deepEqual(personalWeekMeetings(s,first.id,events).map(item=>item.event.id),['linked']);
 });
 
-test('the athlete schedule and plan classify only the group covered by the tariff', () => {
+test('the athlete schedule includes all coaches with the group tariff and respects tariff pauses', () => {
   const state=emptyState(), athlete=createClient(state,{name:'Тестов Иван'}),
     outdoor=createClient(state,{name:'Тестова Мария'}), coach=createClient(state,{name:'Тестов Алексей',role:'Тренер'});
   const base={startsOn:'2026-11-01',endsOn:null,currency:'RSD',rate:400000,reminder:false};
@@ -235,10 +235,10 @@ test('the athlete schedule and plan classify only the group covered by the tarif
   const events=[meeting('ours','Сергей',saturday),meeting('other','Алексей',saturday),meeting('paused','Сергей',sunday)];
   assert.deepEqual(athleteScheduleKinds(state,athlete.id,saturday),['group','gym']);
   assert.deepEqual(athleteScheduleKinds(state,outdoor.id,saturday),['outside']);
-  assert.deepEqual(athleteScheduleEntries(state,athlete.id,events).map(({event})=>event.id),['ours']);
+  assert.deepEqual(athleteScheduleEntries(state,athlete.id,events).map(({event})=>event.id),['ours','other']);
   assert.deepEqual(athleteScheduleEntries(state,outdoor.id,events),[]);
   athlete.coachId=coach.id;
-  assert.deepEqual(athleteScheduleEntries(state,athlete.id,events).map(({event})=>event.id),['other']);
+  assert.deepEqual(athleteScheduleEntries(state,athlete.id,events).map(({event})=>event.id),['ours','other']);
   const plan=[{day:saturday,title:'Бег'},{day:saturday,title:'ОФП'},{day:saturday,title:'Индивидуальный план'},{day:sunday,title:'Бег'}];
   const group={sessions:plan.filter(session=>session.title!=='Индивидуальный план')};
   assert.deepEqual(athletePlanSessions(state,athlete.id,plan,group).map(slot=>slot.kind||null),['group','group',null,null]);
@@ -323,12 +323,12 @@ test('the separate group timetable exposes dates, time and place only and links 
   const meeting=(id,day,start,time,location,extra={})=>({id:'calendar:'+id,calendarEventId:id,kind:'group',day,start:day+'T'+start+':00+01:00',time,location,
     title:'Circle Run',coach:'Тренер',mapUrl:'https://maps.example',description:'Общий протокол',...extra});
   const morning=meeting('k',tue,'07:00','07:00–08:00','Калемегдан');
-  const later=meeting('s',tue,'09:00','09:00–10:00','Шумице');
+  const later=meeting('s',tue,'09:00','09:00–10:00','Шумице',{mapUrl:'https://www.google.com/maps/search/?api=1&query=Park%20%C5%A0umice'});
   const saturday=meeting('sat',sat,'10:00','10:00–11:30','Калемегдан');
   const personal={...morning,id:'calendar:p',kind:'gym'};
   const schedule=athleteGroupSchedule([saturday,later,personal,morning]);
   assert.deepEqual(schedule,[{day:tue,time:'07:00–08:00',location:'Калемегдан',cancelled:false},
-    {day:tue,time:'09:00–10:00',location:'Шумице',cancelled:false},
+    {day:tue,time:'09:00–10:00',location:'Шумице',cancelled:false,mapUrl:'https://www.google.com/maps/search/?api=1&query=Park%20%C5%A0umice'},
     {day:sat,time:'10:00–11:30',location:'Калемегдан',cancelled:false}]);
   const drills={id:'1',day:tue,kind:'group',title:'Drills (easy mode)',description:'СБУ, три серии.',trainingPeaks:{duration:'0:40:00'}};
   const racePrep={id:'2',day:sat,title:'Предсоревновательная',description:'Кросс 30 мин'};
@@ -340,4 +340,28 @@ test('the separate group timetable exposes dates, time and place only and links 
   assert(!canTrainWithGroup(drills,groupWeek,schedule.map(m=>({...m,cancelled:true}))));
   assert.deepEqual(athleteGroupSchedule([meeting('cancelled',tue,'09:00','09:00–10:00','Шумице',{cancelled:true})]),
     [{day:tue,time:'09:00–10:00',location:'Шумице',cancelled:true}]);
+});
+
+test('weekly markers distinguish notes, races and reports from workouts and confirm group availability',()=>{
+  const tue='2026-12-22',wed='2026-12-23';
+  const drills={day:tue,title:'Drills (easy mode)',kind:'group',description:'СБУ',trainingPeaks:{cardType:'workout',duration:'0:40:00'}};
+  const easy={...drills,day:wed,title:'Easy Run',description:'30 минут спокойно.',trainingPeaks:{cardType:'workout',duration:'0:30:00'}};
+  const groupWeek={sessions:[{day:tue,title:drills.title,main:drills.description,duration:'0:40:00'},
+    {day:wed,title:easy.title,main:'40 минут спокойно.',duration:'0:40:00'}]};
+  const schedule=[{day:tue,cancelled:false}];
+  assert.deepEqual(athleteWorkoutType(drills,canTrainWithGroup(drills,groupWeek,schedule)),{kind:'group',label:'С группой'});
+  assert.deepEqual(athleteWorkoutType(easy,canTrainWithGroup(easy,groupWeek,schedule)),{kind:'workout',label:'Тренировка'});
+  assert.deepEqual(athleteWorkoutType({title:'Цель недели — Старт 5 км',kind:'external',trainingPeaks:{cardType:'note'}}),{kind:'note',label:'Цель'});
+  assert.deepEqual(athleteWorkoutType({title:'Ušće 5K',kind:'external',trainingPeaks:{cardType:'event'}}),{kind:'race',label:'Старт'});
+  assert.deepEqual(athleteWorkoutType({kind:'weekly-report',title:'Weekly report'}),{kind:'weekly-report',label:'Отчёт'});
+});
+
+test('planned metric display omits duplicate duration and preserves additional source values',()=>{
+  const drills={sport:'Run',cardType:'workout',duration:'0:40:00',startTime:null,details:[],planned:[{name:'Duration',value:'0:40:00',unit:'h:m:s'}]};
+  assert.deepEqual(trainingPlanDisplay(drills),{summary:'Бег · 40 мин',rows:[]});
+  const racePace={...drills,duration:'0:37:00',planned:[{name:'Duration',value:'0:37:00',unit:'h:m:s'},
+    {name:'Distance',value:'6.39',unit:'km'},{name:'Average Pace',value:'05:48',unit:'min/km'},{name:'TSS',value:'78',unit:'TSS'},{name:'IF',value:'1.07',unit:'IF'}]};
+  assert.deepEqual(trainingPlanDisplay(racePace),{summary:'Бег · 37 мин',rows:[{name:'Дистанция',value:'6.39',unit:'км'},
+    {name:'Средний темп',value:'05:48',unit:'мин/км'},{name:'Нагрузка (TSS)',value:'78',unit:''},{name:'Интенсивность (IF)',value:'1.07',unit:''}]});
+  assert.equal(trainingPlanDisplay({...drills,duration:null}).summary,'Бег · 40 мин');
 });

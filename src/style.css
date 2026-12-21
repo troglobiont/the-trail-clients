@@ -838,7 +838,15 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 .athlete-calendar-tabs button[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:var(--soft)}
 .athlete-group-day h2{font-size:1rem;margin:0}
 .athlete-group-day[data-selected=true]{border-color:var(--ink)}
-.athlete-group-meeting{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;align-items:baseline;overflow-wrap:anywhere;padding:7px 0}
+.athlete-group-meeting{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;gap:4px 10px;align-items:baseline;overflow-wrap:anywhere;padding:7px 0}
 .athlete-group-meeting+.athlete-group-meeting{border-top:1px solid var(--line)}
 .athlete-group-meeting .warning-text{grid-column:1/-1}
 .athlete-group-link{justify-self:start;text-align:left;color:var(--ink);font-weight:650}
+
+.athlete-group-map{display:grid;min-width:36px;min-height:36px;place-items:center;border:1px solid var(--line);border-radius:7px;font-size:18px;text-decoration:none;padding:0 4px;justify-self:end;align-self:center}
+.training-calendar-list-date{display:grid;gap:1px}
+.training-calendar-type{font-size:10px;line-height:1.2;color:var(--muted)}
+:is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=workout]{--training-kind-color:var(--muted)}
+:is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=race]{--training-kind-color:#ba802e}
+:is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=weekly-report]{--training-kind-color:#517c9f}
+:is(.training-calendar-dot,.training-calendar-session-marked)[data-kind=note]{--training-kind-color:#9297a1}
