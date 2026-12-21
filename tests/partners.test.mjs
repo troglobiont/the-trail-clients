@@ -173,3 +173,19 @@ test('changing the city and coaching format updates access audiences without cha
   assert.equal(client.profile.email,'athlete@example.test');
   assert.throws(()=>saveClientCity(state,client.id,'а'.repeat(121)),/Слишком длинное/u);
 });
+
+
+test('individual city audiences share a stable membership and omit the empty missing-city choice',()=>{
+  const state=emptyState();
+  const a=createClient(state,{name:'А',format:'Очно'}),b=createClient(state,{name:'Б',format:'Дистанционно'}),c=createClient(state,{name:'В',format:'Дистанционно'});
+  saveClientCity(state,a.id,'Belgrade');saveClientCity(state,b.id,'Новосибирск');saveClientCity(state,c.id,'Новосибирск, Академ');
+  const byCity=()=>partnerAudienceGroups(state).filter(group=>group.category==='city');
+  assert.deepEqual(byCity().map(group=>[group.title,group.clientIds]),[['Белград',[a.id]],['Новосибирск',[b.id,c.id]]]);
+  const city=byCity().find(group=>group.title==='Новосибирск');
+  const p=partner(state);savePartnerAccess(state,p.id,{...emptyPartnerAccess(),groupIds:[city.id]},emptyPartnerAccess());
+  assert(athleteCanSeePartner(state,state.partners[p.id],b));
+  saveClientCity(state,b.id,'Москва');saveClientCity(state,c.id,'Москва');
+  assert(!athleteCanSeePartner(state,state.partners[p.id],b));
+  assert(partnerAudienceGroups(state).some(group=>group.id===city.id&&group.category==='legacy'));
+  saveClientCity(state,c.id,'');assert(byCity().some(group=>group.id==='city-unknown'));
+});

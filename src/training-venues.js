@@ -4,6 +4,13 @@ export const TRAINING_VENUE='training-venue';
 export const VENUE_KINDS={gym:'Зал',outside:'Улица'};
 export const trainingVenues=state=>state.events.filter(entry=>entry?.type===TRAINING_VENUE);
 const nameKey=name=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ');
+const megaGym=name=>/^mega\s*gym(?:\s*central)?(?:\s+из-за погоды)?$/iu.test(name.trim());
+export function canonicalTrainingLocation(location){
+  if(!location)return location||'';
+  const prefix=location.match(/^(зал|улица)\s*·\s*/iu);
+  const name=prefix?location.slice(prefix[0].length):location;
+  return megaGym(name)?(prefix?'Зал · ':'')+'Mega Gym Central':location;
+}
 const validName=name=>typeof name==='string'&&name.length<=120&&/^[^·\r\n]+$/u.test(name)&&Boolean(name.trim());
 
 export function googleMapsLink(value) {
@@ -22,7 +29,7 @@ export function googleMapsLink(value) {
 }
 
 export function trainingVenueValues({name,kind,mapUrl}) {
-  const clean=String(name??'').trim().replace(/[\t ]+/gu,' ');
+  const clean=canonicalTrainingLocation(String(name??'').trim().replace(/[\t ]+/gu,' '));
   if(!validName(clean))throw Error('Укажи название места без символа «·».');
   if(!Object.hasOwn(VENUE_KINDS,kind))throw Error('Выбери зал или улицу.');
   const link=googleMapsLink(mapUrl);
@@ -57,9 +64,10 @@ export function venueForLocation(state,location) {
   if(!location)return null;
   const prefix=location.match(/^(зал|улица)\s*·\s*/iu);
   const kind=prefix?.[1].toLowerCase()==='зал'?'gym':prefix?'outside':null;
-  const name=nameKey(prefix?location.slice(prefix[0].length):location);
+  const rawName=prefix?location.slice(prefix[0].length):location;
+  const name=nameKey(canonicalTrainingLocation(rawName));
   const matches=trainingVenues(state).filter(entry=>
-    (!kind||entry.kind===kind)&&[entry.name,...entry.aliases].some(value=>nameKey(value)===name));
+    (!kind||entry.kind===kind)&&[entry.name,...entry.aliases].some(value=>nameKey(canonicalTrainingLocation(value))===name));
   return matches.length===1?matches[0]:null;
 }
 

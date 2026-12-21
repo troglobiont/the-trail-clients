@@ -2064,6 +2064,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const services = A.clientServices(state(), client.id);
     const advance=A.clientAdvanceSummary(state(),client.id,date);
     const active = services.filter(s => !s.oneOff && client.status === 'Активный' && A.activeService(s,date));
+    const includedVisits=A.premiumVisits(state(),client.id);
     const unpaidVisits = services.filter(s=>s.oneOff).map(s=>({service:s,debt:-A.serviceBalance(state(),s.id).balance})).filter(x=>x.debt>0);
     const history = A.clientAccountHistory(state(),client.id,today());
     const historyByTariff = A.clientHistoryByTariff(state(),history,client.id);
@@ -2197,7 +2198,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     tariffSection.id='tariffs-client-panel';tariffSection.tabIndex=-1;
     const panel=section('Оплаты и занятия', `${client.id}-account`, [
       client.billingNote && text(client.billingNote),
-      ...active.map(currentStatus), !active.length && !client.billingNote &&
+      ...active.map(currentStatus),
+      active.some(service=>A.servicePackage(service)==='coaching')&&text('Включённые встречи · '+includedVisits.filter(entry=>localDate(new Date(entry.start)).slice(0,7)===date.slice(0,7)).length+' / 1 за месяц · всего зал: '+includedVisits.filter(entry=>entry.place==='Зал').length+', улица: '+includedVisits.filter(entry=>entry.place==='Улица').length),
+      !active.length && !client.billingNote &&
         text(services.length || previousFromHistory.length ? 'Нет действующих услуг' : 'Тарифы пока не заданы'),
       ...unpaidVisits.map(({service,debt})=>{
         const visit = history.find(({operation}) => operation?.kind === 'session' && operation.serviceId === service.id);
@@ -2419,6 +2422,11 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           return row;
         }
         if (item.type === 'ledger') return importedHistoryLine(item.row,readOnly);
+        if(item.type==='premium-visit'){
+          const entry=item.entry;
+          return historyLine({title:formatDate(item.date)+' · '+entry.place,status:'Включено в Премиум',context:entry.location,amounts:[],
+            edit:readOnly||!canManageTeam()?[]:[['Отменить отметку',async form=>{await commit(s=>A.undoPremiumVisit(s,entry.id,entry.updatedAt));form.closest('dialog').close();message('Тренировка возвращена на проверку');}]]});
+        }
         if (item.type === 'billing-review') {
           const {service,month,review}=item;
           const status=review.decision==='charge'?'Начисление восстановлено':'Не начислено';

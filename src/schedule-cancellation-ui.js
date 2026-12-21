@@ -1,9 +1,10 @@
+import {canonicalTrainingLocation} from './training-venues.js';
 import {localDate} from './model-utils.js';
 import {failedTelegramAttempt,sameTelegramDestination} from './telegram-delivery.js';
 
 export function cancellationText(event, date, time, comment) {
   const title=event.kind==='group'?'Групповая тренировка отменена':'Персональная тренировка отменена';
-  const place=event.location?.trim().replace(/\s+/gu,' ').slice(0,180);
+  const place=canonicalTrainingLocation(event.location).trim().replace(/\s+/gu,' ').slice(0,180);
   return [title+'.', [date,time,place].filter(Boolean).join(' · '), comment.trim()].filter(Boolean).join('\n');
 }
 
@@ -104,7 +105,7 @@ export function createScheduleCancellation({state,canNotifyTelegram,connectionFo
         preview.textContent=cancellationText(event,day,time,commentText());
       };
       audience.append(...[group&&append(statuses,count,list),preview].filter(Boolean));
-      form.append(text([day,time,event.location].filter(Boolean).join(' · ')),
+      form.append(text([day,time,canonicalTrainingLocation(event.location)].filter(Boolean).join(' · ')),
         text('Встреча будет убрана из расписания и Google Календаря.'),
         append(el('label',null,'checkbox'),includeComment,el('span','Комментарий к отмене')),comment);
       if(mayNotify){
