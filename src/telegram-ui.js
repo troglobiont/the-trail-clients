@@ -1,11 +1,11 @@
 import {confirmedContact,normalizeSearch,TEMPLATES} from './core.js';
 import {telegramPeer} from './client-details.js';
 import {isTeamMember} from './team.js';
-import {telegramDialogPerson,linkedTelegramPeople,sortTelegramDialogs,telegramUnread,telegramContactDays,matchesTelegramChat,TELEGRAM_CHAT_SCOPES,TELEGRAM_CHAT_SEGMENTS} from './telegram-dialogs.js';
+import {telegramDialogPerson,linkedTelegramPeople,sortTelegramDialogs,telegramUnread,telegramContactDays,matchesTelegramChat,TELEGRAM_CHAT_SCOPES,TELEGRAM_CHAT_SEGMENTS,TELEGRAM_PING_DAYS} from './telegram-dialogs.js';
 import {belgradeGroupIds,broadcastClients,broadcastGroups,broadcastPreview,MESSAGE_LIMIT,saveBroadcastGroup,SHORT_NAME} from './telegram-groups.js';
 import {inlineSelect} from './inline-select.js';
 import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun,closeBroadcastRun,broadcastHistory,broadcastHistoryCounts,historyContinuation,historyRequestKey,resumeBroadcastHistory} from './telegram-broadcast.js';
-import {TIMEZONE} from './model-utils.js';
+import {TIMEZONE,localDate} from './model-utils.js';
 import {createDirectTelegramUI} from './telegram-direct-ui.js';
 import {sameTelegramDestination,telegramDeliveryNotice} from './telegram-delivery.js';
 
@@ -16,7 +16,7 @@ function messageDate(client){
 }
 
 export function createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,clientPanel,send,canManage,canConnect,navigate,bindPerson,openTeam,connectionForSend,openConnection}){
-  let mode='dialogs',groupId='',query='',selectedId='',scope='active',segment='all',oldestFirst=false,limit=20,historyLimit=6,refreshing=false,sending=false,dialogListDraw=null,unreadBadge=null;
+  let mode='dialogs',groupId='',query='',selectedId='',scope='active',segment='all',pingEnabled=false,pingDays=7,oldestFirst=false,limit=20,historyLimit=6,refreshing=false,sending=false,dialogListDraw=null,unreadBadge=null;
   const draft=()=>({template:'',excluded:new Set(),custom:{},approved:new Set()});
   let campaign=draft();
   const greetings=['Привет! Как дела? Как самочувствие?',...TEMPLATES];
@@ -142,7 +142,7 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
   async function resetChats(){
     guard();
     await direct.leave();
-    mode='dialogs';selectedId='';query='';scope='active';segment='all';oldestFirst=false;limit=20;
+    mode='dialogs';selectedId='';query='';scope='active';segment='all';pingEnabled=false;pingDays=7;oldestFirst=false;limit=20;
     render();
     if(direct.enabled()){await direct.refreshStatus();await direct.refreshSummaries({force:true});}
     else if(canConnect())await refreshActivity();
@@ -194,20 +194,31 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       segmentSelect=inlineSelect(document,TELEGRAM_CHAT_SEGMENTS,segment,'Формат занятий');
     const sort=button(oldestFirst?'Давние сверху':'Свежие сверху',()=>{oldestFirst=!oldestFirst;limit=20;draw();},'subtle tg-dialog-sort');
     const count=text('');
+    const ping=button('Пинг',()=>{
+      pingEnabled=!pingEnabled;
+      if(pingEnabled){scope='active';scopeSelect.set('active');oldestFirst=true;}
+      else oldestFirst=false;
+      limit=20;draw();
+    },'subtle tg-ping-toggle');
+    const thresholds=TELEGRAM_PING_DAYS.map(days=>({days,control:button('> '+days+' дн.',()=>{pingDays=days;limit=20;draw();},'subtle')}));
+    const pingFilters=append(el('div',null,'segmented tg-ping-filters'),...thresholds.map(({control})=>control));
     const filters=append(el('div',null,'tg-dialog-filters'),scopeSelect.element,segmentSelect.element);
     const draw=()=>{
-      const words=search.value.trim().split(/\s+/).map(normalizeSearch).filter(Boolean),s=state();
-      filters.hidden=words.length>0;
+      const words=search.value.trim().split(/\s+/).map(normalizeSearch).filter(Boolean),s=state(),today=localDate();
+      filters.hidden=ping.hidden=words.length>0;
+      pingFilters.hidden=!pingEnabled||words.length>0;
+      ping.setAttribute('aria-pressed',String(pingEnabled));
+      for(const {days,control} of thresholds)control.setAttribute('aria-pressed',String(days===pingDays));
       sort.textContent=oldestFirst?'Давние сверху':'Свежие сверху';sort.setAttribute('aria-pressed',String(oldestFirst));
       const people=Object.values(s.clients).filter(person=>telegramDialogPerson(person)&&
         (telegramPeer(person.telegram?.peerId)||words.length)&&
         (words.length?words.every(word=>normalizeSearch([person.name,...(person.aliases||[]),person.telegram?.username,person.telegramAddressing?.shortName].filter(Boolean).join(' ')).includes(word)):
-          matchesTelegramChat(s,person,{scope,segment,summary:direct.summary(person)})));
-      const clients=sortTelegramDialogs(people,direct.summary,{oldestFirst});
+          matchesTelegramChat(s,person,{scope:pingEnabled?'ping':scope,segment,summary:direct.summary(person),today,pingDays})));
+      const clients=sortTelegramDialogs(people,direct.summary,{oldestFirst,confirmedOnly:pingEnabled&&!words.length});
       count.textContent=words.length?'Найдено · '+clients.length:'Переписок · '+clients.length;
       list.replaceChildren(...clients.slice(0,limit).map(person=>{
         const bound=telegramPeer(person.telegram?.peerId),last=messageDate(person),summary=direct.summary(person),unread=telegramUnread(summary);
-        const days=bound?telegramContactDays(person,summary):null;
+        const days=bound?telegramContactDays(person,summary,today):null;
         const age=bound?el('span',days===null?'Нет данных':days===0?'Сегодня':days+' дн.','tg-dialog-age'+(days===null||days===0?' muted':'')):null;
         if(age)age.setAttribute('aria-label',days===null?'Дата последнего общения неизвестна':days===0?'Общались сегодня':'Последнее общение '+days+' дн. назад');
         const item=button('',()=>bound?openChat(person.id):bindPerson(person,()=>openChat(person.id)),'tg-dialog'+(unread?' tg-dialog-unread':''));
@@ -220,12 +231,12 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
           append(el('span',null,'tg-dialog-right'),append(el('span',null,'tg-dialog-age-row'),age,unread&&el('span',String(unread),'tg-unread')),date&&text((receipt?receipt+' ':'')+date)));
       }),...(!clients.length?[text('Переписок не найдено.')]:[]),...(clients.length>limit?[button('Показать ещё',()=>{limit+=20;draw();},'subtle')]:[]));
     };
-    scopeSelect.element.addEventListener('change',()=>{scope=scopeSelect.value;segment='all';segmentSelect.set('all');limit=20;draw();});
+    scopeSelect.element.addEventListener('change',()=>{scope=scopeSelect.value;segment='all';segmentSelect.set('all');pingEnabled=false;limit=20;draw();});
     segmentSelect.element.addEventListener('change',()=>{segment=segmentSelect.value;limit=20;draw();});
     dialogListDraw=()=>{if(list.isConnected)draw();};
     search.addEventListener('input',()=>{query=search.value;limit=20;draw();});draw();
     return append(area,direct.enabled()&&!direct.connected()&&button('Подключение Telegram',openConnection,'subtle'),search,filters,
-      append(el('div',null,'row between tg-dialog-sort-row'),count,sort),list);
+      append(el('div',null,'row between tg-dialog-sort-row'),count,ping,sort),pingFilters,list);
   }
 
   async function executeBroadcast(run,progress,{recipientIds,onlyWaiting=false}={}){
