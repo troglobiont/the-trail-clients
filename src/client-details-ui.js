@@ -384,7 +384,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     if(compact)fold.classList.add('athlete-goals-fold');
     return fold;
   }
-  function races({participantId,visibleClient=()=>true}={}) {
+  function races({participantId,visibleClient=()=>true,heading}={}) {
     const page=el('div',null,'race-page stack'),current=state();
     const catalog=raceCatalog(current,{includeRecommended:true}).map(race=>{
       const shortName=race.shortName || (/mitja marat[oó].*barcelona|barcelona.*half marathon/i.test(race.name)
@@ -576,7 +576,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       return ()=>commit(s=>C.defineRace(s,{name:name.value,date:date.value,place:place.value,region:region.value,discipline:discipline.value}));
     }),'subtle');
     query.setAttribute('aria-label','Поиск старта или участника');
-    append(page,append(el('div',null,'page-title'),el('h1','Старты'),create),query,
+    append(page,heading?heading(create):append(el('div',null,'page-title'),el('h1','Старты'),create),query,
       append(el('div',null,'race-filter-box'),quick,append(el('div',null,'race-filter-head'),secondary,yearMenu)),
       append(el('div',null,'race-list-tools'),view,history),list);
     setView();refresh();return page;

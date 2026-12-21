@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,shareTaskWithAthlete} from '../src/core.js';
-import {assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
+import {adminSections,assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService,stopService} from '../src/accounting.js';
 import {savePartner,savePartnerAccess} from '../src/partners.js';
 import {emptyPartnerAccess} from '../src/partner-access.js';
@@ -70,6 +70,15 @@ test('role routes do not open hidden pages or another athlete card',()=>{
   assert.equal(previewRoute('#admin/tariffs',{role:'coach'}),'#admin');
   assert.equal(previewRoute('#admin/tariffs',personal),'#club');
   assert.equal(previewRoute('#admin',personal),'#club');
+  for(const section of ['client-groups','training-import','task-types']){
+    assert.equal(previewRoute('#admin/'+section,{role:'superadmin'}),'#admin/'+section);
+    for(const role of ['coach','accountant'])assert.equal(previewRoute('#admin/'+section,{role}),'#admin');
+    assert.equal(previewRoute('#admin/'+section,personal),'#club');
+  }
+  for(const role of ['superadmin','coach','accountant']){
+    assert.equal(previewRoute('#partners',{role}),'#admin/partners');
+    for(const {key} of adminSections(role))assert.equal(previewRoute('#admin/'+key,{role}),'#admin/'+key);
+  }
   assert.equal(previewRoute('#club',personal),'#club');
   assert.equal(previewRoute('#profile/details',personal),'#profile/details');
   assert.equal(previewRoute('#partners/some-partner',{...personal,partnerAccess:true}),'#partners/some-partner');
