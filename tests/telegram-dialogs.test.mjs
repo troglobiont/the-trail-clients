@@ -65,3 +65,24 @@ test('days without Telegram contact follow Belgrade calendar dates and confirmed
   assert.equal(telegramContactDays({...client,telegramActivity:{peerId:'999',at:'2026-12-18T12:00:00Z'},lastContact:{channel:'Телефон',at:'2026-12-19T12:00:00Z'}},null,today),null);
   assert.equal(telegramContactDays(client,{last:{...message,status:'failed'}},today),null);
 });
+
+
+test('ping selects only active linked clients strictly beyond each contact threshold',()=>{
+  const today='2026-12-21',active={...client,status:'Активный',format:'Очно',group:'Да',telegramActivity:{peerId:'101',at:'2026-12-06T12:00:00Z'}};
+  const s={clients:{client:active}};
+  const match=(person,pingDays,summary,segment='all')=>matchesTelegramChat(s,person,{scope:'ping',pingDays,summary,today,segment});
+  assert.equal(match(active,7),true);assert.equal(match(active,14),true);assert.equal(match(active,30),false);
+  assert.equal(match({...active,telegramActivity:{peerId:'101',at:'2026-12-07T12:00:00Z'}},14),false);
+  assert.equal(match({...active,status:'На паузе'},7),false);
+  assert.equal(match({...active,status:'Завершил'},7),false);
+  assert.equal(match({...active,engagement:'occasional'},7),false);
+  assert.equal(match({...active,role:'Тренер'},7),false);
+  assert.equal(match({...active,telegram:null},7),false);
+  assert.equal(match({...active,telegramActivity:null},7),false);
+  assert.equal(match(active,7,{last:{status:'sent',date:Date.parse('2026-12-20T12:00:00Z')/1000}}),false);
+  assert.equal(match(active,7,{last:{status:'pending',date:Date.parse('2026-12-20T12:00:00Z')/1000}}),true);
+  assert.equal(match(active,7,null,'group'),true);assert.equal(match(active,7,null,'online'),false);
+  const moreDistant={...active,id:'older',telegramActivity:{peerId:'101',at:'2026-11-10T12:00:00Z'}};
+  const pending={last:{status:'pending',date:Date.parse('2026-12-20T12:00:00Z')/1000}};
+  assert.deepEqual(sortTelegramDialogs([active,moreDistant],person=>person===moreDistant?pending:null,{oldestFirst:true,confirmedOnly:true}).map(person=>person.id),['older','client']);
+});
