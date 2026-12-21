@@ -3,6 +3,8 @@ import {normalizeSearch} from './core.js';
 import {athleteScheduleKinds} from './calendar-ui.js';
 import {mapsAnchor} from './training-venues-ui.js';
 import {exerciseGuidePanel} from './exercise-guides.js';
+import {builderChart} from './training-builder-chart.js';
+import {PROTOCOL_FIELDS} from './training-week.js';
 import {
   ASSIGNMENT_MAX_BYTES,compareTrainingSessions,parseTrainingAssignment,trainingAssignmentFor,isHiddenTrainingSession,visibleTrainingAssignment
 } from './training-assignment.js';
@@ -13,9 +15,15 @@ const dateObject=day=>new Date(day+'T12:00:00Z');
 export const athleteWeekStart=day=>addDays(day,-((dateObject(day).getUTCDay()+6)%7));
 
 export function athletePlanSessions(state,clientId,sessions,groupWeek){
-  const matching=new Set((groupWeek?.sessions||[]).map(session=>session.day+'|'+normalizeSearch(session.title)));
+  const groupTitle=title=>normalizeSearch(title.replace(/\s*\(easy mode\)\s*$/iu,''));
+  const groupSessions=groupWeek?.sessions||[];
+  const matches=session=>{
+    const sameDay=groupSessions.filter(item=>item.day===session.day);
+    return sameDay.some(item=>normalizeSearch(item.title)===normalizeSearch(session.title))
+      ||sameDay.filter(item=>groupTitle(item.title)===groupTitle(session.title)).length===1;
+  };
   return sessions.map(session=>session.kind==='external'?{...session,subtitle:'Внешняя нагрузка'}:
-    !session.kind&&matching.has(session.day+'|'+normalizeSearch(session.title))
+    !session.kind&&matches(session)
     && athleteScheduleKinds(state,clientId,session.day).includes('group')?{...session,kind:'group'}:session);
 }
 
@@ -32,13 +40,15 @@ export function combineAthleteWeek(assignments,meetings){
     const assignment=candidates?.length===1&&candidates[0];
     if(!assignment||assignment.day!==meeting.day)return meeting;
     consumed.add(assignment.id);
-    return {...meeting,title:assignment.title,description:assignment.description,
+    return {...meeting,title:assignment.title,description:assignment.description,assignedWorkoutId:assignment.id,
       ...(assignment.exerciseGuides&&{exerciseGuides:assignment.exerciseGuides}),...(assignment.trainingPeaks&&{trainingPeaks:assignment.trainingPeaks})};
   });
   return [...assignments.filter(item=>!consumed.has(item.id)),...scheduled].sort((left,right)=>
     compareTrainingSessions(left,right)||Number(!left.start)-Number(!right.start)||
     (left.start&&right.start?Date.parse(left.start)-Date.parse(right.start):0));
 }
+
+export const availableGroupMeeting=item=>item.kind==='group'&&Boolean(item.calendarEventId&&item.start)&&!item.assignedWorkoutId;
 
 export function createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,navigate,message,readWeek,publishWeek,importWeeks,readAthleteMeetings,readGroupWeek,readPortalResults}){
   const range=week=>formatDate(week.weekStart)+' — '+formatDate(addDays(week.weekStart,6))+' · '+week.weekStart.slice(0,4);
@@ -61,7 +71,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       steps.length&&append(el('details',null,'fold'),el('summary','Builder · '+steps.length+' шагов'),append(el('ol'),...steps)),
       valueRows.length&&append(el('details',null,'fold'),el('summary','Плановые параметры'),append(el('div',null,'stack'),...valueRows)));
   }
-  function weekPanel(week,{preferredId,preferredDay,weekList,individualDots=false,onSelect,describe=session=>session.description,emptyDay=()=> 'Тренировка не назначена'}={}){
+  function weekPanel(week,{preferredId,preferredDay,weekList,groupWeek,individualDots=false,onSelect,describe=session=>session.description,emptyDay=()=> 'Тренировка не назначена'}={}){
     const today=localDate();
     const dates=Array.from({length:7},(_,index)=>addDays(week.weekStart,index));
     const dayBar=el('div',null,'training-calendar-days');
@@ -74,15 +84,34 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     const selected=week.sessions.find(session=>session.id===preferredId);
     const dayControls=[],sessionControls=[];
 
+    function clubMeetingPanel(day,meetings,personal){
+      if(!meetings.length)return null;
+      const matching=personal.some(item=>item.kind==='group'&&!item.start)&&meetings.some(item=>!item.cancelled);
+      const protocol=groupWeek?.sessions.filter(item=>item.day===day)||[];
+      return append(el('details',null,'athlete-club-meetings'),
+        el('summary',(matching?'Группа · варианты встречи':'Групповые встречи')+' · '+meetings.length),
+        text(matching?'Варианты времени и места для личного задания.':personal.length?'Сверь участие в группе со своим личным планом.':'Расписание клуба на этот день.'),
+        ...meetings.map(item=>append(el('div',null,'athlete-club-meeting stack'),
+          el('strong',item.subtitle||item.title),item.cancelled&&text('Отменена','warning-text small'),mapsAnchor(el,item.mapUrl))),
+        protocol.length&&append(el('details',null,'fold'),el('summary','Протокол группы'),...protocol.map(item=>append(el('div',null,'stack'),
+          el('strong',item.title),el('p',[...PROTOCOL_FIELDS.flatMap(([key,label])=>item[key]?[label+'\n'+item[key]]:[]),
+            ...(item.variants||[]).map(variant=>variant.label+'\n'+variant.protocol)].join('\n\n'),'training-calendar-description')))));
+    }
+
     function show(day,session){
       onSelect?.(day,session?.id);
       for(const [date,control] of dayControls)control.setAttribute('aria-pressed',String(date===day));
       for(const [item,control] of sessionControls)control.setAttribute('aria-pressed',String(item===session));
-      const workouts=weekList?week.sessions.filter(item=>item.day===day):session?[session]:[];
+      const dayItems=week.sessions.filter(item=>item.day===day);
+      const club=weekList?dayItems.filter(availableGroupMeeting):[];
+      const workouts=weekList?dayItems.filter(item=>!availableGroupMeeting(item)):session?[session]:[];
       const sections=workouts.map(item=>{
         const description=describe(item);
         return append(el('section',null,'stack training-calendar-workout'),el('h2',item.title),
-          item.subtitle&&text(item.subtitle),mapsAnchor(el,item.mapUrl),description&&el('p',description,'training-calendar-description'),sourcePanel(item),
+          weekList&&text(item.assignedWorkoutId||item.start?'Назначенная встреча':item.kind==='group'?'Личный план · по теме совпадает с протоколом группы':'Личный план'),
+          item.subtitle&&text(item.subtitle),item.cancelled&&text('Встреча отменена','warning-text small'),mapsAnchor(el,item.mapUrl),
+          item.trainingPeaks?.builder?.length&&builderChart({el,append,text,button},item.trainingPeaks.builder),
+          description&&el('p',description,'training-calendar-description'),sourcePanel(item),
           exerciseGuidePanel({el,append,button,text},item.exerciseGuides),
           item.portalResult&&append(el('section',null,'stack'),el('strong','Отметка спортсмена'),
             text({completed:'Выполнено',partial:'Выполнено частично',skipped:'Пропущено'}[item.portalResult.status]),
@@ -90,13 +119,17 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       });
       detail.replaceChildren(
         text(dateFormat.format(dateObject(day))+(day===today?' · Сегодня':'')),
-        ...(sections.length?sections:[el('h2',emptyDay(day))])
+        ...(sections.length?sections:[el('h2',club.length?'Личных заданий и встреч на этот день нет':emptyDay(day))]),
+        ...[clubMeetingPanel(day,club,workouts)].filter(Boolean)
       );
       return sections[workouts.indexOf(session)]||detail;
     }
 
     for(const day of dates){
-      const workouts=week.sessions.filter(session=>session.day===day),first=workouts[0];
+      const all=week.sessions.filter(session=>session.day===day);
+      const workouts=weekList?all.filter(item=>!availableGroupMeeting(item)):all;
+      const clubs=weekList?all.filter(availableGroupMeeting):[];
+      const first=workouts[0]||clubs[0];
       const dots=el('span',null,'training-calendar-dots');
       dots.setAttribute('aria-hidden','true');
       for(const workout of individualDots?workouts:workouts.slice(0,1)){
@@ -106,12 +139,14 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       }
       const control=append(button('',()=>show(day,first),'training-calendar-date'),
         el('span',dayFormat.format(dateObject(day))),el('strong',String(Number(day.slice(-2)))),dots);
-      control.setAttribute('aria-label',dateFormat.format(dateObject(day))+(day===today?', сегодня':'')+(first?', тренировок: '+workouts.length:''));
+      control.setAttribute('aria-label',dateFormat.format(dateObject(day))+(day===today?', сегодня':'')+(workouts.length?(weekList?', назначений: ':', тренировок: ')+workouts.length:'')+(clubs.length?', групповых встреч: '+clubs.length:''));
+      if(clubs.length){const dot=el('span',null,'training-calendar-dot training-calendar-club-dot');dot.dataset.kind='group';dots.append(dot);}
       if(day===today)control.setAttribute('aria-current','date');
       dayControls.push([day,control]);
       dayBar.append(control);
     }
     for(const session of week.sessions){
+      if(weekList&&availableGroupMeeting(session))continue;
       const control=append(button('',()=>{
         const selectedWorkout=show(session.day,session);
         if(weekList)selectedWorkout.scrollIntoView({block:'start'});
@@ -127,6 +162,10 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       control.lastChild.setAttribute('aria-hidden','true');
       sessionControls.push([session,control]);
       list.append(control);
+    }
+    if(weekList)for(const day of dates){
+      const clubs=week.sessions.filter(item=>item.day===day&&availableGroupMeeting(item));
+      if(clubs.length)list.append(button(formatDate(day)+' · Групповые встречи ('+clubs.length+')',()=>{show(day,clubs[0]);detail.querySelector('.athlete-club-meetings').open=true;detail.scrollIntoView({block:'start'});},'subtle'));
     }
     if(!week.sessions.length)list.append(text('На эту неделю нет тренировок.'));
     const initialDay=selected?.day||preferredDay||(dates.includes(today)?today:week.sessions[0]?.day||week.weekStart);
@@ -150,7 +189,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
   async function readAthleteWeek(client,start){
     const dates=Array.from({length:7},(_,i)=>addDays(start,i));
     const connected=Boolean(client.athlete?.trainingPeaksId);
-    const hasGroupPlan=connected&&dates.some(day=>athleteScheduleKinds(state(),client.id,day).includes('group'));
+    const hasGroupPlan=dates.some(day=>athleteScheduleKinds(state(),client.id,day).includes('group'));
     const [published,meetings,protocol]=await Promise.allSettled([
       connected?readWeek(client.id,false,start).then(value=>checkedPublication(value,client)):null,
       readAthleteMeetings(client.id,start),hasGroupPlan?readGroupWeek(start):null
@@ -160,9 +199,9 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     const plan=visibleTrainingAssignment(remote&&(!local||remote.checkedAt>=local.checkedAt)?remote:local);
     const group=protocol.value?.weekStart===start?protocol.value:null;
     const sessions=athletePlanSessions(state(),client.id,plan?.sessions||[],group);
-    return {sessions:combineAthleteWeek(sessions,meetings.value?.sessions||[]),hasPlan:Boolean(plan),
+    return {sessions:combineAthleteWeek(sessions,meetings.value?.sessions||[]),hasPlan:Boolean(plan),groupWeek:group,
       planUnavailable:published.status==='rejected',meetingsUnavailable:meetings.status==='rejected',
-      savedMeetings:meetings.value?.saved};
+      savedMeetings:meetings.value?.saved,protocolUnavailable:protocol.status==='rejected'};
   }
 
   function athleteCalendar(client,selectedDay){
@@ -179,8 +218,8 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
     const page=append(el('div',null,'stack-lg'),append(el('header',null,'stack'),el('h1','Календарь'),
       append(el('div',null,'training-calendar-week-nav'),previous,weekLabel,next)),content,notices);
 
-    function draw(sessions){
-      content.replaceChildren(weekPanel({weekStart,sessions},{preferredId,preferredDay,individualDots:true,
+    function draw(sessions,groupWeek){
+      content.replaceChildren(weekPanel({weekStart,sessions},{preferredId,preferredDay,groupWeek,individualDots:true,
         weekList:list=>section('Тренировки недели','athlete-week-list-'+client.id,[list]),
         emptyDay:()=> 'В календаре нет занятий на этот день',
         onSelect:(day,id)=>{preferredDay=day;preferredId=id;}}));
@@ -196,8 +235,9 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
         !week.hasPlan&&client.athlete?.trainingPeaksId&&text('План на эту неделю пока не опубликован.'),
         week.meetingsUnavailable?text('Не удалось обновить встречи.','warning-text small'):
           week.savedMeetings&&text('Встречи показаны из сохранённого расписания.'),
-        (week.planUnavailable||week.meetingsUnavailable)&&row(button('Повторить',refresh,'subtle')));
-      draw(week.sessions);
+        week.protocolUnavailable&&text('Не удалось загрузить протокол группы.','warning-text small'),
+        (week.planUnavailable||week.meetingsUnavailable||week.protocolUnavailable)&&row(button('Повторить',refresh,'subtle')));
+      draw(week.sessions,week.groupWeek);
     }
 
     function openWeek(start,day){
@@ -205,7 +245,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       weekLabel.textContent=range({weekStart});
       const plan=savedWeek(client,start);
       preferredDay=day;preferredId=null;
-      if(plan)draw(athletePlanSessions(state(),client.id,plan.sessions));
+      if(plan)draw(athletePlanSessions(state(),client.id,visibleTrainingAssignment(plan).sessions));
       else content.replaceChildren();
       void refresh();
     }

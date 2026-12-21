@@ -19,7 +19,7 @@ import {birthdayGreeting,birthdayReminders,normalizeTelegramUsername,pingActivit
 import {cloudConfig} from './cloud-config.js';
 import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_ROUTE,CALENDAR_REVIEW_SECTION,CALENDAR_TODAY_ROUTE,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
-import {athleteWeekStart,createTrainingCalendarUI} from './training-calendar-ui.js';
+import {athleteWeekStart,availableGroupMeeting,createTrainingCalendarUI} from './training-calendar-ui.js';
 import {todoPeriodEntries} from './todo-period.js';
 import {taskCategory,taskCategories} from './task-category.js';
 import {createPartnersUI} from './partners-ui.js';
@@ -1523,14 +1523,15 @@ function athleteToday(client){
   async function showWorkouts(){
     const week=await trainingCalendarUI.readAthleteWeek(client,start);
     if(!page.isConnected)return;
-    const entries=week.sessions.filter(item=>item.kind!=='weekly-report');
+    const clubToday=week.sessions.filter(item=>item.day===today&&availableGroupMeeting(item));
+    const entries=week.sessions.filter(item=>item.kind!=='weekly-report'&&!availableGroupMeeting(item));
     const planned=entries.filter(item=>item.day===today);
     const next=entries.find(item=>item.day>today);
     const stale=week.planUnavailable||week.meetingsUnavailable||week.savedMeetings;
     workouts.replaceChildren(...(planned.length?planned.map(workoutCard):
-      [text(stale?'Расписание за сегодня могло не обновиться.':'На сегодня занятий в календаре нет.'),
+      [text(stale?'Расписание за сегодня могло не обновиться.':'На сегодня нет личных заданий и назначенных встреч.'),
        next&&el('h2','Ближайшая тренировка'),next&&workoutCard(next)].filter(Boolean)),
-      ...[stale&&planned.length&&text('Часть расписания может быть устаревшей.'),
+      ...[clubToday.length&&athleteLink('Групповые встречи · '+clubToday.length,'Расписание клуба','#calendar/'+today),stale&&planned.length&&text('Часть расписания может быть устаревшей.'),
         athleteLink('Календарь',null,'#calendar')].filter(Boolean));
   }
   if(paused)status.textContent='Тренировочный план и прогресс на паузе.';

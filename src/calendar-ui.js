@@ -216,7 +216,9 @@ export function createCalendarUI({state, service, readCalendar, writeCalendar, s
       const kind=calendarKind(event);
       return {id:'calendar:'+event.id,calendarEventId:event.id,day,kind,start:event.start,
         title:kind==='group'?'Групповая тренировка':'Персональная · '+TRAINING_KIND_LABELS[kind],
-        subtitle:[timeRange(event),event.location].filter(Boolean).join(' · '),mapUrl:venues.mapUrl(event.location)};
+        subtitle:[timeRange(event),event.location].filter(Boolean).join(' · '),mapUrl:venues.mapUrl(event.location),
+        ...(event.cancelled||event.status==='cancelled'||kind==='group'&&groupStaffing(state(),event)?.cancellation||
+          Object.values(state().tasks).some(task=>task.calendarEvent?.id===event.id&&task.calendarEvent.cancelled)?{cancelled:true}:{})};
     });
     return {sessions, saved:data.mode==='saved'};
   }
