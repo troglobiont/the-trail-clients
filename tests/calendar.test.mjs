@@ -6,7 +6,7 @@ import {localDate} from '../src/model-utils.js';
 import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {telegramConnectionForDelivery,sendTelegramOperation} from '../src/telegram-delivery.js';
-import {athletePlanSessions,availableGroupMeeting,combineAthleteWeek} from '../src/training-calendar-ui.js';
+import {athleteGroupSchedule,athletePlanSessions,availableGroupMeeting,canTrainWithGroup,combineAthleteWeek} from '../src/training-calendar-ui.js';
 import {personalCopyStatus} from '../src/personal-week-copy.js';
 import {calendarEvent} from '../server/calendar-edge.js';
 import {OWNER_COACH,previewGroupScheduleVisible} from '../src/role-preview.js';
@@ -316,4 +316,28 @@ test('club meeting choices remain optional alongside the athlete’s personal wo
   assert.deepEqual(combined.filter(item=>!availableGroupMeeting(item)).map(item=>item.id),['1','2','3']);
   assert.deepEqual(combined.filter(availableGroupMeeting).map(item=>item.id),choices.map(item=>item.id));
   assert.equal(combined.find(item=>item.id==='2').description,'Короткая разминка');
+});
+
+test('the separate group timetable exposes dates, time and place only and links a matching personal workout',()=>{
+  const tue='2026-12-22',sat='2026-12-26';
+  const meeting=(id,day,start,time,location,extra={})=>({id:'calendar:'+id,calendarEventId:id,kind:'group',day,start:day+'T'+start+':00+01:00',time,location,
+    title:'Circle Run',coach:'Тренер',mapUrl:'https://maps.example',description:'Общий протокол',...extra});
+  const morning=meeting('k',tue,'07:00','07:00–08:00','Калемегдан');
+  const later=meeting('s',tue,'09:00','09:00–10:00','Шумице');
+  const saturday=meeting('sat',sat,'10:00','10:00–11:30','Калемегдан');
+  const personal={...morning,id:'calendar:p',kind:'gym'};
+  const schedule=athleteGroupSchedule([saturday,later,personal,morning]);
+  assert.deepEqual(schedule,[{day:tue,time:'07:00–08:00',location:'Калемегдан',cancelled:false},
+    {day:tue,time:'09:00–10:00',location:'Шумице',cancelled:false},
+    {day:sat,time:'10:00–11:30',location:'Калемегдан',cancelled:false}]);
+  const drills={id:'1',day:tue,kind:'group',title:'Drills (easy mode)',description:'СБУ, три серии.',trainingPeaks:{duration:'0:40:00'}};
+  const racePrep={id:'2',day:sat,title:'Предсоревновательная',description:'Кросс 30 мин'};
+  const groupWeek={sessions:[{day:tue,title:drills.title,main:drills.description,duration:'0:40:00'},
+    {day:sat,title:'Circle Run',main:'Круговая',duration:'0:45:00'}]};
+  assert(canTrainWithGroup(drills,groupWeek,schedule));
+  assert(!canTrainWithGroup(racePrep,groupWeek,schedule));
+  assert(!canTrainWithGroup({...drills,description:'Иное задание'},groupWeek,schedule));
+  assert(!canTrainWithGroup(drills,groupWeek,schedule.map(m=>({...m,cancelled:true}))));
+  assert.deepEqual(athleteGroupSchedule([meeting('cancelled',tue,'09:00','09:00–10:00','Шумице',{cancelled:true})]),
+    [{day:tue,time:'09:00–10:00',location:'Шумице',cancelled:true}]);
 });
