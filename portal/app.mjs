@@ -1,3 +1,4 @@
+import {knowledgePage,KNOWLEDGE_ROUTE} from '../src/knowledge-ui.js';
 import {money} from '../src/accounting.js';
 import {exerciseGuidePanel} from '../src/exercise-guides.js';
 import {addDays,validDate,TIMEZONE} from '../src/model-utils.js';
@@ -178,6 +179,18 @@ function coachPage(){
     ...view.questions.map(item=>card(el('strong',item.coach),text(item.text,'description'),
       item.answer?append(el('div',null,'stack'),el('span','Ответ тренера','tag'),text(item.answer.text,'description')):text('Ожидает ответа','muted small'))));
 }
+function clubShortcut(title,description,route){
+  return append(link(null,route,'item card knowledge-shortcut'),el('strong',title),description&&text(description,'muted small'),el('span','›','knowledge-chevron'));
+}
+function clubPage(){
+  return stack(heading('Клуб'),clubShortcut('Тренер','Задать вопрос и посмотреть ответы','#coach'),
+    clubShortcut('База знаний','Тренировки и тестирование',KNOWLEDGE_ROUTE));
+}
+function clubKnowledgePage(){
+  return knowledgePage({route:location.hash,el,append,text,button,navigate:hash=>location.hash=hash,
+    heading:(title,parent)=>append(el('header',null,'knowledge-heading'),link('‹',parent,'knowledge-back'),heading(title)),
+    shortcut:clubShortcut});
+}
 function profilePage(){
   return stack(heading('Мой профиль'),card(el('strong',view.profile.name),text(view.profile.email,'muted break'),
     el('span',view.profile.paused?'На паузе':'Кабинет спортсмена','tag')),
@@ -207,7 +220,8 @@ function render(){
     let key;
     try{key=decodeURIComponent(param||'');}catch{}
     page=trainingPage(view.calendar.sessions.find(item=>item.id===key));
-  } else page=({calendar:calendarPage,payments:paymentsPage,profile:profilePage,coach:coachPage,today:todayPage}[section]||todayPage)();
+  } else if(location.hash===KNOWLEDGE_ROUTE||location.hash.startsWith(KNOWLEDGE_ROUTE+'/'))page=clubKnowledgePage();
+  else page=({calendar:calendarPage,payments:paymentsPage,profile:profilePage,coach:coachPage,club:clubPage,today:todayPage}[section]||todayPage)();
   navigation.hidden=coachLink.hidden=false;
   for(const item of navigation.querySelectorAll('a')){
     if(item.hash==='#'+(section==='training'?'calendar':section||'today'))item.setAttribute('aria-current','page');
