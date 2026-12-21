@@ -30,3 +30,16 @@ test('malformed responses are rejected atomically and never become selectable',a
     assert.equal(picker.selected(),null);assert.deepEqual(view.contacts,[]);assert.ok(view.error);assert.equal(view.busy,false);
   }
 });
+
+test('recipient search and selection verification use the authorized device without Mac',async()=>{
+  const {recipientSearchTransport}=await import('../src/telegram-picker.js');
+  const calls=[];const connection={connected:true,account:{peerId:'101'},transport:'tdlib'};
+  const contact={peerId:'201',displayName:'Тестовый получатель',username:'test_name'};
+  const direct={searchRecipients:async(account,query)=>{calls.push(['search',account,query]);return {contacts:[contact]};},verifyRecipient:async(account,peer)=>{calls.push(['verify',account,peer]);return {contact};}};
+  const transport=recipientSearchTransport(connection,{direct,service:async()=>{throw Error('Mac выключен');},refreshConnection:async kind=>{assert.equal(kind,'tdlib');return connection;}});
+  assert.deepEqual(await transport.search('@test_name'),{contacts:[contact]});
+  assert.deepEqual(await transport.verify(contact),contact);
+  assert.deepEqual(calls,[['search','101','@test_name'],['verify','101','201']]);
+  const changed=recipientSearchTransport(connection,{direct,service:async()=>{},refreshConnection:async()=>({...connection,account:{peerId:'102'}})});
+  await assert.rejects(changed.verify(contact),/Аккаунт Telegram изменился/);
+});

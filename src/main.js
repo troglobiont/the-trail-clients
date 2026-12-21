@@ -4,7 +4,7 @@ import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentSta
 import {createStore,browserAdapter} from './store.js';
 import {createUpdater} from './updates.js';
 import {currentServiceOrigin,parseConnection} from './connection.js';
-import {createRecipientSearch} from './telegram-picker.js';
+import {createRecipientSearch,recipientSearchTransport} from './telegram-picker.js';
 import {failedTelegramAttempt,prepareTelegramAttempt,sameTelegramDestination,telegramDeliveryNotice,requiredTelegramTransport,telegramConnectionForDelivery,sendTelegramOperation} from './telegram-delivery.js';
 import {createTelegramUI} from './telegram-ui.js';
 import {BROADCAST_HISTORY_EVENT,recordBroadcastHistory,updateBroadcastRecipient} from './telegram-broadcast.js';
@@ -2142,19 +2142,19 @@ async function unbindTelegram(c){
 }
 async function bindTelegram(c,onSaved){
   if(ui.busy.has('telegram-'+c.id))throw Error('Дождись завершения отправки');
-  if(!state().settings.serviceURL)throw Error('Сначала подключи личный сервис в настройках');
   if(state().settings.pendingTelegram?.[c.id])throw Error('Сначала проверь предыдущую неподтверждённую отправку');
-  const status=await service('/telegram/status',{});
-  if(!status.connected)throw Error('Сервис доступен, но личный аккаунт Telegram ещё не авторизован');
+  const status=await telegramConnectionForSend();
+  const transport=recipientSearchTransport(status,{direct:window.TrailNative?.telegram,service,refreshConnection:telegramConnectionForSend});
   modal('Переписка в Telegram',(form,setSaveEnabled)=>{
-    const query=input('search',c.telegram?.username?'@'+c.telegram.username:c.telegramHint||c.name,'Имя, @username или +381…');
+    const username=profileTelegramUsername(c);
+    const query=input('search',username?'@'+username:c.telegramHint||c.name,'Имя, @username или +381…');
     query.maxLength=120;query.enterKeyHint='search';query.autocomplete='off';
     const results=el('fieldset',null,'recipient-results'),legend=el('legend','Результаты поиска');
     const selection=text('Найди и выбери получателя. Сообщение при привязке не отправляется.');
     selection.setAttribute('role','status');selection.setAttribute('aria-live','polite');
     let renderedContacts=null;
     const find=button('Найти в Telegram',()=>picker.find());
-    const picker=createRecipientSearch({search:value=>service('/telegram/search',{query:value}),onChange:({contacts,selected,busy,error,searched})=>{
+    const picker=createRecipientSearch({search:transport.search,onChange:({contacts,selected,busy,error,searched})=>{
       setSaveEnabled(!!selected&&!busy);
       find.disabled=busy;find.textContent=busy?'Ищу…':'Найти в Telegram';
       selection.textContent=error||(busy?'Ищу…':selected?'Выбран: '+selected.displayName+(selected.username?' · @'+selected.username:''):contacts.length?'Нажми на нужного человека:':!searched?'Найди и выбери получателя. Сообщение при привязке не отправляется.':'Не найдено. Имя в карточке может отличаться от имени в Telegram. Попробуй имя из переписки, @username или номер с кодом страны.');
@@ -2184,7 +2184,8 @@ async function bindTelegram(c,onSaved){
     return async()=>{
       const selected=picker.selected();
       if(!selected)throw Error('Выбери получателя из результатов поиска');
-      await commit(s=>C.setTelegramBinding(s,c.id,{...selected,accountPeerId:status.account.peerId,verifiedAt:new Date().toISOString()}));
+      const confirmed=await transport.verify(selected);
+      await commit(s=>C.setTelegramBinding(s,c.id,{...confirmed,accountPeerId:status.account.peerId,verifiedAt:new Date().toISOString()}));
       message('Переписка привязана. Сообщений не отправлено.');
     };
   },{onSaved});

@@ -212,7 +212,7 @@ final class TdlibSession {
                 "use_file_database", true, "use_chat_info_database", true, "use_message_database", true,
                 "use_secret_chats", false, "api_id", config.getInt("apiId"), "api_hash", config.getString("apiHash"),
                 "system_language_code", "ru", "device_model", Build.MODEL, "system_version", "Android " + Build.VERSION.RELEASE,
-                "application_version", "THE.TRAIL Clients 0.1.185"));
+                "application_version", "THE.TRAIL Clients 0.1.186"));
             pending.thenAccept(response -> {
                 if ("error".equals(response.optString("@type"))) {
                     parametersSent = false;
@@ -320,6 +320,95 @@ final class TdlibSession {
         if (!"chatTypePrivate".equals(type.optString("@type")) || type.optLong("user_id") != peer)
             throw new IllegalArgumentException("Этот чат не соответствует привязке клиента");
         return chat;
+    }
+
+    static JSONObject projectRecipient(JSONObject user, String ownAccount) throws Exception {
+        JSONObject type = user.optJSONObject("type");
+        long id = user.optLong("id");
+        if (id <= 0 || id > 9007199254740991L || Long.toString(id).equals(ownAccount) ||
+            type == null || !"userTypeRegular".equals(type.optString("@type")) || !user.optBoolean("have_access")) return null;
+        String name = (user.optString("first_name") + " " + user.optString("last_name")).trim();
+        JSONObject usernames = user.optJSONObject("usernames");
+        JSONArray active = usernames == null ? null : usernames.optJSONArray("active_usernames");
+        String username = active == null ? "" : active.optString(0, "");
+        if (name.isEmpty()) name = username.isEmpty() ? "Пользователь Telegram" : "@" + username;
+        return new JSONObject().put("peerId", Long.toString(id)).put("displayName", name)
+            .put("username", username.isEmpty() ? JSONObject.NULL : username);
+    }
+
+    private void addRecipient(java.util.Map<String, JSONObject> results, JSONObject user, String ownAccount) throws Exception {
+        JSONObject recipient = projectRecipient(user, ownAccount);
+        if (recipient != null && results.size() < 10) results.putIfAbsent(recipient.getString("peerId"), recipient);
+    }
+
+    private void addSearchUsers(java.util.Map<String, JSONObject> results, JSONArray ids, String account) throws Exception {
+        if (ids == null) return;
+        for (int i = 0; i < ids.length() && results.size() < 10; i++) {
+            long id = ids.optLong(i);
+            if (id <= 0 || results.containsKey(Long.toString(id)) || Long.toString(id).equals(account)) continue;
+            try { addRecipient(results, request(object("getUser", "user_id", id)), account); }
+            catch (TdError error) { if (error.code != 400 && error.code != 404) throw error; }
+        }
+    }
+
+    private void addSearchChat(java.util.Map<String, JSONObject> results, JSONObject chat, String account) throws Exception {
+        JSONObject type = chat.optJSONObject("type");
+        if (type == null || !"chatTypePrivate".equals(type.optString("@type"))) return;
+        long userId = type.optLong("user_id");
+        if (userId <= 0 || results.containsKey(Long.toString(userId)) || Long.toString(userId).equals(account)) return;
+        try { addRecipient(results, request(object("getUser", "user_id", userId)), account); }
+        catch (TdError error) { if (error.code != 400 && error.code != 404) throw error; }
+    }
+
+    private void addSearchChats(java.util.Map<String, JSONObject> results, JSONArray ids, String account) throws Exception {
+        if (ids == null) return;
+        for (int i = 0; i < ids.length() && results.size() < 10; i++) {
+            long id = ids.optLong(i);
+            if (id <= 0 || results.containsKey(Long.toString(id)) || Long.toString(id).equals(account)) continue;
+            try { addSearchChat(results, request(object("getChat", "chat_id", id)), account); }
+            catch (TdError error) { if (error.code != 400 && error.code != 404) throw error; }
+        }
+    }
+
+    JSONObject searchRecipients(String expectedAccount, String rawQuery) throws Exception {
+        requireAccount(expectedAccount);
+        String query = rawQuery == null ? "" : rawQuery.trim().replaceAll("\\s+", " ");
+        if (query.length() < 2 || query.length() > 120) throw new IllegalArgumentException("Введи имя, @username или телефон с кодом страны");
+        if (query.matches("(?i)^(https?://)?(t\\.me|telegram\\.me)/.+"))
+            query = query.replaceFirst("(?i)^(https?://)?(t\\.me|telegram\\.me)/", "@").replaceFirst("[/?#].*$", "");
+        java.util.Map<String, JSONObject> results = new java.util.LinkedHashMap<>();
+        if (query.startsWith("+")) {
+            String phone = query.replaceAll("[ ()-]", "");
+            if (!phone.matches("\\+[1-9][0-9]{6,14}")) throw new IllegalArgumentException("Проверь номер с кодом страны");
+            try { addRecipient(results, request(object("searchUserByPhoneNumber", "phone_number", phone, "only_local", false)), expectedAccount); }
+            catch (TdError error) { if (error.code != 404 && error.code != 400) throw error; }
+        } else if (query.startsWith("@")) {
+            String username = query.substring(1);
+            if (!username.matches("[A-Za-z0-9_]{2,32}")) throw new IllegalArgumentException("Проверь @username");
+            try { addSearchChat(results, request(object("searchPublicChat", "username", username)), expectedAccount); }
+            catch (TdError error) { if (error.code != 400 && error.code != 404) throw error; }
+        } else {
+            addSearchUsers(results, request(object("searchContacts", "query", query, "limit", 30)).optJSONArray("user_ids"), expectedAccount);
+            if (results.size() < 10) addSearchChats(results, request(object("searchChats", "query", query, "limit", 30)).optJSONArray("chat_ids"), expectedAccount);
+            if (results.size() < 10) {
+                try { addSearchChats(results, request(object("searchChatsOnServer", "query", query, "limit", 30)).optJSONArray("chat_ids"), expectedAccount); }
+                catch (TdError error) { if (results.isEmpty()) throw error; }
+            }
+            if (results.isEmpty()) addSearchChats(results, request(object("searchPublicChats", "query", query)).optJSONArray("chat_ids"), expectedAccount);
+        }
+        JSONArray contacts = new JSONArray();
+        for (JSONObject recipient : results.values()) contacts.put(recipient);
+        return new JSONObject().put("contacts", contacts);
+    }
+
+    JSONObject verifyRecipient(String expectedAccount, String peerId) throws Exception {
+        requireAccount(expectedAccount);
+        long userId = peer(peerId);
+        JSONObject recipient = projectRecipient(request(object("getUser", "user_id", userId)), expectedAccount);
+        if (recipient == null || !peerId.equals(recipient.getString("peerId"))) throw new IllegalArgumentException("Получатель Telegram недоступен");
+        privateChat(userId, true);
+        observedPeers.add(userId);
+        return new JSONObject().put("contact", recipient);
     }
 
     private void loadDialogs() throws Exception {
