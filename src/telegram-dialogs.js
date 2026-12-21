@@ -1,5 +1,8 @@
 import {telegramPeer} from './client-details.js';
 import {isTeamMember} from './team.js';
+import {clientSection} from './core.js';
+import {activeService,clientServices,tariffKey} from './accounting.js';
+import {localDate} from './model-utils.js';
 
 export function telegramDialogPerson(person){
   return Boolean(person&&!person.mergedInto&&(person.role==='Клиент'||isTeamMember(person)));
@@ -18,6 +21,30 @@ export function telegramDialogTime(person,summary){
   const contact=person.lastContact?.channel==='Telegram'?person.lastContact.at:null;
   return summary?.last?.date*1000||Date.parse(activity)||Date.parse(contact)||0;
 }
-export function sortTelegramDialogs(people,summaryFor){
-  return [...people].sort((a,b)=>telegramDialogTime(b,summaryFor(b))-telegramDialogTime(a,summaryFor(a))||a.name.localeCompare(b.name,'ru'));
+export function sortTelegramDialogs(people,summaryFor,{oldestFirst=false}={}){
+  return [...people].sort((a,b)=>(oldestFirst?-1:1)*(telegramDialogTime(b,summaryFor(b))-telegramDialogTime(a,summaryFor(a)))||a.name.localeCompare(b.name,'ru'));
+}
+
+export const TELEGRAM_CHAT_SCOPES=[['active','Активные'],['all','Все'],['unread','Непрочитанные'],
+  ['paused','На паузе'],['pending','Ожидают / уточнить'],['occasional','Разовые'],['archive','Архив'],['team','Команда']];
+export const TELEGRAM_CHAT_SEGMENTS=[['all','Все форматы'],['group','Группа'],['online','Онлайн'],['personal','Персональные'],['gym','Зал'],['outside','Улица']];
+
+export function telegramChatSegments(state,person,today=localDate()){
+  if(person.role!=='Клиент')return [];
+  const services=clientServices(state,person.id).filter(service=>!service.oneOff&&activeService(service,today));
+  const tariffs=new Set(services.map(tariffKey)),format=person.currentFormat||person.format;
+  const gym=tariffs.has('personal-gym')||!services.length&&person.personal==='gym';
+  const outside=tariffs.has('personal-outside')||!services.length&&person.personal==='outside';
+  return [
+    (tariffs.has('belgrade')||!services.length&&person.group==='Да'&&format==='Очно')&&'group',
+    (format==='Дистанционно'||['online','coaching','trainingpeaks'].some(key=>tariffs.has(key)))&&'online',
+    (gym||outside)&&'personal',gym&&'gym',outside&&'outside'
+  ].filter(Boolean);
+}
+
+export function matchesTelegramChat(state,person,{scope='active',segment='all',summary,today=localDate()}={}){
+  if(!telegramDialogPerson(person))return false;
+  const category=clientSection(person);
+  const matchesScope=scope==='all'||scope==='unread'&&telegramUnread(summary)>0||scope===category;
+  return matchesScope&&(segment==='all'||telegramChatSegments(state,person,today).includes(segment));
 }

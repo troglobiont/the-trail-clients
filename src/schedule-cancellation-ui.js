@@ -18,7 +18,7 @@ export async function notifyCancellation({connectionForSend,sendOperation,state,
     if(!sameTelegramDestination(state().clients[client.id]?.telegram,binding))
       error='Привязка Telegram изменилась';
     else if(!status?.connected||status.transport!=='tdlib')
-      error=connectionError||'Подключи Telegram через TG → Настройки';
+      error=connectionError||'Подключи Telegram через Настройки → Агент и Telegram';
     else if(!binding.accountPeerId||binding.accountPeerId!==status.account?.peerId)
       error='Проверь привязку к подключённому аккаунту Telegram';
     else {
@@ -112,7 +112,7 @@ export function createScheduleCancellation({state,canNotifyTelegram,connectionFo
         if(!notify.disabled)form.append(text('Сообщение отправится после подтверждения отмены.'));
         else form.append(text(!clients.length
           ? group?'Для этой встречи в календаре спортсменов не найдены участники.':'Уточни клиента в карточке тренировки.'
-          :!available.length?'У получателей нет привязки к Telegram.':'Подключи Telegram через TG → Настройки.'));
+          :!available.length?'У получателей нет привязки к Telegram.':'Подключи Telegram через Настройки → Агент и Telegram.'));
       }
       for(const control of [notify,includeComment,comment,...choices.map(({check})=>check)])control.addEventListener('input',update);
       update();

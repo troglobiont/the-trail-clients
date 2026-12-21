@@ -188,7 +188,7 @@ test('cancellation checks the Telegram session and bound account before sending'
   const client={id:'a',telegram:binding};
   const params={event,body:'Тренировка отменена',state:()=>({clients:{a:client}}),recipients:[{client,binding}],
     sendOperation:async()=>assert.fail('Unverified recipient must not be sent a message')};
-  const offline=await notifyCancellation({...params,connectionForSend:async()=>{throw Error('Войди в Telegram через TG → Настройки');}});
+  const offline=await notifyCancellation({...params,connectionForSend:async()=>{throw Error('Войди в Telegram через Настройки → Агент и Telegram');}});
   assert.match(offline[0].error,/Войди в Telegram/u);
   assert.equal(offline[0].attempt,undefined);
   const differentAccount=await notifyCancellation({...params,connectionForSend:async()=>({connected:true,transport:'tdlib',account:{peerId:'999'}})});

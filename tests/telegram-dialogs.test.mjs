@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {telegramDialogPerson,linkedTelegramPeople,telegramDialogPeers,telegramUnread,telegramDialogTime,sortTelegramDialogs} from '../src/telegram-dialogs.js';
+import {telegramDialogPerson,linkedTelegramPeople,telegramDialogPeers,telegramUnread,telegramDialogTime,sortTelegramDialogs,matchesTelegramChat,telegramChatSegments} from '../src/telegram-dialogs.js';
 const binding=(peerId,accountPeerId='100')=>({peerId,accountPeerId});
 const client={id:'client',name:'Анна',role:'Клиент',telegram:binding('101')};
 const staff={id:'staff',name:'Дарья',role:'Тренер',teamRole:'Организатор',telegram:binding('102'),teamAdmin:{visible:false}};
@@ -19,4 +19,37 @@ test('server summaries move fresh chats up, preserving true unread counts',()=>{
   assert.equal(telegramUnread(summaries.get('102')),3);
   assert.equal(telegramUnread(summaries.get('101')),0);
   assert.equal(telegramUnread(null),0);
+});
+
+
+test('chat filters use live client status, current tariffs and actual online format',()=>{
+  const today='2026-12-21',group={...client,status:'Активный',format:'Очно',group:'Да'},
+    online={...client,id:'online',status:'Активный',format:'Дистанционно'},
+    paused={...client,id:'paused',status:'На паузе',format:'Очно',group:'Да'},
+    personal={...client,id:'personal',status:'Активный',format:'Очно',group:'Да',personal:'gym'},
+    archived={...client,id:'archive',status:'Завершил'},
+    pending={...client,id:'pending',status:'Ожидает старта'};
+  const s={clients:{client:group,online,paused,personal,archived,pending,staff},accounting:{services:{
+    group:{clientId:group.id,kind:'belgrade',startsOn:'2026-11-01'},
+    other:{clientId:personal.id,kind:'personal',place:'Зал',startsOn:'2026-11-01'},
+    ended:{clientId:personal.id,kind:'belgrade',startsOn:'2026-10-01',endsOn:'2026-11-30'},
+    future:{clientId:online.id,kind:'belgrade',startsOn:'2027-01-01'}
+  }}};
+  const filter=(scope,segment='all')=>Object.values(s.clients).filter(person=>matchesTelegramChat(s,person,{scope,segment,today})).map(person=>person.id);
+  assert.deepEqual(filter('active'),['client','online','personal']);
+  assert.deepEqual(filter('active','group'),['client']);
+  assert.deepEqual(filter('active','online'),['online']);
+  assert.deepEqual(filter('active','personal'),['personal']);
+  assert.deepEqual(filter('active','gym'),['personal']);
+  assert.deepEqual(filter('paused'),['paused']);assert.deepEqual(filter('archive'),['archive']);
+  assert.deepEqual(filter('pending'),['pending']);assert.deepEqual(filter('team'),['staff']);
+  assert.deepEqual(telegramChatSegments(s,personal,today),['personal','gym']);
+  assert.equal(matchesTelegramChat(s,paused,{scope:'unread',summary:{unread:2},today}),true);
+  group.status='На паузе';assert.deepEqual(filter('active','group'),[]);assert.deepEqual(filter('paused'),['client','paused']);
+});
+
+test('oldest first includes clients without a recorded contact at the top',()=>{
+  const recent={...client,lastContact:{at:'2026-12-20T12:00:00Z',channel:'Telegram'}};
+  const older={...staff,lastContact:{at:'2026-12-01T12:00:00Z',channel:'Telegram'}};
+  assert.deepEqual(sortTelegramDialogs([recent,unbound,older],()=>null,{oldestFirst:true}).map(p=>p.id),['unbound','staff','client']);
 });
