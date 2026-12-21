@@ -282,7 +282,12 @@ progress{width:100%;height:12px;accent-color:var(--ink)}
 .telegram-addressing .checkbox{font-size:13px;align-items:center;padding:4px 0}
 .telegram-templates{display:grid;gap:0;justify-items:start}
 .tg-page,.tg-broadcast,.tg-dialog-list,.tg-history{grid-template-columns:minmax(0,1fr)}
-.tg-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.tg-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.tg-dialog-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0}
+.tg-dialog-filters>.inline-select>summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tg-dialog-sort-row{gap:4px;min-height:32px}
+button.tg-dialog-sort{min-height:32px;padding:3px 8px}
+.tg-dialog-status{font-size:12px;font-weight:500;color:var(--muted)}
 .tg-tabs button{min-width:0;white-space:nowrap;padding-inline:5px}
 .tg-history-summary{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
 button.tg-history-resume{min-height:36px;padding:3px 7px;border:1px solid var(--control-line,var(--line));font-size:13px;color:var(--warn)}
@@ -787,7 +792,7 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 .tg-page-chat>.tg-tabs,.tg-active-chat>.tg-chat-heading{flex:none}
 .tg-active-chat>.tg-direct-chat{min-height:0}
 .tg-chat-back{flex:0 0 36px;width:36px;min-height:44px;padding:0;font-size:22px}
-.tg-active-chat .tg-chat-heading h2{flex:1;font-size:17px}
+.tg-chat-heading .tg-chat-person{flex:1;min-width:0;padding:3px 4px;text-align:left;font-size:17px;font-weight:650;overflow-wrap:anywhere;line-height:1.3}
 @media(max-height:480px){
   body:has(.tg-page-chat textarea:focus)>.app-header,body:has(.tg-page-chat textarea:focus)>.app-nav{display:none}
 }

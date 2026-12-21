@@ -96,7 +96,8 @@ const detailsUI=createClientDetailsUI({state,ui,el,append,button,row,field,input
   openAthleteEntry:(c,id)=>athleteUI.openEntry(c,id)});
 const telegramUI=createTelegramUI({state,el,append,button,row,field,input,text,section,modal,commit,render,formatDate,openClient,message,service,
   clientPanel:telegramPanel,send:sendTelegramTemplate,navigate,bindPerson:bindTelegram,openTeam:id=>navigate('#admin/team/'+id),
-  canManage:()=>ui.role==='superadmin',canConnect:canSendTelegram,connectionForSend:telegramConnectionForSend});
+  canManage:()=>ui.role==='superadmin',canConnect:canSendTelegram,connectionForSend:telegramConnectionForSend,
+  openConnection:()=>{ui.open.add('settings-services');ui.focusTelegramConnection=true;navigate('#settings');}});
 const accountingUI=createAccountingUI({state,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,navigate,message,importLedger:()=>importDatabase(true),
   canManageTeam:()=>ui.role==='superadmin',
   readAccountingSchedule:month=>calendarUI.accountingSchedule(month),
@@ -2053,7 +2054,7 @@ function telegramAttemptPanel(c,attempt){
       },'subtle')));
 }
 
-function telegramPanel(c){
+function telegramPanel(c,{onUnbound}={}){
   const panel=el('section',null,'stack telegram-panel'),bound=!!c.telegram?.peerId;
   const pending=state().settings.pendingTelegram?.[c.id];
   const shortName=c.telegramAddressing?.shortName?.trim();
@@ -2065,7 +2066,7 @@ function telegramPanel(c){
     panel.append(text('Переписка привязана','telegram-linked small'),el('div',(c.telegram.displayName||'Telegram')+(c.telegram.username?' · @'+c.telegram.username:''),'telegram-recipient'),...detailsUI.telegramOptions(c));
     panel.append(append(el('div',null,'row telegram-controls'),
       button('Изменить',()=>bindTelegram(c),'subtle'),
-      button('Отвязать',()=>unbindTelegram(c),'subtle')));
+      button('Отвязать',async()=>{await unbindTelegram(c);onUnbound?.();},'subtle')));
   }else{
     append(panel,text('Переписка ещё не привязана'),button('Привязать переписку',()=>bindTelegram(c),'subtle'));
     if(pending)panel.append(telegramAttemptPanel(c,pending));
@@ -2300,7 +2301,8 @@ function renderSettings(){
   const services=el('div',null,'stack'),url=input('url',currentServiceOrigin(state().settings.serviceURL)||'','https://…'),token=input('password','','Новый ключ сервиса');
   token.autocomplete='off';
   const agentEnabled=input('checkbox');agentEnabled.checked=!!state().settings.agentEnabled;
-  append(services,field('Адрес твоего сервиса',url),field('Ключ доступа · оставить пустым, чтобы сохранить прежний',token),
+  append(services,telegramUI.connectionPanel()||text('Прямое подключение Telegram доступно в Android-приложении.'),
+    field('Адрес твоего сервиса',url),field('Ключ доступа · оставить пустым, чтобы сохранить прежний',token),
     append(el('label',null,'checkbox'),agentEnabled,el('span','Использовать AI-разбор записей')),
     button('Сохранить подключение',async()=>{
       if(!window.TrailNative?.native)throw Error('Подключения доступны в установленном приложении');
@@ -2452,6 +2454,7 @@ function render(){
   else if(hash==='#settings'){
     root.append(renderSettings());renderUpdate();renderCloudPanel();
     if(ui.focusCloudPanel){ui.focusCloudPanel=false;queueMicrotask(()=>document.getElementById('cloud-panel')?.closest('details')?.scrollIntoView({block:'start'}));}
+    if(ui.focusTelegramConnection){ui.focusTelegramConnection=false;queueMicrotask(()=>document.querySelector('[data-fold-key="settings-services"]')?.scrollIntoView({block:'start'}));}
   }
   else root.append(renderTodo());
   renderedPage=hash;
