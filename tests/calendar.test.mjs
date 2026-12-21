@@ -6,7 +6,7 @@ import {localDate} from '../src/model-utils.js';
 import {athleteScheduleEntries, athleteScheduleKinds, calendarClient, calendarPlace, calendarReviewEntries, calendarTodayEvents, cancellationRecipients, isSchedulingTask, matchesScheduleKind, personalBookingTiming, personalWeekMeetings, taskCalendarChoices} from '../src/calendar-ui.js';
 import {cancellationText,notifyCancellation} from '../src/schedule-cancellation-ui.js';
 import {telegramConnectionForDelivery,sendTelegramOperation} from '../src/telegram-delivery.js';
-import {athletePlanSessions,combineAthleteWeek} from '../src/training-calendar-ui.js';
+import {athletePlanSessions,availableGroupMeeting,combineAthleteWeek} from '../src/training-calendar-ui.js';
 import {personalCopyStatus} from '../src/personal-week-copy.js';
 import {calendarEvent} from '../server/calendar-edge.js';
 import {OWNER_COACH,previewGroupScheduleVisible} from '../src/role-preview.js';
@@ -131,7 +131,10 @@ test('the athlete calendar combines only an explicit same-day event link and kee
   const meetings=[club,gym,{...club,id:'calendar:moved',calendarEventId:'moved',day:'2026-11-29'}];
   const items=combineAthleteWeek([exact,unlinked,moved,report],meetings);
   assert.deepEqual(items.map(item=>item.id),['calendar:club','calendar:gym','101','102','103','calendar:moved']);
-  assert.deepEqual(items[0],{...club,title:exact.title,description:exact.description});
+  assert.deepEqual(items[0],{...club,title:exact.title,description:exact.description,assignedWorkoutId:exact.id});
+  assert(!availableGroupMeeting(items[0]));
+  assert(availableGroupMeeting(items.find(item=>item.id==='calendar:moved')));
+  assert(!availableGroupMeeting(unlinked));
   assert.deepEqual(combineAthleteWeek([exact,{...exact,id:'104'}],[club]).map(item=>item.id),['calendar:club','100','104']);
 });
 
@@ -293,4 +296,24 @@ test('schedule review queues only finished and unresolved events from the last s
   const entries=[item('too-old','2026-12-03'),item('ongoing','2026-12-10','group','11:00'),
     resolved,personal,done,missing,item('unmarked','2026-12-10')];
   assert.deepEqual((await calendarReviewEntries(state,entries,now)).map(({event})=>event.id),['unmarked','unknown-personal']);
+});
+
+test('club meeting choices remain optional alongside the athlete’s personal workout',()=>{
+  const state=emptyState(),athlete=createClient(state,{name:'Тестова Юлия'});
+  A.saveService(state,{clientId:athlete.id,kind:'belgrade',block:'belgrade',day:20,place:null,
+    currency:'RSD',rate:800000,startsOn:'2026-12-01',endsOn:null,reminder:false});
+  const tue='2026-12-22',sat='2026-12-26';
+  const personal=[{id:'1',day:tue,title:'Drills (easy mode)',description:'Индивидуальное задание'},
+    {id:'2',day:sat,title:'Предсоревновательная',description:'Короткая разминка'},
+    {id:'3',day:sat,title:'Weekly report',kind:'weekly-report'}];
+  const group={sessions:[{day:tue,title:'Drills'},{day:sat,title:'Long Run'}]};
+  const meeting=(id,day,time)=>({id:'calendar:'+id,calendarEventId:id,day,start:day+'T'+time+':00+01:00',title:'Групповая тренировка',kind:'group'});
+  const choices=[meeting('k',tue,'07:00'),meeting('s',tue,'09:00'),meeting('sat',sat,'10:00')];
+  const assignments=athletePlanSessions(state,athlete.id,personal,group);
+  assert.equal(assignments[0].kind,'group');
+  assert.equal(assignments[1].kind,undefined);
+  const combined=combineAthleteWeek(assignments,choices);
+  assert.deepEqual(combined.filter(item=>!availableGroupMeeting(item)).map(item=>item.id),['1','2','3']);
+  assert.deepEqual(combined.filter(availableGroupMeeting).map(item=>item.id),choices.map(item=>item.id));
+  assert.equal(combined.find(item=>item.id==='2').description,'Короткая разминка');
 });
