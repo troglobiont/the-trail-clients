@@ -168,7 +168,6 @@ export function athleteScheduleEntries(state, clientId, events) {
   const client = state.clients[clientId];
   if (client?.role!=='Клиент' || client.mergedInto) return [];
   const groupTariffs = clientServices(state,clientId).filter(service=>service.kind==='belgrade');
-  const coachId = assignedCoach(state,client);
   const own = new Map(personalWeekMeetings(state,clientId,events).map(entry=>[entry.event.id,entry]));
   return events.flatMap(event=>{
     if (event.kind!=='group') {
@@ -176,9 +175,7 @@ export function athleteScheduleEntries(state, clientId, events) {
       return meeting ? [{event,client,day:meeting.day}] : [];
     }
     const day = localDate(new Date(event.start));
-    return groupTariffs.some(tariff=>groupEligible(tariff,day)) &&
-      rosterCoach(state,event)===coachId
-      ? [{event,day}] : [];
+    return groupTariffs.some(tariff=>groupEligible(tariff,day)) ? [{event,day}] : [];
   });
 }
 

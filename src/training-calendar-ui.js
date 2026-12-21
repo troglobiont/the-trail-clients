@@ -2,6 +2,7 @@ import {addDays,localDate,TIMEZONE} from './model-utils.js';
 import {normalizeSearch} from './core.js';
 import {athleteScheduleKinds} from './calendar-ui.js';
 import {mapsAnchor} from './training-venues-ui.js';
+import {googleMapsLink} from './training-venues.js';
 import {exerciseGuidePanel} from './exercise-guides.js';
 import {builderChart} from './training-builder-chart.js';
 import {
@@ -21,7 +22,7 @@ export function athletePlanSessions(state,clientId,sessions,groupWeek){
     return sameDay.some(item=>normalizeSearch(item.title)===normalizeSearch(session.title))
       ||sameDay.filter(item=>groupTitle(item.title)===groupTitle(session.title)).length===1;
   };
-  return sessions.map(session=>session.kind==='external'?{...session,subtitle:'Внешняя нагрузка'}:
+  return sessions.map(session=>session.kind==='external'?(['note','event'].includes(session.trainingPeaks?.cardType)?session:{...session,subtitle:'Внешняя нагрузка'}):
     !session.kind&&matches(session)
     && athleteScheduleKinds(state,clientId,session.day).includes('group')?{...session,kind:'group'}:session);
 }
@@ -52,7 +53,10 @@ export const availableGroupMeeting=item=>item.kind==='group'&&Boolean(item.calen
 export function athleteGroupSchedule(meetings){
   return meetings.filter(item=>item.kind==='group'&&item.calendarEventId&&item.start)
     .sort((a,b)=>Date.parse(a.start)-Date.parse(b.start))
-    .map(({day,time,location,cancelled})=>({day,time,location,cancelled:Boolean(cancelled)}));
+    .map(({day,time,location,mapUrl,cancelled})=>{
+      const link=googleMapsLink(mapUrl);
+      return {day,time,location,cancelled:Boolean(cancelled),...(link&&{mapUrl:link})};
+    });
 }
 
 const comparableText=value=>String(value||'').trim().replace(/\s+/gu,' ');
@@ -65,6 +69,35 @@ export function canTrainWithGroup(item,groupWeek,meetings){
       (!protocol.duration||!item.trainingPeaks?.duration||protocol.duration===item.trainingPeaks.duration));
 }
 
+export function athleteWorkoutType(item,canJoinGroup=false){
+  if(item.kind==='weekly-report')return {kind:'weekly-report',label:'Отчёт'};
+  if(item.trainingPeaks?.cardType==='event')return {kind:'race',label:'Старт'};
+  if(item.trainingPeaks?.cardType==='note')return {kind:'note',label:/^(цель недели|weekly goal)/iu.test(item.title)?'Цель':'Заметка'};
+  if(item.kind==='external')return {kind:'external',label:'Нагрузка'};
+  if(item.start)return {kind:item.kind||'meeting',label:'Встреча'};
+  return canJoinGroup?{kind:'group',label:'С группой'}:{kind:'workout',label:'Тренировка'};
+}
+
+const SPORT_LABELS={Run:'Бег',Bike:'Велосипед',Swim:'Плавание',Strength:'Силовая',Walk:'Ходьба',Other:'Другая нагрузка',Rowing:'Гребля',Hike:'Поход',Custom:''};
+const METRIC_LABELS={Duration:'Длительность',Distance:'Дистанция','Average Pace':'Средний темп','Average Speed':'Средняя скорость',Calories:'Калории',
+  'Elevation Gain':'Набор высоты','Elevation Loss':'Потеря высоты',TSS:'Нагрузка (TSS)',IF:'Интенсивность (IF)',Work:'Работа',
+  'Average Heart Rate':'Средний пульс','Average Power':'Средняя мощность',Goals:'Цели',Event:'Событие'};
+const METRIC_UNITS={km:'км',mi:'мили',m:'м','min/km':'мин/км','min/mi':'мин/милю','km/h':'км/ч',bpm:'уд/мин',W:'Вт',kcal:'ккал',kJ:'кДж'};
+const isDuration=metric=>/^(Duration|Длительность)$/iu.test(metric.name);
+function durationText(value){
+  if(!/^\d+:\d{2}:\d{2}$/u.test(value||''))return value;
+  const [hours,minutes,seconds]=value.split(':').map(Number);
+  return [hours&&hours+' ч',minutes&&minutes+' мин',seconds&&seconds+' сек'].filter(Boolean).join(' ')||'0 мин';
+}
+export function trainingPlanDisplay(source){
+  const duration=source.duration||source.planned.find(isDuration)?.value;
+  const rows=[...source.planned.filter(metric=>!isDuration(metric)||durationText(metric.value)!==durationText(duration)),...source.details.map(entry=>({...entry,unit:''}))];
+  const sport=source.cardType==='workout'?(SPORT_LABELS[source.sport]??source.sport):'';
+  return {summary:[sport,durationText(duration),source.startTime].filter(Boolean).join(' · '),
+    rows:rows.filter(metric=>metric.value.trim()).map(({name,value,unit})=>({name:METRIC_LABELS[name]||name,value,
+      unit:unit===name?'':METRIC_UNITS[unit]||unit}))};
+}
+
 export function createTrainingCalendarUI({state,el,append,text,button,row,section,formatDate,navigate,message,readWeek,publishWeek,importWeeks,readAthleteMeetings,readGroupWeek}){
   const range=week=>formatDate(week.weekStart)+' — '+formatDate(addDays(week.weekStart,6))+' · '+week.weekStart.slice(0,4);
 
@@ -75,16 +108,16 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       if(!/^https?:\/\//iu.test(url))return text([label,url].filter(Boolean).join(' · '));
       const link=el('a',label||url,'inline-link');link.href=url;link.target='_blank';link.rel='noopener noreferrer';return link;
     });
-    const values=[...source.planned,...source.details.map(entry=>({...entry,unit:''}))];
-    const valueRows=values.map(({name,value,unit})=>text([name,[value,unit].filter(Boolean).join(' ')].filter(Boolean).join(' · ')));
+    const display=trainingPlanDisplay(source);
+    const valueRows=display.rows.map(({name,value,unit})=>text([name,[value,unit].filter(Boolean).join(' ')].filter(Boolean).join(' · ')));
     const steps=source.builder.map(step=>append(el('li'),el('strong',step.name),
       text([step.prescription,step.zone].filter(Boolean).join(' · ')),step.details&&text(step.details)));
     return append(el('div',null,'stack'),source.visibility==='hidden'&&text('Скрыта в TrainingPeaks · видна тренеру','warning-text small'),
-      text([source.sport||({note:'Цель / заметка',event:'Старт'}[source.cardType]),source.duration,source.startTime].filter(Boolean).join(' · ')),
+      display.summary&&text(display.summary),
       ...links(source.descriptionLinks),source.preActivityComments&&append(el('div',null,'stack'),el('strong','Комментарий до тренировки'),el('p',source.preActivityComments,'training-calendar-description'),...links(source.commentLinks)),
       ...(!source.preActivityComments?links(source.commentLinks):[]),
       steps.length&&append(el('details',null,'fold'),el('summary','Builder · '+steps.length+' шагов'),append(el('ol'),...steps)),
-      valueRows.length&&append(el('details',null,'fold'),el('summary','Плановые параметры'),append(el('div',null,'stack'),...valueRows)));
+      valueRows.length&&append(el('details',null,'fold'),el('summary',source.cardType==='workout'?'Показатели тренировки':'Сведения'),append(el('div',null,'stack'),...valueRows)));
   }
   function weekPanel(week,{preferredId,preferredDay,weekList,individualDots=false,athletePlan=false,onSelect,onGroupDay,canJoinGroup,describe=session=>session.description,emptyDay=()=> 'Тренировка не назначена'}={}){
     const today=localDate();
@@ -106,8 +139,9 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       const workouts=weekList?week.sessions.filter(item=>item.day===day):session?[session]:[];
       const sections=workouts.map(item=>{
         const description=describe(item);
+        const type=athletePlan?athleteWorkoutType(item,canJoinGroup?.(item)):null;
         return append(el('section',null,'stack training-calendar-workout'),el('h2',item.title),
-          athletePlan&&text(item.assignedWorkoutId||item.start?'Назначенная встреча':'Личный план'),
+          athletePlan&&text(item.assignedWorkoutId||item.start?'Назначенная встреча': ['race','note','weekly-report','external'].includes(type.kind)?type.label:'Личный план'),
           item.subtitle&&text(item.subtitle),item.cancelled&&text('Встреча отменена','warning-text small'),mapsAnchor(el,item.mapUrl),
           item.trainingPeaks?.builder?.length&&builderChart({el,append,text,button},item.trainingPeaks.builder),
           description&&el('p',description,'training-calendar-description'),sourcePanel(item),
@@ -127,7 +161,8 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       dots.setAttribute('aria-hidden','true');
       for(const workout of individualDots?workouts:workouts.slice(0,1)){
         const dot=el('span',null,'training-calendar-dot');
-        if(workout.kind)dot.dataset.kind=workout.kind;
+        const type=athletePlan?athleteWorkoutType(workout,canJoinGroup?.(workout)).kind:workout.kind;
+        if(type)dot.dataset.kind=type;
         dots.append(dot);
       }
       const control=append(button('',()=>show(day,first),'training-calendar-date'),
@@ -138,16 +173,18 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
       dayBar.append(control);
     }
     for(const session of week.sessions){
+      const type=athletePlan?athleteWorkoutType(session,canJoinGroup?.(session)):null;
       const control=append(button('',()=>{
         const selectedWorkout=show(session.day,session);
         if(weekList)selectedWorkout.scrollIntoView({block:'start'});
       },'training-calendar-session'),
-        text(formatDate(session.day)),el('strong',session.title),
+        athletePlan?append(el('span',null,'training-calendar-list-date'),text(formatDate(session.day)),
+          text(type.label,'small training-calendar-type')):text(formatDate(session.day)),el('strong',session.title),
         el('span','›','training-calendar-chevron'));
       if(isHiddenTrainingSession(session)){control.setAttribute('aria-label',session.title+' · скрыта от спортсмена');control.dataset.hiddenTraining='true';}
       if(individualDots){
         control.classList.add('training-calendar-session-marked');
-        if(session.kind)control.dataset.kind=session.kind;
+        if(type||session.kind)control.dataset.kind=type?.kind||session.kind;
       }
       control.lastChild.setAttribute('aria-hidden','true');
       sessionControls.push([session,control]);
@@ -223,9 +260,13 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
         const card=append(el('section',null,'panel stack athlete-group-day'),el('h2',dateFormat.format(dateObject(day))));
         card.dataset.groupDay=day;
         if(day===groupDay)card.dataset.selected='true';
-        for(const item of meetings.filter(item=>item.day===day))card.append(append(el('div',null,'athlete-group-meeting'),
-          el('strong',item.time||''),el('span',item.location||'Место уточняется'),
-          item.cancelled&&text('Отменена','warning-text small')));
+        for(const item of meetings.filter(item=>item.day===day)){
+          const mapUrl=item.mapUrl||(item.location&&'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(item.location+', Белград'));
+          const map=mapsAnchor(el,mapUrl,'🗺️');
+          if(map){map.classList.add('athlete-group-map');map.title=item.mapUrl?'Открыть в Google Maps':'Найти место в Google Maps';map.setAttribute('aria-label',map.title+' · '+item.location);}
+          card.append(append(el('div',null,'athlete-group-meeting'),el('strong',item.time||''),
+            el('span',item.location||'Место уточняется'),map||el('span'),item.cancelled&&text('Отменена','warning-text small')));
+        }
         return card;
       }),!days.length&&!loading&&!week?.meetingsUnavailable&&text('На эту неделю нет групповых встреч.'));
     }
