@@ -87,7 +87,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     if(origin==='summary'||Object.values(c.athlete.current).includes(entry.id)&&entry.metric!=='maxHr'){
       navigate(summaryRoute(c));return;
     }
-    ui.open.add(c.id+'-zones');ui.open.add(c.id+'-athlete-'+groupFor(entry));
+    ui.open.add(c.id+'-zones');ui.open.add(groupFor(entry)==='tests'?c.id+'-test-results':c.id+'-athlete-'+groupFor(entry));
     ui.athleteReturnEntry=entry.id;navigate('#client/'+c.id+'/training');
   }
   function storedZones(c){
@@ -137,12 +137,16 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       el('span',shortValue(entry),'account-value'));
     item.id='athlete-row-'+entry.id;return item;
   }
-  function details(c){
+  function testEntries(c,excluded=new Set()){
+    return Object.values(c.athlete?.entries||{}).filter(entry=>entry.kind==='test'&&!excluded.has(entry.id))
+      .sort((a,b)=>b.day.localeCompare(a.day)||a.id.localeCompare(b.id)).map(entry=>entryRow(c,entry));
+  }
+  function details(c,{includeTests=true}={}){
     const out=el('div',null,'stack athlete-data');out.id='athlete-details-'+c.id;
     const entries=Object.values(c.athlete.entries).sort((a,b)=>b.day.localeCompare(a.day)||a.id.localeCompare(b.id));
     const current=new Set(Object.values(c.athlete.current));
     for(const [group,title] of groups){
-      if(group==='recovery')continue;
+      if(group==='recovery'||group==='tests'&&!includeTests)continue;
       const selected=entries.filter(e=>groupFor(e)===group&&(!current.has(e.id)||e.metric==='maxHr'));
       if(selected.length)out.append(section(title,c.id+'-athlete-'+group,selected.map(e=>entryRow(c,e))));
     }
@@ -275,5 +279,5 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     page.append(section('Подробности',c.id+'-athlete-evidence-'+item.id,[full]));
     return page;
   }
-  return {summary,details,openEntry,entry,logPage,metricPage};
+  return {summary,details,testEntries,openEntry,entry,logPage,metricPage};
 }
