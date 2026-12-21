@@ -314,6 +314,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     const wrap=append(el('div',null,'goal'),!compact&&el('div',g.title),row(...[GOAL_TYPES[goalType(g.type)],g.status,RACE_STAGES[g.raceStage]].filter(Boolean).map(label=>el('span',label,'chip'))));
     wrap.id='goal-'+g.id;wrap.tabIndex=-1;
     if(race||g.distance||g.sourceEventDate)wrap.append(text([race?.name,g.sourceEventDate||race?.date,g.distance,g.source==='TrainingPeaks'?'TrainingPeaks':null].filter(Boolean).join(' · ')));
+    if(g.source==='TrainingPeaks'&&g.sourceEventDescription)wrap.append(text(g.sourceEventDescription,'feature-copy'));
     const controls=el('div',null,'goal-controls');
     if(g.deletedAt)controls.append(button('Восстановить',()=>commit(s=>C.deleteGoal(s,g.id,false))));
     else controls.append(button('Изменить',()=>editGoal(g),'subtle'),button('Удалить',async()=>{

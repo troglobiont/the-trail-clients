@@ -1012,7 +1012,7 @@ function todoTiles(entries,today){
     const b=button('',item.open,item.birthday?'task-tile birthday-tile':'task-tile');
     const due=item.review?'На проверке':item.due===today?'Сегодня':item.due?formatDate(item.due):item.question?'':'Без срока';
     const overdue=item.payment&&item.due&&item.due<today;
-    if(overdue)b.classList.add('task-tile-overdue');
+    if(overdue||item.wellbeing)b.classList.add('task-tile-overdue');
     const title=item.birthday
       ? append(el('span',null,'task-title birthday-action'),el('span','Поздравить'),el('span','›','birthday-arrow'))
       : el('span',item.title,item.question?'task-title feature-copy':'task-title');
@@ -1056,9 +1056,9 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
   const missedBirthdays=birthdayEntries(6,'active',birthdayFrom).length+ birthdayEntries(6,'other',birthdayFrom).length;
   const categories=taskCategories(state());
   const tasks=C.clientTasks(state()).filter(visibleTask).map(t=>{
-    const question=t.kind==='athlete-question';
+    const question=t.kind==='athlete-question',wellbeing=t.kind==='athlete-wellbeing';
     return {name:state().clients[t.clientId].name,title:question?(state().records[t.sourceRecordId]?.text||t.title):t.title,
-      due:C.taskDate(t),question,next:question?(coach?'':questionCoachLabel(t)):t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),
+      due:C.taskDate(t),question,wellbeing,next:question?(coach?'':questionCoachLabel(t)):t.pauseContact?'':athlete?'От тренера':taskStateLabel(t),
       reply:!athlete&&t.needsReply,warning:!athlete&&C.taskWarning(t),pauseContact:t.pauseContact,
       category:taskCategory(t,categories),open:()=>openClient(t.clientId,'task',t.id)};
   });
@@ -1162,7 +1162,9 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
   })):[];
   const pauseQueue=pauseReviews.length&&append(el('section',null,'stack'),
     el('h2','Запланированные паузы','block-heading'),todoTiles(pauseReviews,today));
-  const groups=Object.entries(categories).map(([key,label])=>groupEntries(key,label,
+  const wellbeingTasks=ordinaryTasks.filter(task=>task.wellbeing);
+  const wellbeingQueue=wellbeingTasks.length&&append(el('section',null,'stack'),el('h2','Самочувствие спортсменов · '+wellbeingTasks.length),todoTiles(wellbeingTasks,today));
+  const groups=Object.entries(categories).filter(([key])=>key!=='athlete-wellbeing').map(([key,label])=>groupEntries(key,label,
     ordinaryTasks.filter(task=>task.category===key&&(key!=='contact'||task.due!==today)))).filter(Boolean);
   const workouts=!athlete&&period!==-1&&calendarUI.todayNotice(()=>navigate(CALENDAR_TODAY_ROUTE));
   const review=!athlete&&calendarUI.reviewNotice(()=>{
@@ -1170,8 +1172,8 @@ function renderTodo(filter='all',{scheduleToday=false,reviewMonth}={}){
     ui.open.add(CALENDAR_REVIEW_SECTION);
     navigate(scheduleRoute);
   });
-  page.append(append(el('div',null,'stack'),workouts,pauseQueue,...todayGroups,review,...groups));
-  if(!pauseQueue&&!todayGroups.length&&!groups.length)page.append(text(period===null?'Открытых задач в этом разделе нет.':
+  page.append(append(el('div',null,'stack'),workouts,pauseQueue,...todayGroups,wellbeingQueue,review,...groups));
+  if(!pauseQueue&&!todayGroups.length&&!wellbeingQueue&&!groups.length)page.append(text(period===null?'Открытых задач в этом разделе нет.':
     period===-1?'Просроченных задач нет.':'Нет задач на ближайшие '+period+' дней.'));
   return page;
 }

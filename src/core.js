@@ -299,7 +299,9 @@ export function createTask(s,clientId,title,options={}){
   const existing=sourceRecordId&&Object.values(s.tasks).find(t=>t.sourceRecordId===sourceRecordId&&normalizeSearch(t.title)===normalizeSearch(title));
   if(existing)return existing;
   if(category!=null&&!Object.hasOwn(taskCategories(s),category))throw Error('Выбери тип задачи');
-  const t={id:id('task'),clientId,title:title.trim().slice(0,1000),due,lane:options.lane==='discussion'?'discussion':'current',
+  const taskId=options.taskId||id('task');
+  if(s.tasks[taskId])throw Error('Идентификатор задачи уже используется');
+  const t={id:taskId,clientId,title:title.trim().slice(0,1000),due,lane:options.lane==='discussion'?'discussion':'current',
     needsReply:!!options.needsReply,waitDays:options.waitDays||s.settings.waitDays,phase:'todo',outboundCount:0,lastSentAt:null,
     checkOn:null,createdAt:stamp(),closedAt:null,sourceRecordId,linkedGoalId:options.linkedGoalId||null,...(category&&{category})};
   s.tasks[t.id]=t;

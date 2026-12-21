@@ -1,5 +1,6 @@
 import {addDays,localDate,TIMEZONE,validDate} from './model-utils.js';
-import {saveJournalEntry} from './core.js';
+import {completeTask,createTask,saveJournalEntry} from './core.js';
+import {assignedCoach} from './role-preview.js';
 import {raceById} from './client-details.js';
 import {athleteWeekStart,availableGroupMeeting,canTrainWithGroup,trainingPlanDisplay} from './training-calendar-ui.js';
 
@@ -22,9 +23,24 @@ export function saveAthleteWellbeing(state,clientId,day,value,recordId,today=loc
     !Object.hasOwn(WELLBEING_OPTIONS,value)||!/^athlete-wellbeing-[a-f0-9]{64}$/u.test(recordId))throw Error('Не удалось сохранить отметку самочувствия.');
   const existing=state.records[recordId];
   if(existing&&(existing.clientId!==clientId||existing.day!==day||!Object.hasOwn(WELLBEING_OPTIONS,existing.athleteWellbeing)))throw Error('Отметка уже связана с другой записью.');
-  if(existing?.athleteWellbeing===value)return existing;
-  const entry=saveJournalEntry(state,clientId,{day,title:wellbeingTitle,text:WELLBEING_OPTIONS[value].label},recordId);
+  const previous=existing?.athleteWellbeing;
+  const entry=previous===value?existing:saveJournalEntry(state,clientId,{day,title:wellbeingTitle,text:WELLBEING_OPTIONS[value].label},recordId);
   entry.athleteWellbeing=value;
+  const taskId='task-'+recordId;
+  let task=state.tasks[taskId];
+  if(value==='poor'){
+    if(!task){
+      task=createTask(state,clientId,'Плохое самочувствие · уточнить состояние',{taskId,due:day,sourceRecordId:recordId,category:'athlete-wellbeing'});
+      task.kind='athlete-wellbeing';
+    }
+    if(previous!=='poor'){
+      task.deletedAt=null;
+      completeTask(state,task.id,false);
+    }
+    task.coachId=assignedCoach(state,client);
+  }else if(task&&!task.deletedAt&&task.phase!=='done'){
+    completeTask(state,task.id);
+  }
   return entry;
 }
 
@@ -73,7 +89,7 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
     function refresh(){
       const entry=athleteWellbeing(state(),client.id,today);
       controls.forEach(([value,control])=>{control.setAttribute('aria-pressed',String(entry?.athleteWellbeing===value));control.disabled=saving;});
-      status.textContent=saving?'Сохраняю…':entry?'Отметка сохранена в журнале':'Отметку увидит тренер';
+      status.textContent=saving?'Сохраняю…':entry?(entry.athleteWellbeing==='poor'?'Плохое самочувствие передано тренеру':'Отметка сохранена в журнале'):'Отметку увидит тренер';
     }
     for(const [value,option] of Object.entries(WELLBEING_OPTIONS)){
       const control=append(button('',async()=>{
