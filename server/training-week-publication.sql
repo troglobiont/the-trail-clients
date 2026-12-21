@@ -15,6 +15,17 @@ create table if not exists trail_private.training_week_publications (
 alter table trail_private.training_week_publications enable row level security;
 revoke all on trail_private.training_week_publications from public, anon, authenticated;
 
+-- Keep hidden source cards exclusively in the owner/coach preview. Athlete-facing
+-- reads and reporting only ever see the physically filtered published document.
+create or replace function trail_private.training_week_visible(p_week jsonb)
+returns jsonb language sql immutable set search_path = '' as $$
+  select case when p_week->>'schemaVersion'='2' then jsonb_set(p_week,'{sessions}',coalesce((
+    select jsonb_agg(s order by ord) from jsonb_array_elements(p_week->'sessions') with ordinality as items(s,ord)
+    where s#>>'{trainingPeaks,visibility}'='published'
+  ),'[]'::jsonb)) else p_week end;
+$$;
+revoke all on function trail_private.training_week_visible(jsonb) from public, anon, authenticated;
+
 create or replace function public.trail_training_week_read(p_client_id text, p_prepared boolean, p_week_start date)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -47,7 +58,9 @@ begin
     select prepared - 'coachPreview' into coach_preview
       from trail_private.training_week_publications
       where owner = uid and client_id = p_client_id and prepared ->> 'athleteId' = athlete
-        and prepared ->> 'coachPreview' = 'true' and prepared is distinct from published
+        and (prepared ->> 'coachPreview' = 'true' or exists (
+          select 1 from jsonb_array_elements(prepared->'sessions') s where s#>>'{trainingPeaks,visibility}'='hidden'
+        )) and prepared is distinct from published
         and week_start = coalesce(p_week_start,date_trunc('week', now() at time zone 'Europe/Belgrade')::date);
   end if;
   return jsonb_build_object('published', visible_week, 'prepared', ready)
@@ -74,7 +87,7 @@ begin
     into athlete from trail_private.sync_state
     where owner = uid and data #>> array['clients', p_client_id, 'role'] = 'Клиент'
       and coalesce(data #>> array['clients', p_client_id, 'mergedInto'], '') = '';
-  update trail_private.training_week_publications set published = prepared, published_at = prepared_at
+  update trail_private.training_week_publications set published = trail_private.training_week_visible(prepared), published_at = prepared_at
     where owner = uid and client_id = p_client_id and week_start = p_week_start
       and prepared_at = p_checked_at and prepared ->> 'athleteId' = athlete
       and prepared ->> 'coachPreview' is distinct from 'true'

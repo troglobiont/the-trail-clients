@@ -4,7 +4,7 @@ import {cloudData} from '../src/cloud-state.js';
 import {createClient,emptyState} from '../src/core.js';
 import {OWNER_COACH,previewRoute,previewTrainingVisible} from '../src/role-preview.js';
 import {createStore} from '../src/store.js';
-import {applyTrainingAssignment,compareTrainingSessions,parseTrainingAssignment,trainingAssignmentFor} from '../src/training-assignment.js';
+import {applyTrainingAssignment,compareTrainingSessions,parseTrainingAssignment,trainingAssignmentFor,visibleTrainingAssignment} from '../src/training-assignment.js';
 import {combineAthleteWeek} from '../src/training-calendar-ui.js';
 
 const monday='2026-11-23';
@@ -89,4 +89,25 @@ test('exercise cards stay with the selected workout through import and calendar 
   for(const invalid of [['../unapproved'],['step','step'],['constructor']]){
     assert.throws(()=>parseTrainingAssignment(JSON.stringify({...packet,sessions:[{...session,exerciseGuides:invalid}]})),/фотокарточки/);
   }
+});
+
+
+test('rich TrainingPeaks import keeps Saturday reports, goals, event IDs, exact Builder values and hides cards from athletes',()=>{
+  const details={cardType:'workout',visibility:'published',sport:'Run',duration:'0:37:00',startTime:null,
+    preActivityComments:'Снизить нагрузку. https://thetrail.space/example',descriptionLinks:[],commentLinks:[{label:'THE.TRAIL',url:'https://thetrail.space/example'}],
+    planned:[{name:'Distance',value:'6.39',unit:'km'}],builder:[{name:'Active',prescription:'2 min @ 04:21-04:23 min/km',zone:'Zone 5c',details:''}],details:[]};
+  const rich={...packet,schemaVersion:2,sessions:[{...workout,trainingPeaks:details},
+    {...workout,id:'992',trainingPeaks:{...details,visibility:'hidden'}},
+    {id:'993',day:'2026-11-28',title:'Weekly report',description:'Отчёт',kind:'weekly-report',trainingPeaks:{...details,sport:'Custom',duration:null,builder:[]}},
+    {id:'note-5',day:'2026-11-23',title:'Цель недели',description:'Старт',kind:'external',trainingPeaks:{...details,cardType:'note',sport:null,duration:null,builder:[]}},
+    {id:'event-6',day:'2026-11-29',title:'5K',description:'Цель <22 минут',kind:'external',trainingPeaks:{...details,cardType:'event',builder:[]}}]};
+  const week=parseTrainingAssignment(JSON.stringify(rich));
+  assert.deepEqual(week.sessions.find(item=>item.id==='991').trainingPeaks,details);
+  assert.deepEqual(visibleTrainingAssignment(week).sessions.map(item=>item.id),['note-5','991','993','event-6']);
+  assert.equal(week.sessions.length,5);
+  const state=emptyState(),{rider}=fixture(state);
+  assert.equal(applyTrainingAssignment(state,rider.id,week),true);
+  assert.throws(()=>applyTrainingAssignment(state,rider.id,{...packet,checkedAt:'2026-11-26T15:30:00Z'}),/старым форматом/u);
+  assert.throws(()=>parseTrainingAssignment(JSON.stringify({...rich,sessions:[{...workout,trainingPeaks:{...details,visibility:'unknown'}}]})),/видимость/u);
+  assert.throws(()=>parseTrainingAssignment(JSON.stringify({...rich,sessions:[{...workout,trainingPeaks:{...details,builder:[{name:'Active'}]}}]})),/исходные данные/u);
 });
