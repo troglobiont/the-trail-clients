@@ -78,7 +78,7 @@ export async function telegramConnectionForDelivery({direct,service,serviceAvail
       await pause();status=await direct.status();
     }
     if(starting(status))throw Error('Telegram ещё подключается на телефоне. Повтори через несколько секунд.');
-    if(status.state==='authorizationStateReady'&&status.account?.peerId)return {connected:true,account:status.account,transport:'tdlib'};
+    if(status.state==='authorizationStateReady'&&status.account?.peerId)return {connected:true,account:status.account,transport:'tdlib',connection:status.connection};
     if(requiredTransport==='tdlib'||!serviceAvailable)throw Error('Войди в Telegram через TG → Настройки');
   }
   if(requiredTransport==='tdlib')throw Error('Эту отправку нужно проверить в подключённом Telegram на телефоне');

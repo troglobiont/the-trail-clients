@@ -1,7 +1,5 @@
 import {localDate} from './model-utils.js';
-import {sameTelegramDestination} from './telegram-delivery.js';
-
-const errorMessage='Сервис Telegram недоступен. Проверь подключение Mac.';
+import {failedTelegramAttempt,sameTelegramDestination} from './telegram-delivery.js';
 
 export function cancellationText(event, date, time, comment) {
   const title=event.kind==='group'?'Групповая тренировка отменена':'Персональная тренировка отменена';
@@ -9,35 +7,43 @@ export function cancellationText(event, date, time, comment) {
   return [title+'.', [date,time,place].filter(Boolean).join(' · '), comment.trim()].filter(Boolean).join('\n');
 }
 
-export async function notifyCancellation({service,state,event,recipients,body}) {
+export async function notifyCancellation({connectionForSend,sendOperation,state,event,recipients,body}) {
   const results=[];
   const peers=new Map();
-  const status=await service('/telegram/status',{}).catch(()=>null);
-  for(const {client,binding} of recipients){
-    let error;
+  let status,connectionError;
+  try{status=await connectionForSend('tdlib');}
+  catch(error){connectionError=error.message;}
+  for(const {client,binding,attempt} of recipients){
+    let error,delivery=attempt;
     if(!sameTelegramDestination(state().clients[client.id]?.telegram,binding))
       error='Привязка Telegram изменилась';
-    else if(!status?.connected)error=errorMessage;
-    else if(binding.accountPeerId&&binding.accountPeerId!==status.account?.peerId)
-      error='Привязка относится к другому аккаунту Telegram';
+    else if(!status?.connected||status.transport!=='tdlib')
+      error=connectionError||'Подключи Telegram через TG → Настройки';
+    else if(!binding.accountPeerId||binding.accountPeerId!==status.account?.peerId)
+      error='Проверь привязку к подключённому аккаунту Telegram';
     else {
       if(!peers.has(binding.peerId)){
         const identity=JSON.stringify([event.id,Date.parse(event.start),binding.peerId]);
         const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity)));
-        const key='cancel-'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
-        const result=await service('/telegram/send',{kind:'training-cancellation',peerId:binding.peerId,
-          accountPeerId:status.account?.peerId||binding.accountPeerId||null,text:body,idempotencyKey:key}).catch(()=>null);
-        peers.set(binding.peerId,result?.messageId&&Number.isFinite(Date.parse(result.sentAt))
-          ?null:'Telegram не подтвердил отправку');
+        const key='message-cancel-'+Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+        const operation={key,transport:'tdlib',kind:'training-cancellation',peerId:binding.peerId,
+          accountPeerId:binding.accountPeerId,text:body};
+        try{
+          await sendOperation(operation,{resumeOnly:attempt?.key===key&&attempt.delivery!=='not-sent'});
+          peers.set(binding.peerId,{error:null,attempt:null});
+        }catch(failure){
+          peers.set(binding.peerId,{error:failure.message||'Telegram не подтвердил отправку',
+            attempt:failedTelegramAttempt(operation,attempt,failure)});
+        }
       }
-      error=peers.get(binding.peerId);
+      ({error,attempt:delivery}=peers.get(binding.peerId));
     }
-    results.push({client,binding,error});
+    results.push({client,binding,error,attempt:delivery});
   }
   return results;
 }
 
-export function createScheduleCancellation({state,service,roleContext,el,append,text,button,field,input,modal,
+export function createScheduleCancellation({state,canNotifyTelegram,connectionForSend,sendOperation,roleContext,el,append,text,button,field,input,modal,
     formatDate,timeRange,message,recipientsFor}) {
   function report(results, unavailable, body, retry){
     const failed=results.filter(item=>item.error);
@@ -65,11 +71,11 @@ export function createScheduleCancellation({state,service,roleContext,el,append,
     const clients=mayNotify?recipientsFor(event):[];
     const available=clients.filter(client=>client.telegram?.peerId);
     const unavailable=clients.filter(client=>!client.telegram?.peerId);
-    const connected=Boolean(state().settings.serviceURL);
+    const connected=canNotifyTelegram?.();
     let results,body;
     const retry=recipients=>{
       if(roleContext().role!=='superadmin')throw Error('Уведомления об отмене отправляет суперадмин');
-      return notifyCancellation({service,state,event,recipients,body});
+      return notifyCancellation({connectionForSend,sendOperation,state,event,recipients,body});
     };
 
     modal(group?'Отменить групповую тренировку':'Отменить тренировку',form=>{
@@ -106,7 +112,7 @@ export function createScheduleCancellation({state,service,roleContext,el,append,
         if(!notify.disabled)form.append(text('Сообщение отправится после подтверждения отмены.'));
         else form.append(text(!clients.length
           ? group?'Для этой встречи в календаре спортсменов не найдены участники.':'Уточни клиента в карточке тренировки.'
-          :!available.length?'У получателей нет привязки к Telegram.':'Подключи Telegram в настройках.'));
+          :!available.length?'У получателей нет привязки к Telegram.':'Подключи Telegram через TG → Настройки.'));
       }
       for(const control of [notify,includeComment,comment,...choices.map(({check})=>check)])control.addEventListener('input',update);
       update();
