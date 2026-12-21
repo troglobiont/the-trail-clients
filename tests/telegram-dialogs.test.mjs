@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {telegramDialogPerson,linkedTelegramPeople,telegramDialogPeers,telegramUnread,telegramDialogTime,sortTelegramDialogs,matchesTelegramChat,telegramChatSegments} from '../src/telegram-dialogs.js';
+import {telegramDialogPerson,linkedTelegramPeople,telegramDialogPeers,telegramUnread,telegramDialogTime,telegramContactDays,sortTelegramDialogs,matchesTelegramChat,telegramChatSegments} from '../src/telegram-dialogs.js';
 const binding=(peerId,accountPeerId='100')=>({peerId,accountPeerId});
 const client={id:'client',name:'Анна',role:'Клиент',telegram:binding('101')};
 const staff={id:'staff',name:'Дарья',role:'Тренер',teamRole:'Организатор',telegram:binding('102'),teamAdmin:{visible:false}};
@@ -52,4 +52,16 @@ test('oldest first includes clients without a recorded contact at the top',()=>{
   const recent={...client,lastContact:{at:'2026-12-20T12:00:00Z',channel:'Telegram'}};
   const older={...staff,lastContact:{at:'2026-12-01T12:00:00Z',channel:'Telegram'}};
   assert.deepEqual(sortTelegramDialogs([recent,unbound,older],()=>null,{oldestFirst:true}).map(p=>p.id),['unbound','staff','client']);
+});
+
+
+test('days without Telegram contact follow Belgrade calendar dates and confirmed messages',()=>{
+  const today='2026-12-21',message={date:Date.parse('2026-12-20T23:30:00Z')/1000,status:'sent'};
+  assert.equal(telegramContactDays(client,{last:message},today),0);
+  const older={...client,telegramActivity:{peerId:'101',at:'2026-12-11T12:00:00Z'}};
+  assert.equal(telegramContactDays(older,{last:{...message,status:'pending'}},today),10);
+  assert.equal(telegramContactDays(older,{last:message},today),0);
+  assert.equal(telegramContactDays({...client,lastContact:{channel:'Telegram',at:'2026-12-20T12:00:00Z'}},null,today),1);
+  assert.equal(telegramContactDays({...client,telegramActivity:{peerId:'999',at:'2026-12-18T12:00:00Z'},lastContact:{channel:'Телефон',at:'2026-12-19T12:00:00Z'}},null,today),null);
+  assert.equal(telegramContactDays(client,{last:{...message,status:'failed'}},today),null);
 });

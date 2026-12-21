@@ -1,7 +1,7 @@
 import {confirmedContact,normalizeSearch,TEMPLATES} from './core.js';
 import {telegramPeer} from './client-details.js';
 import {isTeamMember} from './team.js';
-import {telegramDialogPerson,linkedTelegramPeople,sortTelegramDialogs,telegramUnread,matchesTelegramChat,TELEGRAM_CHAT_SCOPES,TELEGRAM_CHAT_SEGMENTS} from './telegram-dialogs.js';
+import {telegramDialogPerson,linkedTelegramPeople,sortTelegramDialogs,telegramUnread,telegramContactDays,matchesTelegramChat,TELEGRAM_CHAT_SCOPES,TELEGRAM_CHAT_SEGMENTS} from './telegram-dialogs.js';
 import {belgradeGroupIds,broadcastClients,broadcastGroups,broadcastPreview,MESSAGE_LIMIT,saveBroadcastGroup,SHORT_NAME} from './telegram-groups.js';
 import {inlineSelect} from './inline-select.js';
 import {createBroadcastRun,broadcastRunCounts,updateBroadcastRecipient,continueBroadcastRun,closeBroadcastRun,broadcastHistory,broadcastHistoryCounts,historyContinuation,historyRequestKey,resumeBroadcastHistory} from './telegram-broadcast.js';
@@ -207,14 +207,17 @@ export function createTelegramUI({state,el,append,button,row,field,input,text,se
       count.textContent=words.length?'Найдено · '+clients.length:'Переписок · '+clients.length;
       list.replaceChildren(...clients.slice(0,limit).map(person=>{
         const bound=telegramPeer(person.telegram?.peerId),last=messageDate(person),summary=direct.summary(person),unread=telegramUnread(summary);
+        const days=bound?telegramContactDays(person,summary):null;
+        const age=bound?el('span',days===null?'Нет данных':days===0?'Сегодня':days+' дн.','tg-dialog-age'+(days===null||days===0?' muted':'')):null;
+        if(age)age.setAttribute('aria-label',days===null?'Дата последнего общения неизвестна':days===0?'Общались сегодня':'Последнее общение '+days+' дн. назад');
         const item=button('',()=>bound?openChat(person.id):bindPerson(person,()=>openChat(person.id)),'tg-dialog'+(unread?' tg-dialog-unread':''));
-        item.setAttribute('aria-label',person.name+(unread?' · непрочитанных '+unread:''));
+        item.setAttribute('aria-label',person.name+(unread?' · непрочитанных '+unread:'')+(age?' · '+age.getAttribute('aria-label'):''));
         const preview=summary?.last?(summary.last.outgoing?'Вы: ':'')+direct.labelFor(summary.last):bound?'':'Привязать Telegram';
         const date=summary?.last?direct.dateFor(summary.last):last?formatDate(last,true):'';
         const receipt=summary?.last?.outgoing&&summary.last.status==='sent'?(summary.last.read?'✓✓':'✓'):'';
         const status=isTeamMember(person)?'Команда':person.status==='Активный'?(person.engagement==='occasional'?'Разово':''):person.status;
         return append(item,append(el('span',null,'tg-dialog-main'),el('strong',person.name),status&&el('span',status,'tg-dialog-status'),preview&&el('span',preview,'tg-dialog-preview')),
-          append(el('span',null,'tg-dialog-right'),date&&text((receipt?receipt+' ':'')+date),unread&&el('span',String(unread),'tg-unread')));
+          append(el('span',null,'tg-dialog-right'),append(el('span',null,'tg-dialog-age-row'),age,unread&&el('span',String(unread),'tg-unread')),date&&text((receipt?receipt+' ':'')+date)));
       }),...(!clients.length?[text('Переписок не найдено.')]:[]),...(clients.length>limit?[button('Показать ещё',()=>{limit+=20;draw();},'subtle')]:[]));
     };
     scopeSelect.element.addEventListener('change',()=>{scope=scopeSelect.value;segment='all';segmentSelect.set('all');limit=20;draw();});
