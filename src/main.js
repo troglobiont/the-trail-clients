@@ -43,7 +43,7 @@ import {inlineSelect} from './inline-select.js';
 import {goalProposal} from './goal-record.js';
 import {garminSnapshot,mergeGarminSnapshot} from './garmin-data.js';
 import {assignedCoach,athleteBenefitsPaused,athletePartnerAccess,coachClientVisible,coachContact,coachQuestionRecipients,hasFinance,isAthlete,isOwnerPerson,isPaymentText,OWNER_COACH,previewAthlete,
-  previewAthletes,previewCoaches,previewRoute,previewTaskVisible,previewTrainingVisible,sportProfilesVisible,ROLES} from './role-preview.js';
+  previewAthletes,previewAthleteGroups,restorePreviewContext,previewCoaches,previewRoute,previewTaskVisible,previewTrainingVisible,sportProfilesVisible,ROLES} from './role-preview.js';
 const VERSION=__APP_VERSION__;
 const root=document.getElementById('app'),notice=document.getElementById('notice'),dialog=document.getElementById('editor');
 let store,updater,cloud,cloudReady,noticeTimer,draftTimer,localSaves=0,localSaveError=false,headerBound=false;
@@ -59,6 +59,26 @@ const ui={role:'superadmin',previewCoachId:OWNER_COACH,previewAthleteId:null,fil
   contactOrder:false, recentlyCompleted:new Set(), birthdayPeriod:7, paymentPeriod:-1,taskPeriod:null,scheduleKind:null,athleteScheduleKinds:new Map(),returnTo:'#clients',open:new Set([CALENDAR_UPCOMING_SECTION]),drafts:{},birthdayDrafts:new Map(),sendAck:{},recordResults:{},busy:new Set(),update:{status:'idle'}};
 const state=()=>store.state();
 const ownAthlete=()=>previewAthlete(state(),ui.previewAthleteId);
+const PREVIEW_CONTEXT_KEY='trail-preview-context-v1';
+function rememberPreview(route=location.hash||'#todo'){
+  const {role,previewCoachId,previewAthleteId,returnTo}=ui;
+  const snapshot=JSON.stringify({role,previewCoachId,previewAthleteId,returnTo,route});
+  for(const kind of ['localStorage','sessionStorage'])try{
+    const storage=window[kind];if(storage.getItem(PREVIEW_CONTEXT_KEY)!==snapshot)storage.setItem(PREVIEW_CONTEXT_KEY,snapshot);
+  }catch{}
+}
+function restorePreview(){
+  for(const kind of ['localStorage','sessionStorage'])try{
+    const raw=JSON.parse(window[kind].getItem(PREVIEW_CONTEXT_KEY)||'null');
+    const saved=restorePreviewContext(state(),raw);
+    if(saved){
+      const {route,...context}=saved;Object.assign(ui,context);
+      if(window.TrailNative?.native||!location.hash)history.replaceState(null,'',route);
+      break;
+    }
+  }catch{}
+}
+
 const roleContext=()=>({role:ui.role,coachId:ui.previewCoachId,athleteId:isAthlete(ui.role)?ownAthlete()?.id:null});
 const canReadGroupWeek=()=>['superadmin','coach'].includes(ui.role);
 const clientVisible=client=>coachClientVisible(state(),client,roleContext());
@@ -275,9 +295,9 @@ function renderRoleSwitch(){
     person=field('Тренер в просмотре',coach);
   }else if(isAthlete(ui.role)){
     const activeId=ownAthlete()?.id||'';
-    const options=previewAthletes(state()).map(client=>[client.id,client.name]);
-    if(!activeId)options.unshift(['','Выбрать спортсмена']);
-    const athlete=inlineSelect(document,options,activeId,'Карточка в просмотре');
+    const {active,others}=previewAthleteGroups(state());
+    if(!activeId)active.unshift(['','Выбрать спортсмена']);
+    const athlete=inlineSelect(document,active,activeId,'Карточка в просмотре',{search:'Фамилия или имя',secondaryOptions:others});
     athlete.element.addEventListener('change',()=>{
       if(!athlete.value)return;
       ui.previewAthleteId=athlete.value;ui.returnTo='#profile';switcher.open=false;
@@ -1640,7 +1660,7 @@ function athleteProgress(client){
 }
 function athletePhysiology(client){
   return append(el('div',null,'stack-lg'),subpageHeading('Пульс и зоны','#profile','К профилю'),
-    append(el('section',null,'panel stack'),athleteUI.physiology(client)));
+    append(el('section',null,'panel stack'),athleteUI.physiology(client)),athleteUI.physiologyLinks(client,athleteLink));
 }
 function athleteGoals(client){
   const goals=detailsUI.goals(client,undefined,{compact:true,readOnly:true,standalone:true});
@@ -2466,6 +2486,7 @@ function render(){
     ?scheduleRoute:previewRoute(raw,{...roleContext(),partnerAccess:routePartnerAccess});
   ui.scheduleDay=['#todo',scheduleRoute,CALENDAR_TODAY_ROUTE].includes(hash)?C.localDate():null;
   if(hash!==raw)history.replaceState(null,'',hash);
+  rememberPreview(hash);
   if(ui.focusRoute!==hash)ui.focusRoute=null;
   const openCard=hash.startsWith('#client/')?hash.split('/')[1]:null;
   if(ui.openCard!==openCard){ui.recentlyCompleted.clear();ui.openCard=openCard;}
@@ -2529,12 +2550,17 @@ function render(){
     }
     else if(type==='restriction'&&target&&hasAthleteCard(client)&&!client.mergedInto)root.append(restrictionCard(client,target));
     else if(type==='training'&&target&&client?.athlete&&!client.mergedInto){
-      if(athlete&&client.athlete.entries[target]?.kind==='test')root.append(athleteProgress(client));
-      else root.append(athleteUI.entry(client,target));
+      if(athlete){
+        const entry=client.athlete.entries[target];
+        if(entry?.kind==='test')root.append(athleteProgress(client));
+        else if(entry?.kind==='zones')root.append(athleteUI.metricPage(client,'zones'));
+        else if(entry?.kind==='decision'&&['restHr','lt1','lthr'].includes(entry.metric))root.append(athleteUI.metricPage(client,entry.metric));
+        else root.append(athletePhysiology(client));
+      }else root.append(athleteUI.entry(client,target));
     }
     else if(hasAthleteCard(client)&&!client.mergedInto&&['load','recovery'].includes(type))root.append(athleteUI.logPage(client,type));
     else if(hasAthleteCard(client)&&!client.mergedInto&&type==='metric'&&['pulse','restHr','lt1','lthr','zones'].includes(target))
-      root.append(athleteUI.metricPage(client,target));
+      root.append(athlete&&target==='pulse'?athletePhysiology(client):athleteUI.metricPage(client,target));
     else {
       if(type==='training')ui.open.add(id+'-zones');
       root.append(renderClient(id,type,target));
@@ -2631,6 +2657,7 @@ async function start(){
   try{
     bindHeaderControls();
     store=await createStore(bridge?.native?bridge.adapter:browserAdapter());
+    restorePreview();
     const oldBroadcast=state().settings.telegramBroadcastRun;
     if(oldBroadcast&&!state().events.some(event=>event.type===BROADCAST_HISTORY_EVENT&&event.id===oldBroadcast.id))
       try{await store.mutate(s=>recordBroadcastHistory(s,s.settings.telegramBroadcastRun));}
@@ -2642,7 +2669,7 @@ async function start(){
       try{ui.pendingVoice=await bridge.loadVoice();}
       catch{message('Голосовой черновик не удалось прочитать. База клиентов доступна.',true);}
     }
-    updater=createUpdater({version:VERSION,bridge,flush:async()=>{await saveDrafts();await store.flush();},onChange:u=>{
+    updater=createUpdater({version:VERSION,bridge,flush:async()=>{rememberPreview();await saveDrafts();await store.flush();},onChange:u=>{
       renderUpdate();
       const link=document.querySelector('.gear-link');
       if(link){

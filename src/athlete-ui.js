@@ -8,6 +8,13 @@ const duration=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2
 const pulseNames={lt1:'LT1 / АэП',lthr:'LT2 / ПАНО',restHr:'RHR',maxHr:'Максимальный пульс'};
 const summaryMetrics=[['restHr','RHR'],['lt1','LT1'],['lthr','LT2']];
 const pulseHeadings={restHr:'RHR · Пульс покоя',lt1:'LT1 · Аэробный порог',lthr:'LT2 · Беговой порог'};
+const athletePulseTitles={restHr:'Пульс покоя (RHR)',lt1:'Аэробный порог (LT1)',lthr:'Анаэробный порог (LT2)'};
+const athletePulseDescriptions={
+  restHr:'Частота сердечных сокращений в состоянии покоя. Позволяет наблюдать, как организм реагирует на нагрузку и восстановление. Сравнивай значения, полученные в похожих условиях, с собственной обычной частотой.',
+  lt1:'Первый лактатный, или аэробный, порог. Примерно на этой интенсивности содержание лактата в крови начинает устойчиво повышаться над исходным уровнем. Это ориентир для спокойной аэробной работы.',
+  lthr:'Второй лактатный, или анаэробный, порог. Это ориентир высокой, но ещё длительно поддерживаемой интенсивности. Его используют для расчёта беговых зон и назначения пороговых тренировок.'
+};
+const athleteZoneDescriptions={Z0:['Восстановление','Очень лёгкая нагрузка.'],Z1:['Выносливость','Спокойный аэробный бег.'],Z2:['Темп','Умеренно интенсивная устойчивая работа.'],Z3:['Порог','Работа около бегового порога.'],Z4:['VO₂max','Интенсивные аэробные интервалы.'],Z5:['Анаэробная','Короткие очень интенсивные усилия.']};
 const unavailablePulse={restHr:'Пульс покоя пока не измерен.',lt1:'Аэробный порог пока не определён.',lthr:'Рабочий беговой порог пока не определён.'};
 const decisionConfidence={unknown:'уверенность не оценена',low:'низкая уверенность',medium:'средняя уверенность',high:'высокая уверенность'};
 const zoneRange=(name,min,max)=>name==='Z0'?'≤'+max:name==='Z5'?'≥'+min:min+'–'+max;
@@ -104,28 +111,32 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     });
   }
   const pulseSummary=c=>pulseReadings(c).map(({label,reading})=>label+' '+reading).join(' · ');
-  function pulseSections(c){
+  function pulseSections(c,{overview=false}={}){
     const run=athleteRunProfile(c);
     const metrics=el('div',null,'athlete-metrics');
     const preview=el('span',null,'athlete-pulse-preview');
     for(const {metric,label,value,sleepMinimum,reading} of pulseReadings(c)){
       const labelAndValue=label+' · '+(value!=null?metricValue(metric,value):sleepMinimum!=null?'ночной минимум '+metricValue(metric,sleepMinimum):'нет данных');
-      const item=append(button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),el('strong',reading));
+      const item=append(overview?el('div',null,'athlete-metric athlete-metric-static'):button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),el('strong',reading));
       item.setAttribute('aria-label',labelAndValue);
       metrics.append(item);
       preview.append(append(el('span'),el('span',label),el('strong',reading)));
     }
     const pulsePanel=append(el('section',null,'athlete-pulse-summary'),
-      append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics);
+      overview?el('strong','Пульс'):append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics);
     const zones=storedZones(c);
     const showZones=()=>!run&&zones&&c.athlete?openEntry(c,zones.id,'summary'):navigate(clientRoute(c)+'/metric/zones');
-    const zonePanel=append(button('',showZones,'athlete-zones-summary athlete-readout'),el('strong','Пульсовые зоны'));
+    const zonePanel=append(overview?el('div',null,'stack athlete-zones-summary'):button('',showZones,'athlete-zones-summary athlete-readout'),el('strong','Пульсовые зоны'));
     if(zones?.rows?.length)zonePanel.append(append(el('span',null,'athlete-zone-scale'),
       ...zones.rows.map(([name,min,max])=>append(el('span',null,'athlete-zone'),el('strong',name),el('span',zoneRange(name,min,max))))));
     else zonePanel.append(text(run?.profile.trainingPeaks==='default_only'?'Индивидуальные зоны не настроены':'Границы зон пока не внесены.'));
     return {panels:[pulsePanel,zonePanel],preview};
   }
-  function physiology(c){return append(el('div',null,'stack'),...pulseSections(c).panels);}
+  function physiology(c){return append(el('div',null,'stack'),...pulseSections(c,{overview:true}).panels);}
+  function physiologyLinks(c,shortcut){
+    return append(el('div',null,'stack'),...summaryMetrics.map(([metric])=>shortcut(athletePulseTitles[metric],null,metricRoute(c,metric))),
+      shortcut('Пульсовые зоны','Что означает каждая зона',metricRoute(c,'zones')));
+  }
   function summary(c,goals,trainingPlan){
     const {panels,preview}=pulseSections(c);
     const out=append(el('div',null,'stack'),trainingPlan,...panels,...logUI.summary(c));
@@ -217,7 +228,33 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       next&&button('К задаче · '+next.title,()=>navigate(clientRoute(c)+'/task/'+next.id),'subtle'));
     return body;
   }
+  function simpleMetricPage(c,metric){
+    const back=button('‹',()=>navigate(summaryRoute(c)),'subpage-back');back.setAttribute('aria-label','К пульсу и зонам');
+    const title=metric==='zones'?'Пульсовые зоны':athletePulseTitles[metric];
+    const page=append(el('div',null,'stack-lg'),append(el('header',null,'subpage-heading'),
+      append(el('div',null,'subpage-title'),back,el('h1',title))));
+    if(metric==='zones'){
+      const zones=storedZones(c),run=athleteRunProfile(c);
+      if(!zones?.rows?.length)page.append(text('Индивидуальные границы зон пока не внесены.'));
+      const rows=new Map(zones?.rows?.map(([name,min,max])=>[name,zoneRange(name,min,max)+' уд/мин'])||[]);
+      const threshold=run?.value??zones?.lthr;
+      return append(page,threshold!=null&&append(el('div',null,'panel stack'),text('Рабочий беговой порог'),el('strong',metricValue('lthr',threshold),'athlete-detail-value')),
+        text('Пульсовые зоны помогают выбирать интенсивность по задаче тренировки. Следуй границам своего плана.'),
+        ...Object.entries(athleteZoneDescriptions).map(([zone,[name,description]])=>append(el('article',null,'panel stack athlete-zone-description'),
+          append(el('div',null,'row between'),el('strong',zone+' · '+name),rows.has(zone)&&el('strong',rows.get(zone))),text(description))));
+    }
+    const {value,day,entry,sleepMinimum,candidate}=athletePulseReading(c,metric,{today:localDate(),snapshot:garminData(c)});
+    const measured=metric==='lthr'?athleteRunProfile(c)?.measurementDay:null;
+    const recorded=measured||day||entry?.day;
+    const result=value!=null?metricValue(metric,value):sleepMinimum!=null?'≈ '+metricValue(metric,sleepMinimum):'—';
+    return append(page,append(el('section',null,'panel stack'),el('strong',result,'athlete-detail-value'),
+      validDate(recorded)&&text('Данные от '+fullDate(recorded)),
+      sleepMinimum!=null?text('Минимум ЧСС во сне. Отдельного замера пульса покоя пока нет.'):value==null?text(unavailablePulse[metric]):entry?.status==='temporary'&&text('Приблизительная оценка'),
+      candidate!=null&&text('Предварительная оценка · '+metricValue(metric,candidate)+'. Ожидает проверки тренером.')),
+      append(el('section',null,'panel stack'),el('h2','Что это значит'),el('p',athletePulseDescriptions[metric],'feature-copy')));
+  }
   function metricPage(c,metric){
+    if(ui.role==='athlete'&&metric!=='pulse')return simpleMetricPage(c,metric);
     const run=athleteRunProfile(c);
     const title=metric==='zones'?'Пульсовые зоны':'Пульсовые показатели';
     const page=append(el('div',null,'stack-lg athlete-entry-page'),
@@ -290,5 +327,5 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     page.append(section('Подробности',c.id+'-athlete-evidence-'+item.id,[full]));
     return page;
   }
-  return {summary,physiology,pulseSummary,details,testEntries,openEntry,entry,logPage,metricPage};
+  return {summary,physiology,physiologyLinks,pulseSummary,details,testEntries,openEntry,entry,logPage,metricPage};
 }

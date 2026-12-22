@@ -915,3 +915,9 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 .athlete-payment-alert{display:inline-grid;place-items:center;vertical-align:middle;min-width:14px;height:14px;margin-left:2px;border-radius:50%;background:var(--danger);color:var(--panel);font-size:10px;font-weight:700;line-height:1}
 
 .panel>.stack>.athlete-pulse-summary,.panel>button.athlete-load-summary{border-top:0}
+
+.athlete-metric-static{display:grid;align-content:start;gap:2px;padding:6px 0}
+.athlete-metric-static>strong{font-size:24px;line-height:1.15;font-variant-numeric:tabular-nums}
+.athlete-zone-description>.row{align-items:baseline}
+
+.inline-select-more{width:100%;min-height:40px;text-align:left;margin-top:4px}

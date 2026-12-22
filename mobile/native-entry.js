@@ -94,7 +94,7 @@ window.TrailNative={
 };
 if(native){
   const saved=sessionStorage.getItem(updateRouteKey);
-  if(saved&&/^#(?:todo|clients|account|settings|client\/[a-zA-Z0-9_-]+)$/.test(saved))location.hash=saved;
+  if(saved&&saved.length<=800&&/^#[A-Za-z][A-Za-z0-9_%./-]*$/.test(saved))history.replaceState(null,'',saved);
   sessionStorage.removeItem(updateRouteKey);
   App.addListener('backButton',()=>{if(document.querySelector('dialog[open]'))document.querySelector('dialog[open]').close();else if(location.hash.startsWith('#client/'))history.back();else if(location.hash!=='#todo')location.hash='#todo';else App.minimizeApp();});
   App.addListener('appStateChange',state=>{if(state.isActive)window.dispatchEvent(new Event('trail-app-active'));});

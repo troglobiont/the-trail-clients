@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {answerCoachQuestion,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,shareTaskWithAthlete} from '../src/core.js';
-import {adminSections,assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
+import {adminSections,assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewAthleteGroups,restorePreviewContext,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService,stopService} from '../src/accounting.js';
 import {savePartner,savePartnerAccess} from '../src/partners.js';
 import {emptyPartnerAccess} from '../src/partner-access.js';
@@ -227,4 +227,23 @@ test('club partner access comes from a current local service and denies direct U
   assert(!athletePartnerAccess(state,athlete,day));
   saveService(state,{...group,clientId:online.id});
   assert(athletePartnerAccess(state,online,day));
+});
+
+
+test('athlete picker separates active and other clients while saved view keeps exact role and person',()=>{
+  const {state,coach,athlete}=fixture();
+  const paused=createClient(state,{name:'На паузе',status:'На паузе'});
+  const occasional=createClient(state,{name:'Разовый',engagement:'occasional'});occasional.engagement='occasional';
+  const {active,others}=previewAthleteGroups(state);
+  assert(active.some(([id])=>id===athlete.id));
+  assert(!active.some(([id])=>id===paused.id||id===occasional.id||id===coach.id));
+  assert(others.some(([id,label])=>id===paused.id&&label.endsWith('На паузе')));
+  assert(others.some(([id])=>id===occasional.id));
+  const view={role:'athlete',previewCoachId:coach.id,previewAthleteId:paused.id,route:'#profile/details',returnTo:'#profile'};
+  assert.deepEqual(restorePreviewContext(state,JSON.parse(JSON.stringify(view))),view);
+  const staff={...view,role:'coach',route:'#calendar',returnTo:'#clients'};
+  assert.deepEqual(restorePreviewContext(state,staff),staff);
+  const invalid=restorePreviewContext(state,{...view,previewCoachId:'unknown',previewAthleteId:'unknown',route:'https://other.test'});
+  assert.equal(invalid.previewCoachId,OWNER_COACH);assert.equal(invalid.previewAthleteId,null);assert.equal(invalid.route,'#todo');
+  assert.equal(restorePreviewContext(state,{role:'invalid'}),null);
 });
