@@ -96,7 +96,7 @@ function formatDate(iso,withTime=false){if(!iso)return '';return new Intl.DateTi
 function section(title,key,children){const d=el('details',null,'fold'),summary=el('summary',title);d.dataset.foldKey=key;d.open=ui.open.has(key);d.addEventListener('toggle',()=>{if(d.open)ui.open.add(key);else ui.open.delete(key);});append(d,summary,append(el('div',null,'fold-body stack'),...children));return d;}
 function navigate(hash){location.hash=hash;}
 function openClient(clientId,type,target){if(!clientVisible(state().clients[clientId]))return;ui.returnTo=location.hash.startsWith('#client/')?ui.returnTo:location.hash||'#todo';navigate('#client/'+clientId+(type?'/'+type+(target?'/'+target:''):''));}
-const assessmentUI=createAssessmentUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,render,message});
+const assessmentUI=createAssessmentUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,render,message,heading:subpageHeading,shortcut:athleteLink});
 const detailsUI=createClientDetailsUI({state,ui,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,openClient,message,focusCard,
   canManageSportProfiles:(s,c)=>sportProfilesVisible(s,c,roleContext()),
   openAthleteEntry:(c,id)=>athleteUI.openEntry(c,id)});
@@ -1612,7 +1612,7 @@ function clientTestsPanel(client,{readOnly=false}={}){
 function athleteProgress(client){
   return append(el('div',null,'stack-lg'),subpageHeading('Прогресс','#profile','К профилю'),
     athleteUI.summary(client,detailsUI.goals(client,undefined,{compact:true,readOnly:true})),
-    assessmentUI.attemptsPanel(client),
+    assessmentUI.testsLink(client),
     section('Тренировочные данные',client.id+'-zones',[
       client.athlete&&athleteUI.details(client,{includeTests:false}),...detailsUI.training(client,{showZones:false})
     ]),detailsUI.wellbeingHistory(client),
@@ -2447,7 +2447,7 @@ function render(){
   if(hash.startsWith('#club/')||ui.role==='coach'&&hash==='#races')activeTab='#club';
   if(athlete){
     if(hash.startsWith('#calendar/'))activeTab='#calendar';
-    else if(['#progress','#profile/details','#settings'].includes(hash)||hash.startsWith('#progress/test/'))activeTab='#profile';
+    else if(['#progress','#profile/details','#settings'].includes(hash)||hash.startsWith('#progress/'))activeTab='#profile';
     else if(hash.startsWith('#client/'))activeTab=hash.split('/')[2]==='task'?'#todo':'#profile';
     else if(['#club','#coach','#races','#partners'].includes(hash)||hash.startsWith('#partners/'))activeTab='#club';
   }
@@ -2459,8 +2459,14 @@ function render(){
     button('← К профилю',()=>navigate('#profile'),'back subtle'));
   if(athlete&&hash==='#todo')root.append(person?athleteToday(person):chooseAthlete());
   else if(hash==='#club')root.append(ui.role==='coach'?coachClubPage():person?athleteClubPage(person):chooseAthlete());
-  else if(athlete&&hash.startsWith('#progress/test/'))root.append(pausedBenefits?pausedPage():person?knowledgePage({route:KNOWLEDGE_ROUTE+'/assessment/'+hash.split('/').at(-1),
-    read:knowledgeReader('athlete',person.id),el,append,text,button,navigate,heading:(title)=>subpageHeading(title,'#progress','К прогрессу'),shortcut:athleteLink}):chooseAthlete());
+  else if(athlete&&hash==='#progress/tests')root.append(pausedBenefits?pausedPage():person?assessmentUI.testsPage(person):chooseAthlete());
+  else if(athlete&&hash.startsWith('#progress/test/')){
+    const [, ,testId,detail]=hash.split('/');
+    root.append(pausedBenefits?pausedPage():!person?chooseAthlete():detail==='about'?knowledgePage({
+      route:KNOWLEDGE_ROUTE+'/assessment/'+testId,read:knowledgeReader('athlete',person.id),el,append,text,button,navigate,
+      heading:title=>subpageHeading(title,'#progress/test/'+testId,'К результату теста'),shortcut:athleteLink
+    }):assessmentUI.testPage(person,testId));
+  }
   else if(hash===KNOWLEDGE_ROUTE||hash.startsWith(KNOWLEDGE_ROUTE+'/'))root.append(knowledgePage({route:hash,
     read:knowledgeReader(ui.role,ui.role==='coach'?ui.previewCoachId:person?.id),
     assessmentUI:ui.role==='coach'&&ui.previewCoachId===OWNER_COACH?assessmentUI:null,
