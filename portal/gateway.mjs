@@ -161,6 +161,13 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
           || url.searchParams.getAll('week').length>1) fail(400,'invalid_week');
         return response(200,portalView(await source(person,week),{identity:person,week,today}));
       }
+      if (request.method==='GET' && path==='/api/knowledge') {
+        const person=await identity(requestToken(request,accessCookie));
+        const section=url.searchParams.get('section'),id=url.searchParams.get('id');
+        if([...url.searchParams].some(([key])=>!['section','id'].includes(key))||url.searchParams.getAll('section').length>1||url.searchParams.getAll('id').length>1
+          ||section&&!['training','assessment','principles'].includes(section)||id&&(!section||!/^[-A-Za-z0-9]{1,32}$/u.test(id)))fail(404,'not_found');
+        return response(200,await rpc('knowledge',{...principal(person),p_section:section,p_id:id}));
+      }
       if (request.method==='GET' && path.startsWith('/api/guides/')) {
         const person=await identity(requestToken(request,accessCookie));
         const parts=path.slice('/api/guides/'.length).split('/');

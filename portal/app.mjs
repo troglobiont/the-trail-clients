@@ -1,4 +1,4 @@
-import {knowledgePage,KNOWLEDGE_ROUTE} from '../src/knowledge-ui.js';
+import {knowledgePage,knowledgeEntrance,KNOWLEDGE_ROUTE} from '../src/knowledge-ui.js';
 import {money} from '../src/accounting.js';
 import {exerciseGuidePanel} from '../src/exercise-guides.js';
 import {addDays,validDate,TIMEZONE} from '../src/model-utils.js';
@@ -182,12 +182,16 @@ function coachPage(){
 function clubShortcut(title,description,route){
   return append(link(null,route,'item card knowledge-shortcut'),el('strong',title),description&&text(description,'muted small'),el('span','›','knowledge-chevron'));
 }
+function readKnowledge(section,id){
+  const params=new URLSearchParams();if(section)params.set('section',section);if(id)params.set('id',id);
+  return api('/api/knowledge'+(params.size?'?'+params:''));
+}
 function clubPage(){
   return stack(heading('Клуб'),clubShortcut('Тренер','Задать вопрос и посмотреть ответы','#coach'),
-    clubShortcut('База знаний','Тренировки и тестирование',KNOWLEDGE_ROUTE));
+    knowledgeEntrance({read:readKnowledge,el,shortcut:clubShortcut}));
 }
 function clubKnowledgePage(){
-  return knowledgePage({route:location.hash,el,append,text,button,navigate:hash=>location.hash=hash,
+  return knowledgePage({route:location.hash,read:readKnowledge,el,append,text,button,navigate:hash=>location.hash=hash,
     heading:(title,parent)=>append(el('header',null,'knowledge-heading'),link('‹',parent,'knowledge-back'),heading(title)),
     shortcut:clubShortcut});
 }

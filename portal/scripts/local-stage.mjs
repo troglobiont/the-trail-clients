@@ -214,7 +214,7 @@ try {
     create role portal_api_local noinherit login password '${apiPassword}';
     grant anon, authenticated, service_role to portal_api_local;
   `);
-  for(const file of ['trail-sync.sql','partners-sync.sql','training-week-publication.sql','training-week-import.sql','athlete-portal.sql','athlete-portal-notices.sql']){
+  for(const file of ['trail-sync.sql','partners-sync.sql','training-week-publication.sql','training-week-import.sql','athlete-portal.sql','athlete-portal-notices.sql','knowledge-base.sql','knowledge-access.sql','knowledge-portal.sql']){
     await db.unsafe(await readFile(new URL('../../server/'+file,import.meta.url),'utf8'));
   }
   for(const [email,password] of [[ownerEmail,staffPassword],[email1,randomBytes(24).toString('hex')],[email2,randomBytes(24).toString('hex')]]) {
@@ -237,6 +237,9 @@ try {
     note:'DO-NOT-DELIVER-NOTE',allocations:[{serviceId:group.id,month:period,part:800000,credit:800000}]});
   await db`insert into trail_private.sync_accounts(owner) values (${owner.id})`;
   await db`insert into trail_private.sync_state(owner,data) values(${owner.id},${db.json(cloudData(state))})`;
+  await db`insert into trail_private.knowledge_rules(owner,audience,subject,allowed) values(${owner.id},'coach','owner-coach',true)`;
+  await db`insert into trail_private.knowledge_catalog(section,material_id,position,material) values('principles','P01',0,${db.json({id:'P01',title:'Учебная статья стенда',category:'Тест',body:'SYNTHETIC-ATHLETE-MATERIAL'})})`;
+  await db`insert into trail_private.knowledge_materials(section,material_id,title,body) values('principles','P01','Учебная статья стенда','SYNTHETIC-COACH-MATERIAL')`;
   const upcoming=addDays(today,1);
   const start=upcoming+'T08:00:00Z',end=upcoming+'T09:00:00Z';
   const calendar=[{id:'club-one',title:'Группа · Калемегдан · Олег',location:'Калемегдан',kind:'group',

@@ -68,6 +68,19 @@ assert.equal((await http('/api/auth/verify',{method:'POST',body:{email:'uninvite
 
 const a=await login(first), b=await login(second);
 const aToken=a.match(/trail_athlete_access=([^;]+)/)[1];
+const knowledge=async(cookie,query='')=>{const response=await http('/api/knowledge'+query,{cookie});assert.equal(response.status,200,await response.clone().text());assert.equal(response.headers.get('Cache-Control'),'private, no-store');return response.json();};
+assert.equal((await http('/api/knowledge')).status,401);
+assert.deepEqual(await knowledge(a),{allowed:false,reason:'default'});
+assert.equal((await knowledge(a,'?section=principles&id=P01')).material,undefined);
+assert.equal((await rpc('trail_knowledge_preview',aToken,{p_role:'coach',p_person:'owner-coach',p_section:'principles',p_id:'P01'})).status,403);
+assert.equal((await rpc('trail_knowledge_admin',aToken,{p_role:'athlete',p_person:first.client,p_decision:'allow'})).status,403);
+const rule=async(role,person,decision)=>{const res=await rpc('trail_knowledge_admin',stage.ownerToken,{p_role:role,p_person:person,p_decision:decision});assert.equal(res.status,200,await res.clone().text());return res.json();};
+await rule('athlete',first.client,'allow');
+assert.equal((await knowledge(a,'?section=principles')).items.length,1);
+const article=await knowledge(a,'?section=principles&id=P01');assert.equal(article.material.body,'SYNTHETIC-ATHLETE-MATERIAL');assert.equal(article.professional,null);assert.equal((await knowledge(b,'?section=principles&id=P01')).allowed,false);
+assert.equal((await knowledge(a,'?section=principles&id=guide')).missing,true);
+await rule('athlete','*','allow');await rule('athlete',first.client,'deny');assert.equal((await knowledge(a,'?section=principles&id=P01')).allowed,false);assert.equal((await knowledge(b,'?section=principles&id=P01')).allowed,true);
+await rule('athlete','*','inherit');await rule('athlete',first.client,'inherit');assert.equal((await knowledge(b)).allowed,false);
 const firstView=await read(a),secondView=await read(b);
 assert.ok(firstView.calendar.sessions.some(item=>item.title===first.title),JSON.stringify(firstView));
 assert.ok(secondView.calendar.sessions.some(item=>item.title===second.title));
