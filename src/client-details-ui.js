@@ -386,6 +386,69 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       });
     },{onSaved});
   }
+  function editAthleteGoal(c,goal=null){
+    modal(goal?'Изменить цель':'Добавить цель',form=>{
+      const title=input('text',goal?.title||'','Например, пробежать полумарафон');title.maxLength=500;
+      const type=select([['','Без типа'],...Object.entries(GOAL_TYPES)],goal?goalType(goal.type)||'':'other');
+      const race=select([['','Не выбран'],...raceCatalog(state(),{includeRecommended:true}).map(r=>[r.id,r.name+' · '+formatDate(r.date)])],raceById(state(),goal?.raceId)?.id||'');
+      const stage=select(Object.entries(RACE_STAGES),goal?.raceStage||'choosing');
+      const distance=input('text',goal?.distance||'','Например, 10 км');distance.maxLength=45;
+      const raceFields=append(el('div',null,'stack'),field('Старт',race),field('Этап',stage),field('Дистанция',distance));
+      function refresh(){raceFields.hidden=type.value!=='race';if(!race.value)stage.value='choosing';}
+      type.addEventListener('change',refresh);race.addEventListener('change',refresh);refresh();
+      append(form,field('Цель',title),field('Тип цели',type),raceFields,
+        goal&&goal.status!=='Желание клиента'&&text('Если изменить содержание согласованной цели, она станет пожеланием для повторного согласования с тренером.'));
+      const own=s=>{if(ui.role!=='athlete'||previewAthlete(s,ui.previewAthleteId)?.id!==c.id)throw Error('Открой свою карточку спортсмена');};
+      if(goal)form.append(button('Удалить цель',()=>modal('Удалить цель?',confirm=>{
+        confirm.append(text(goal.title));
+        return ()=>commit(s=>{own(s);C.removeAthleteGoal(s,c.id,goal.id,goal.updatedAt);});
+      },{saveLabel:'Удалить',saveClass:'danger'}),'subtle danger'));
+      return ()=>commit(s=>{
+        own(s);if(!goal&&!type.value)throw Error('Выбери тип цели');
+        C.saveAthleteGoal(s,c.id,{title:title.value,type:type.value,raceId:race.value,raceStage:stage.value,distance:distance.value},
+          {goalId:goal?.id,expectedUpdatedAt:goal?.updatedAt});
+      });
+    });
+  }
+  function athleteGoalCards(c){
+    const current=Object.values(state().goals).filter(goal=>goal.clientId===c.id&&!goal.deletedAt);
+    if(c.athlete?.goalId)current.sort((a,b)=>Number(b.id===c.athlete.goalId)-Number(a.id===c.athlete.goalId));
+    return append(el('div',null,'stack'),...(current.length?current.map(goal=>{
+      const race=goal.raceId&&raceById(state(),goal.raceId);
+      const type=({regularity:'Привычки',fitness:'Здоровье и форма',community:'Клуб'})[goalType(goal.type)]||GOAL_TYPES[goalType(goal.type)]||'Без типа';
+      const raceDetails=[race?.date?formatDate(race.date):goal.sourceEventDate&&formatDate(goal.sourceEventDate),goal.distance,RACE_STAGES[goal.raceStage]].filter(Boolean).join(' · ');
+      const card=append(el('article',null,'panel stack athlete-goal-card'),
+        append(el('div',null,'personal-card-header'),el('h2',goal.title),button('Изменить',()=>editAthleteGoal(c,goal),'subtle')),
+        row(el('span',type,'chip'),el('span',goal.status,'chip')),
+        goal.type==='race'&&raceDetails&&text(raceDetails));
+      card.id='goal-'+goal.id;card.tabIndex=-1;return card;
+    }):[text('Целей пока нет.') ]));
+  }
+  function restrictions(c){
+    const items=C.currentAthleteRestrictions(c);
+    return append(el('div',null,'stack'),...(items.length?items.map(item=>append(el('article',null,'panel stack'),el('strong',item.text,'feature-copy'),text(item.kind))):[text('Не зафиксированы.')]));
+  }
+  function editRestrictions(c){
+    const expected=C.currentAthleteRestrictions(c);
+    modal('Ограничения',form=>{
+      const list=el('div',null,'stack');const controls=[];
+      function add(item={id:null,text:'',kind:'Сейчас'}){
+        const note=el('textarea');note.rows=3;note.value=item.text;
+        const kinds=['Сейчас','Постоянно учитывать','На этой неделе'];if(!kinds.includes(item.kind))kinds.push(item.kind);
+        const kind=select(kinds,item.kind);
+        const entry={id:item.id,note,kind};
+        const remove=button('Удалить',()=>{controls.splice(controls.indexOf(entry),1);entry.element.remove();},'subtle danger');
+        entry.element=append(el('div',null,'panel stack restriction-editor-row'),field('Описание',note),field('Когда учитывать',kind),row(remove));
+        controls.push(entry);list.append(entry.element);
+      }
+      expected.forEach(add);if(!expected.length)add();
+      append(form,list,button('+ Добавить ограничение',()=>add(),'subtle'));
+      return ()=>commit(s=>{
+        if(ui.role!=='athlete'||previewAthlete(s,ui.previewAthleteId)?.id!==c.id)throw Error('Открой свою карточку спортсмена');
+        C.saveAthleteRestrictions(s,c.id,controls.map(({id,note,kind})=>({id,text:note.value,kind:kind.value})),{expected});
+      });
+    });
+  }
   function goalRow(g,{compact=false,readOnly=false}={}) {
     const race=g.raceId&&raceById(state(),g.raceId);
     const wrap=append(el('div',null,'goal'),!compact&&el('div',g.title),row(...[GOAL_TYPES[goalType(g.type)],g.status,RACE_STAGES[g.raceStage]].filter(Boolean).map(label=>el('span',label,'chip'))));
@@ -401,7 +464,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     if(!compact)return wrap;
     const detail=section(g.title,g.id+'-athlete-goal',[wrap]);detail.classList.add('athlete-goal-entry');return detail;
   }
-  function goals(c, addGoal,{compact=false,readOnly=false,standalone=false}={}) {
+  function goals(c, addGoal,{compact=false,readOnly=false}={}) {
     const all=Object.values(state().goals).filter(g=>g.clientId===c.id);
     const current=all.filter(g=>!g.deletedAt),removed=all.filter(g=>g.deletedAt);
     if(compact&&c.athlete?.goalId)current.sort((a,b)=>Number(b.id===c.athlete.goalId)-Number(a.id===c.athlete.goalId));
@@ -419,7 +482,6 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       control.dataset.filter=key;filter.append(control);
     }
     update();
-    if(standalone)return append(el('div',null,'stack'),el('h2','Цели · '+current.length),current.length&&filter,results);
     const fold=section((compact?'Цели':'Цели клиента')+' · '+current.length,c.id+'-goals',[
       row(!readOnly&&button('Добавить цель',addGoal,'subtle'),current.length&&filter),results,
       !readOnly&&removed.length&&section('Удалённые цели · '+removed.length,c.id+'-deleted-goals',removed.map(goal=>goalRow(goal)))
@@ -624,5 +686,5 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       append(el('div',null,'race-list-tools'),view,history),list);
     setView();refresh();return page;
   }
-  return {profile,personalProfile,devices,profileEditor,training,bodyMeasurements,tests,wellbeingHistory,journal,telegramOptions,openTelegram,goals,races,reviewGoal:(c,proposal,onSave,onSaved)=>editGoal({...proposal,clientId:c.id,id:'new-'+c.id},onSave,onSaved)};
+  return {profile,personalProfile,devices,profileEditor,training,bodyMeasurements,athleteGoalCards,editAthleteGoal,restrictions,editRestrictions,tests,wellbeingHistory,journal,telegramOptions,openTelegram,goals,races,reviewGoal:(c,proposal,onSave,onSaved)=>editGoal({...proposal,clientId:c.id,id:'new-'+c.id},onSave,onSaved)};
 }

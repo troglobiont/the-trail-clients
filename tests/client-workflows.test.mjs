@@ -217,3 +217,36 @@ test('unified cash totals exclude duplicates and uncertain rows, while sessions 
   assert.equal(summary.count,1);
   assert.equal(summary.imported.skippedDuplicates,1);
 });
+
+
+test('athlete edits personal goals without granting coach approval or creating global starts',()=>{
+  const state=C.emptyState(),client=C.createClient(state,{name:'Спортсмен'}),other=C.createClient(state,{name:'Другой спортсмен'});
+  const race=C.defineRace(state,{name:'Тестовый полумарафон',date:'2027-06-20'});
+  const goal=C.saveAthleteGoal(state,client.id,{title:'Мой полумарафон',type:'race',raceId:race.id,raceStage:'selected',distance:'21 км'});
+  assert.equal(goal.status,'Желание клиента');
+  C.editGoal(state,goal.id,goal.title,'Согласовано');
+  C.saveAthleteGoal(state,client.id,{title:goal.title,type:'race',raceId:race.id,raceStage:'registered',distance:'21 км'},{goalId:goal.id,expectedUpdatedAt:goal.updatedAt});
+  assert.equal(goal.status,'Согласовано');
+  C.saveAthleteGoal(state,client.id,{title:'Сменить цель',type:'fitness'},{goalId:goal.id,expectedUpdatedAt:goal.updatedAt});
+  assert.equal(goal.status,'Желание клиента');assert.equal(goal.raceId,null);
+  assert.throws(()=>C.saveAthleteGoal(state,other.id,{title:'Чужая цель',type:'other'},{goalId:goal.id,expectedUpdatedAt:goal.updatedAt}),/Цель изменилась/);
+  assert.throws(()=>C.removeAthleteGoal(state,other.id,goal.id,goal.updatedAt),/Цель изменилась/);
+  C.removeAthleteGoal(state,client.id,goal.id,goal.updatedAt);assert.ok(goal.deletedAt);
+});
+
+test('restriction editor replaces imported restriction, removes archived entries and keeps the history',()=>{
+  const state=C.emptyState(),client=C.createClient(state,{name:'Тест Спортсмен'});
+  client.athlete={schemaVersion:1,trainingPeaksId:'123456',sources:{},entries:{},current:{},restrictions:{status:'reported',text:'Старая травма',day:'2026-11-01'}};
+  const first=C.addFeature(state,client.id,'Не тренироваться вечером','Постоянно учитывать');
+  const before=C.currentAthleteRestrictions(client);
+  assert.equal(before.length,2);
+  C.saveAthleteRestrictions(state,client.id,[{...before[1],text:'Щадить ахилл',kind:'На этой неделе'},{id:null,text:'Не бегать по холмам',kind:'Сейчас'}],{expected:before});
+  assert.equal(first.active,false);
+  assert.deepEqual(C.currentAthleteRestrictions(client).map(({text})=>text),['Щадить ахилл','Не бегать по холмам']);
+  assert.equal(client.athlete.restrictions.status,'unknown');
+  assert.ok(state.events.some(event=>event.previousRestriction?.text==='Старая травма'));
+  assert.throws(()=>C.saveAthleteRestrictions(state,client.id,[],{expected:before}),/изменились/);
+  const restored=C.parseImport(C.exportState(state));
+  C.saveAthleteRestrictions(restored,client.id,[],{expected:C.currentAthleteRestrictions(restored.clients[client.id])});
+  assert.deepEqual(C.currentAthleteRestrictions(restored.clients[client.id]),[]);
+});
