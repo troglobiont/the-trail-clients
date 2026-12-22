@@ -24,7 +24,12 @@ const presentations=new Map([
   ['partner-salomon',{cover:'salomon',about:'Кроссовки для трейла и шоссе, одежда и экипировка Salomon. В сербском каталоге Beosport можно посмотреть модели для разных покрытий.',
     links:[['Каталог Salomon в Beosport','https://rs.beosport.com/salomon']]}],
   ['partner-recovery-point',{cover:'recovery',about:'Массажная студия в Белграде. В меню студии есть спортивный, классический и расслабляющий массаж.',
-    address:'Golsvordijeva 37, Белград',links:[['Студия на карте','https://yandex.com/maps/org/recovery_point/244062064341/']]}]
+    address:'Golsvordijeva 37, Белград',links:[['Студия на карте','https://yandex.com/maps/org/recovery_point/244062064341/']]}],
+  ['partner-god-of-beauty',{cover:'god-of-beauty',about:'Салон красоты в Белграде. Услуги ухода, маникюра, педикюра и косметологии можно посмотреть на странице онлайн-записи.',
+    address:'Bregalnička 20, Белград',links:[
+      ['Онлайн-запись и услуги','https://n737742.alteg.io/company/695017/personal/menu?o='],
+      ['Фото салона и адрес на Google Maps','https://maps.app.goo.gl/Us9PDvc3Namb9n2t7?g_st=it']
+    ]}]
 ]);
 
 export function createPartnersUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,message,canManageAccess=()=>false,openList=()=>navigate('#partners')}) {
