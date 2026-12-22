@@ -258,7 +258,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       fieldLine('Текущий рабочий LT2',threshold?number(threshold.value)+' уд/мин':'Не определён'),detail);
   }
   function tests(c,{readOnly=false,otherTests=[]}={}) {
-    const records=thresholdTestRecords(state(),c.id);
+    const records=thresholdTestRecords(state(),c.id).filter(entry=>!entry.assessment);
     if(!records.length&&!otherTests.length)return null;
     return section('Тесты и результаты · '+(records.length+otherTests.length),c.id+'-test-results',[
       ...records.map(entry=>testCard(c,entry,{readOnly,showSource:!readOnly})),...otherTests

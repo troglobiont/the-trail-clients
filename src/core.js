@@ -1,4 +1,5 @@
 import {validTestResult} from './test-results.js';
+import {validAssessment} from './assessments.js';
 import {BROADCAST_HISTORY_EVENT,validateBroadcastHistory} from './telegram-broadcast.js';
 import { addDays, id, localDate, normalizeSearch, validDate } from './model-utils.js';
 import { activeService, clientServices, isAccountEvent, mergeAccounting, overdueMonthlyPayments, paidServicePeriodEnd, saveTariffPause, validateAccounting } from './accounting.js';
@@ -51,6 +52,7 @@ export function validateState(s){
         ||!/^[-a-zA-Z0-9_]{1,180}$/u.test(task.coachAnswer.authorCoachId))))throw Error('Некорректный ответ тренера');
   for(const [key,r] of Object.entries(s.records)){
     if(!r||r.id!==key||!s.clients[r.clientId]||typeof r.text!=='string'||r.text.length>16000)throw Error('Некорректная запись');
+    if(r.assessment!==undefined&&(r.kind!=='journal'||!validAssessment(r.assessment)))throw Error('Некорректная карточка тестирования');
     if(r.testResult!==undefined&&(r.kind!=='journal'||!validTestResult(r.testResult)))throw Error('Некорректный результат теста');
     if(r.kind==='journal'&&(!validDate(r.day)||typeof r.title!=='string'||!r.title.trim()||r.title.length>140
       ||!r.text.trim()||r.text.length>4000||r.journalStatus&&!Object.hasOwn(JOURNAL_STATUSES,r.journalStatus)))throw Error('Некорректная запись журнала');
