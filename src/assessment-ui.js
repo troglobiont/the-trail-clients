@@ -4,17 +4,31 @@ import {localDate} from './model-utils.js';
 import {saveJournalEntry,createTask,completeTask} from './core.js';
 const groups={confirmed:'Подтверждены',review:'На проверке',incomplete:'Не завершили',assigned:'Назначены',none:'Не проходили / нет результата'};
 const detailRoute=id=>'#club/knowledge/assessment/'+id;
-export function createAssessmentUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,render,message}){
+export function createAssessmentUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,render,message,heading,shortcut}){
   const label=entry=>ASSESSMENT_STATUSES[entry.assessment.status];
-  function attemptsPanel(client){
-    const entries=confirmedAssessments(state(),client.id);
-    if(!entries.length)return section('Тесты',client.id+'-completed-assessments',[text('Подтверждённых результатов пока нет.')]);
-    return section('Тесты · '+new Set(entries.map(entry=>entry.assessment.testId)).size,client.id+'-completed-assessments',
-      [...new Set(entries.map(entry=>entry.assessment.testId))].map(testId=>{
+  function historyFor(client,testId){
+    return confirmedAssessments(state(),client.id).filter(entry=>!testId||entry.assessment.testId===testId);
+  }
+  function testsLink(client){
+    const count=new Set(historyFor(client).map(entry=>entry.assessment.testId)).size;
+    return shortcut('Тесты',count?`Подтверждено · ${count}`:'Пока нет результатов','#progress/tests');
+  }
+  function testsPage(client){
+    const entries=historyFor(client);
+    const ids=[...new Set(entries.map(entry=>entry.assessment.testId))];
+    return append(el('div',null,'stack-lg'),heading('Тесты','#progress','К прогрессу'),
+      ...(ids.length?ids.map(testId=>{
         const history=entries.filter(entry=>entry.assessment.testId===testId),latest=history[0],a=latest.assessment;
-        return section(a.title+' · '+assessmentText(a),client.id+'-assessment-'+testId,[
-          ...history.map(entry=>resultCard(entry)),button('Описание теста',()=>navigate('#progress/test/'+testId),'subtle')]);
-      }));
+        const summary=[assessmentText(a),formatDate(latest.day),history.length>1?`Результатов · ${history.length}`:''].filter(Boolean).join(' · ');
+        return shortcut(a.title,summary,'#progress/test/'+testId);
+      }):[text('Подтверждённых результатов пока нет.')]));
+  }
+  function testPage(client,testId){
+    const history=historyFor(client,testId);
+    if(!history.length)return append(el('div',null,'stack-lg'),heading('Тесты','#progress/tests','К тестам'),text('Результат этого теста ещё не подтверждён.'));
+    return append(el('div',null,'stack-lg'),heading(history[0].assessment.title,'#progress/tests','К тестам'),
+      resultCard(history[0]),history.length>1&&append(el('section',null,'stack'),el('h2','История результатов'),...history.slice(1).map(resultCard)),
+      shortcut('Описание теста',null,'#progress/test/'+testId+'/about'));
   }
   function clientPanel(client,canManage){
     const entries=assessmentAttempts(state(),null,client.id);
@@ -107,5 +121,5 @@ export function createAssessmentUI({state,el,append,button,row,text,field,input,
       });render();};
     });
   }
-  return {list,detail,attemptsPanel,clientPanel};
+  return {list,detail,testsLink,testsPage,testPage,clientPanel};
 }
