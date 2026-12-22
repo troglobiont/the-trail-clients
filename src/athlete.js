@@ -107,7 +107,35 @@ export function validateAthlete(athlete){
     ||run.followupTaskId!=null&&!key(run.followupTaskId)))throw Error('Проверь сведения о беговом профиле');
   return athlete;
 }
+export const DEVICE_TYPES={watch:'Часы',sensor:'Датчик',other:'Другое'};
+
+// Imported equipment is evidence of past use. An explicit list records current devices,
+// including an empty list when the athlete has removed all equipment.
+export function currentDevices(client){
+  if(client.devices!==undefined)return client.devices.map(item=>({...item}));
+  const entries=Object.values(client.athlete?.entries||{}).filter(entry=>entry.kind==='device').sort((a,b)=>b.day.localeCompare(a.day));
+  return ['watch','sensor'].flatMap(kind=>{
+    const name=entries.find(entry=>entry.equipment?.[kind]?.trim())?.equipment[kind].trim();
+    return name?[{kind,name}]:[];
+  });
+}
+function validateDevices(devices){
+  if(!Array.isArray(devices)||devices.length>30||devices.some(item=>!object(item)||!Object.hasOwn(DEVICE_TYPES,item.kind)||
+    typeof item.name!=='string'||!item.name.trim()||item.name.length>300))throw Error('Проверь список устройств');
+  const names=devices.map(item=>item.kind+'\0'+item.name.trim().toLowerCase());
+  if(new Set(names).size!==names.length)throw Error('Устройство уже есть в списке');
+}
+export function setDevices(client,devices,{expected}={}){
+  if(client?.role!=='Клиент'||client.mergedInto)throw Error('Карточка спортсмена не найдена');
+  if(expected!==undefined&&!sameAthleteValue(expected,currentDevices(client)))throw Error('Список устройств уже изменился. Открой карточку заново.');
+  validateDevices(devices);
+  const next=devices.map(({kind,name})=>({kind,name:name.trim()}));
+  if(sameAthleteValue(client.devices,next))return false;
+  client.devices=next;
+  return true;
+}
 export function validateAthletes(state){
+  for(const client of Object.values(state.clients))if(client.devices!==undefined)validateDevices(client.devices);
   for(const client of Object.values(state.clients))if(client.athlete){
     validateAthlete(client.athlete);
     const goal=client.athlete.goalId&&state.goals[client.athlete.goalId];

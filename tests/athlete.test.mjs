@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import {setTraining} from '../src/client-details.js';
 import {applyAthleteImport} from '../src/athlete-import.js';
-import {athleteMetric,athleteRunProfile,athleteZones,mergeAthlete,saveAthleteLt1,validateAthlete} from '../src/athlete.js';
+import {currentDevices,athleteMetric,athleteRunProfile,athleteZones,mergeAthlete,saveAthleteLt1,validateAthlete} from '../src/athlete.js';
 import {athletePulseReading} from '../src/athlete-ui.js';
 import {createStore} from '../src/store.js';
 import {beginCloudSync,cloudData,receiveCloudData,trackCloudChanges,prepareCloudWrite} from '../src/cloud-state.js';
@@ -144,4 +144,27 @@ test('sport records persist through disk reload, private backup and cloud with o
   assert.deepEqual(Object.keys(prepareCloudWrite(synced).changes),['clients']);synced.cloudSync.flight=null;
   remote.clients[client.id].context='Другая правка';assert.equal(receiveCloudData(synced,{revision:2,data:remote}).length,1);
   receiveCloudData(synced,{revision:2,data:remote},{['clients/'+client.id]:'local'});C.validateState(synced);
+});
+
+
+test('athlete can replace imported devices, keep multiple devices and remove them without resurrecting past evidence',()=>{
+  const {state,client,payload}=fixture();
+  const historical={id:'equipment',kind:'device',title:'Устройства',day:'2026-11-01',status:'historical',
+    sourceId:Object.keys(payload.athlete.sources)[0],references:[],details:[],equipment:{watch:'Старые часы',sensor:'Датчик'}};
+  payload.athlete.entries.equipment=historical;
+  applyAthleteImport(state,client.id,payload);
+  const person=state.clients[client.id],initial=currentDevices(person);
+  assert.deepEqual(initial,[{kind:'watch',name:'Старые часы'},{kind:'sensor',name:'Датчик'}]);
+  C.saveDevices(state,person.id,[{kind:'watch',name:' Новые часы '},{kind:'watch',name:'Запасные часы'}],{expected:initial});
+  assert.deepEqual(currentDevices(person),[{kind:'watch',name:'Новые часы'},{kind:'watch',name:'Запасные часы'}]);
+  assert.throws(()=>C.saveDevices(state,person.id,[],{expected:initial}),/уже изменился/);
+  assert.throws(()=>C.saveDevices(state,person.id,[{kind:'watch',name:' ' }]),/Проверь список/);
+  assert.deepEqual(person.athlete.entries.equipment,historical);
+  C.saveDevices(state,person.id,[],{expected:currentDevices(person)});
+  const restored=C.parseImport(C.exportState(state));
+  assert.deepEqual(currentDevices(restored.clients[person.id]),[]);
+  assert.deepEqual(restored.clients[person.id].athlete.entries.equipment,historical);
+  const fresh=C.createClient(restored,{name:'Без спортивной карточки'});
+  C.saveDevices(restored,fresh.id,[{kind:'other',name:'Кольцо'}],{expected:[]});
+  assert.deepEqual(currentDevices(fresh),[{kind:'other',name:'Кольцо'}]);
 });

@@ -10,7 +10,7 @@ import { normalizeClientCity, raceById, raceCatalog, raceDefinition, raceGoal, s
 import {validatePartners} from './partners.js';
 import {validateTeam} from './team.js';
 import {COACH_CASH,GROUP_STAFFING,isGroupRecord,validateCoachAccounting} from './coach-accounting.js';
-import {validateAthletes} from './athlete.js';
+import {setDevices,validateAthletes} from './athlete.js';
 import {validateSportProfiles} from './sport-profiles.js';
 import {validateSportLog} from './sport-log.js';
 import {goalProposal} from './goal-record.js';
@@ -257,6 +257,9 @@ export function saveClientCity(s,clientId,value){
   client.profile={...client.profile};
   if(city)client.profile.city=city;else delete client.profile.city;
   event(s,'profile-edited',clientId,clientId);
+}
+export function saveDevices(s,clientId,devices,options){
+  if(setDevices(s.clients[clientId],devices,options))event(s,'profile-edited',clientId,clientId);
 }
 export function saveTraining(s,clientId,values){
   setTraining(s.clients[clientId],values);
