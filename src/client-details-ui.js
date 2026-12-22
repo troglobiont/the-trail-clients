@@ -6,7 +6,7 @@ import {previewAthlete} from './role-preview.js';
 import {TEST_RESULT_LABELS,thresholdTestRecords,currentTestThreshold,validTestResult} from './test-results.js';
 import {WELLBEING_OPTIONS} from './athlete-today.js';
 import {SPORT_SERVICES,SPORT_PROFILE_TYPES,removeSportProfile,saveSportProfile,sportProfileUrl} from './sport-profiles.js';
-import { GOAL_TYPES, RACE_STAGES, REQUIRED_PROFILE_FIELDS, goalType, instagramProfileLink, normalizeClientCity, profileTelegramUsername, raceById, raceCatalog, raceCategory, raceParticipants, telegramLink, telegramPeer } from './client-details.js';
+import { GOAL_TYPES, RACE_STAGES, REQUIRED_PROFILE_FIELDS, goalType, instagramProfileLink, normalizeClientCity, profileContactValues, profileTelegramUsername, raceById, raceCatalog, raceCategory, raceParticipants, telegramLink, telegramPeer } from './client-details.js';
 
 export function createClientDetailsUI({state,ui,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,openClient,message,focusCard,openAthleteEntry,canManageSportProfiles}) {
   const trainingFields = [
@@ -70,7 +70,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
   }
   function editProfile(c,{athlete=false}={}) {
     modal(athlete?'О себе':'О клиенте',form=>{
-      const editor=profileEditor(c.profile);
+      const editor=profileEditor(profileContactValues(c));
       const required=c.role==='Клиент';
       editor.requireFields(required);
       form.append(editor.element);
@@ -226,7 +226,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       append(el('div',null,'detail-line'),text(label),el('strong',data[key]!=null?String(data[key]):'Не указан'))),
       !athlete&&append(el('div',null,'detail-line'),text('ИМТ'),el('strong',bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1})+' кг/м²':'—')),
       bmi&&text(bmi.label,'bmi-status '+bmi.tone),
-      text(bmi?.adult?'Обычный диапазон для взрослых: 18,5–24,9. ИМТ не учитывает соотношение мышц и жира.':'ИМТ рассчитывается по росту и весу.'),
+      text(bmi?.adult?'ИМТ (индекс массы тела) не учитывает соотношение мышц и жира. Обычный диапазон для взрослых — 18,5–24,9.':'ИМТ (индекс массы тела) рассчитывается по росту и весу.'),
       !athlete&&button('Изменить рост и вес',()=>editTraining(c,{bodyOnly:true}),'subtle')];
     if(athlete){
       const value=bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1}):'—';

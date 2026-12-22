@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as C from '../src/core.js';
 import * as A from '../src/accounting.js';
 import { cloudData } from '../src/cloud-state.js';
-import { birthdayGreeting, birthdayReminders, instagramProfileLink, normalizeTelegramUsername, pingActivity, profileTelegramUsername, raceCatalog, raceCategory, raceParticipants, telegramReminders } from '../src/client-details.js';
+import { birthdayGreeting, birthdayReminders, instagramProfileLink, normalizeTelegramUsername, pingActivity, profileContactValues, profileTelegramUsername, raceCatalog, raceCategory, raceParticipants, telegramReminders } from '../src/client-details.js';
 
 test('temporary online does not remove a client from the in-person list; archive and aliases preserve identity',()=>{
   const state=C.emptyState();
@@ -104,6 +104,12 @@ test('social profile links resolve saved handles without opening arbitrary domai
   assert.equal(profileTelegramUsername({profile:{telegram:'https://t.me/test_runner/?start=profile'}}),'test_runner');
   assert.equal(profileTelegramUsername({telegram:{username:'linked_runner'},profile:{telegram:'@other_runner'}}),'linked_runner');
   assert.equal(profileTelegramUsername({profile:{telegram:'https://example.test/test_runner'}}),undefined);
+  const linked={telegram:{username:'linked_runner'},profile:{instagram:'@test.runner'}};
+  assert.deepEqual(profileContactValues(linked),{instagram:'@test.runner',telegram:'@linked_runner'});
+  assert.deepEqual(linked.profile,{instagram:'@test.runner'});
+  assert.equal(profileContactValues({telegramHint:'https://t.me/old_runner'}).telegram,'@old_runner');
+  assert.equal(profileContactValues({profile:{telegram:'@recorded_runner'}}).telegram,'@recorded_runner');
+  assert.equal(profileContactValues({telegram:{peerId:'123456'}}).telegram,'');
   assert.equal(instagramProfileLink('@test.runner'),'https://www.instagram.com/test.runner/');
   assert.equal(instagramProfileLink('https://instagram.com/test.runner/?igsh=abc'),'https://www.instagram.com/test.runner/');
   assert.equal(instagramProfileLink('https://instagram.com/p/abc/'),'');
