@@ -37,18 +37,18 @@ export function knowledgeEntrance({read,el,shortcut}){
   return host;
 }
 
-export function knowledgePage({route,read,el,append,text,button,navigate,heading,shortcut}){
+export function knowledgePage({route,read,el,append,text,button,navigate,heading,shortcut,assessmentUI}){
   const [section,id]=route.slice(KNOWLEDGE_ROUTE.length).split('/').slice(1);
   const body=el('div',null,'stack-lg knowledge-page');
   const back=(title,parent)=>heading(title,parent,'Назад');
   const listRoute=KNOWLEDGE_ROUTE+'/'+section;
-  const denied=()=>body.replaceChildren(back('База знаний','#club'),text('Доступ к базе знаний не предоставлен.'));
+  const denied=result=>body.replaceChildren(back('База знаний','#club'),text(result?.reason==='test-not-confirmed'?'Результат этого теста ещё не подтверждён.':'Доступ к базе знаний не предоставлен.'));
   const unavailable=()=>body.replaceChildren(back('База знаний','#club'),text('Для просмотра нужна действующая облачная авторизация и соединение.'));
   body.append(back('База знаний','#club'),text('Проверяю доступ…'));
   watchAccess(body,()=>read(titles[section]?section:null,id||null),result=>{
-    if(!result?.allowed){denied();return;}
+    if(!result?.allowed){denied(result);return;}
     if(!titles[section]){
-      body.replaceChildren(back('База знаний','#club'),...Object.keys(titles).map(key=>shortcut(titles[key],counts[key],KNOWLEDGE_ROUTE+'/'+key)));return;
+      body.replaceChildren(back('База знаний','#club'),...Object.keys(titles).filter(key=>key!=='assessment'||result.coach||result.assessmentCount>0).map(key=>shortcut(titles[key],key==='assessment'&&!result.coach?`${result.assessmentCount} подтверждено`:counts[key],KNOWLEDGE_ROUTE+'/'+key)));return;
     }
     if(!id){
       const search=el('input');search.type='search';search.placeholder='Найти по названию или теме';search.setAttribute('aria-label','Поиск в справочнике');
@@ -57,6 +57,7 @@ export function knowledgePage({route,read,el,append,text,button,navigate,heading
       function update(){
         const query=search.value.trim().toLocaleLowerCase('ru');
         const matches=items.filter(item=>Object.values(item).join(' ').toLocaleLowerCase('ru').includes(query));
+        if(section==='assessment'&&assessmentUI){list.replaceChildren(assessmentUI.list(matches));return;}
         const groups=[...new Set(matches.map(item=>item.category))];
         list.replaceChildren(...groups.map(category=>append(el('section',null,'stack'),el('h2',category),
           ...matches.filter(item=>item.category===category).map(item=>shortcut(item.title,null,listRoute+'/'+item.id)))),...(!matches.length?[text('Ничего не найдено.')]:[]));
@@ -69,6 +70,7 @@ export function knowledgePage({route,read,el,append,text,button,navigate,heading
     if(result.missing||!item&&!result.professional){body.replaceChildren(back('Материал недоступен',listRoute));return;}
     body.replaceChildren(back(item?.title||guides[section],listRoute));
     if(item){
+      if(section==='assessment'&&assessmentUI)body.append(assessmentUI.detail(item));
       if(section==='principles')body.append(append(el('section',null,'panel stack knowledge-card'),markdown(item.body,{el,append,navigate})));
       else{
         const fields=section==='training'?[['Как выполняется',item.how],['Зачем',item.why]]:

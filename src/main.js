@@ -1,3 +1,4 @@
+import {createAssessmentUI} from './assessment-ui.js';
 import {knowledgePage,knowledgeEntrance,knowledgeAdminPage,KNOWLEDGE_ROUTE} from './knowledge-ui.js';
 import * as C from './core.js';
 import { assistantKind, mentionsCompletedSession, suggestAssistantClients } from './assistant.js';
@@ -95,6 +96,7 @@ function formatDate(iso,withTime=false){if(!iso)return '';return new Intl.DateTi
 function section(title,key,children){const d=el('details',null,'fold'),summary=el('summary',title);d.dataset.foldKey=key;d.open=ui.open.has(key);d.addEventListener('toggle',()=>{if(d.open)ui.open.add(key);else ui.open.delete(key);});append(d,summary,append(el('div',null,'fold-body stack'),...children));return d;}
 function navigate(hash){location.hash=hash;}
 function openClient(clientId,type,target){if(!clientVisible(state().clients[clientId]))return;ui.returnTo=location.hash.startsWith('#client/')?ui.returnTo:location.hash||'#todo';navigate('#client/'+clientId+(type?'/'+type+(target?'/'+target:''):''));}
+const assessmentUI=createAssessmentUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,render,message});
 const detailsUI=createClientDetailsUI({state,ui,el,append,button,row,field,input,select,text,section,modal,commit,render,formatDate,openClient,message,focusCard,
   canManageSportProfiles:(s,c)=>sportProfilesVisible(s,c,roleContext()),
   openAthleteEntry:(c,id)=>athleteUI.openEntry(c,id)});
@@ -1604,12 +1606,13 @@ function athletePersonalData(client){
 }
 function clientTestsPanel(client,{readOnly=false}={}){
   const records=thresholdTestRecords(state(),client.id);
-  return detailsUI.tests(client,{readOnly,otherTests:athleteUI.testEntries(client,normalizedTestRefs(records,client))});
+  return append(el('div',null,'stack'),assessmentUI.clientPanel(client,ui.role==='superadmin'||ui.role==='coach'&&ui.previewCoachId===OWNER_COACH),
+    detailsUI.tests(client,{readOnly,otherTests:athleteUI.testEntries(client,normalizedTestRefs(records,client))}));
 }
 function athleteProgress(client){
   return append(el('div',null,'stack-lg'),subpageHeading('Прогресс','#profile','К профилю'),
     athleteUI.summary(client,detailsUI.goals(client,undefined,{compact:true,readOnly:true})),
-    clientTestsPanel(client,{readOnly:true}),
+    assessmentUI.attemptsPanel(client),
     section('Тренировочные данные',client.id+'-zones',[
       client.athlete&&athleteUI.details(client,{includeTests:false}),...detailsUI.training(client,{showZones:false})
     ]),detailsUI.wellbeingHistory(client),
@@ -2444,7 +2447,7 @@ function render(){
   if(hash.startsWith('#club/')||ui.role==='coach'&&hash==='#races')activeTab='#club';
   if(athlete){
     if(hash.startsWith('#calendar/'))activeTab='#calendar';
-    else if(['#progress','#profile/details','#settings'].includes(hash))activeTab='#profile';
+    else if(['#progress','#profile/details','#settings'].includes(hash)||hash.startsWith('#progress/test/'))activeTab='#profile';
     else if(hash.startsWith('#client/'))activeTab=hash.split('/')[2]==='task'?'#todo':'#profile';
     else if(['#club','#coach','#races','#partners'].includes(hash)||hash.startsWith('#partners/'))activeTab='#club';
   }
@@ -2456,8 +2459,11 @@ function render(){
     button('← К профилю',()=>navigate('#profile'),'back subtle'));
   if(athlete&&hash==='#todo')root.append(person?athleteToday(person):chooseAthlete());
   else if(hash==='#club')root.append(ui.role==='coach'?coachClubPage():person?athleteClubPage(person):chooseAthlete());
+  else if(athlete&&hash.startsWith('#progress/test/'))root.append(pausedBenefits?pausedPage():person?knowledgePage({route:KNOWLEDGE_ROUTE+'/assessment/'+hash.split('/').at(-1),
+    read:knowledgeReader('athlete',person.id),el,append,text,button,navigate,heading:(title)=>subpageHeading(title,'#progress','К прогрессу'),shortcut:athleteLink}):chooseAthlete());
   else if(hash===KNOWLEDGE_ROUTE||hash.startsWith(KNOWLEDGE_ROUTE+'/'))root.append(knowledgePage({route:hash,
     read:knowledgeReader(ui.role,ui.role==='coach'?ui.previewCoachId:person?.id),
+    assessmentUI:ui.role==='coach'&&ui.previewCoachId===OWNER_COACH?assessmentUI:null,
     el,append,text,button,navigate,heading:subpageHeading,shortcut:athleteLink}));
   else if(hash==='#coach')root.append(person?athleteCoachPage(person):chooseAthlete());
   else if(hash==='#progress')root.append(pausedBenefits?pausedPage():person?athleteProgress(person):chooseAthlete());
@@ -2482,7 +2488,10 @@ function render(){
       else navigate(athlete?'#profile':'#client/'+id);
     }
     else if(type==='restriction'&&target&&hasAthleteCard(client)&&!client.mergedInto)root.append(restrictionCard(client,target));
-    else if(type==='training'&&target&&client?.athlete&&!client.mergedInto)root.append(athleteUI.entry(client,target));
+    else if(type==='training'&&target&&client?.athlete&&!client.mergedInto){
+      if(athlete&&client.athlete.entries[target]?.kind==='test')root.append(athleteProgress(client));
+      else root.append(athleteUI.entry(client,target));
+    }
     else if(hasAthleteCard(client)&&!client.mergedInto&&['load','recovery'].includes(type))root.append(athleteUI.logPage(client,type));
     else if(hasAthleteCard(client)&&!client.mergedInto&&type==='metric'&&['pulse','restHr','lt1','lthr','zones'].includes(target))
       root.append(athleteUI.metricPage(client,target));

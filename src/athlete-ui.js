@@ -69,6 +69,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
   const metricRoute=(c,metric)=>clientRoute(c)+'/metric/'+metric;
   function openEntry(c,id,source=null){
     if(!c.athlete?.entries[id])return;
+    if(ui.role==='athlete'&&c.athlete.entries[id].kind==='test'){navigate('#progress');return;}
     const current=location.hash.split('/');
     if(current[1]!==c.id||current[2]!=='training'||!current[3]){
       trail=[];origin=source;
@@ -271,7 +272,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     }
     for(const [key,label] of [['watch','Часы'],['sensor','Датчик'],['position','Расположение']])if(item.equipment?.[key])page.append(line(label,item.equipment[key]));
     const related=item.references.map(ref=>c.athlete.entries[ref]);
-    if(related.length)page.append(append(el('section',null,'stack athlete-related'),el('h2','Посмотреть также'),...related.map(ref=>entryRow(c,ref))));
+    if(related.length)page.append(append(el('section',null,'stack athlete-related'),el('h2','Посмотреть также'),...related.filter(ref=>ui.role!=='athlete'||ref.kind!=='test').map(ref=>entryRow(c,ref))));
     const full=append(el('div',null,'stack'),el('strong',item.title),text(ATHLETE_STATUSES[item.status]),item.note&&text(item.note),
       ...item.details.map(detail=>text(detail)),item.equipment?.basis&&text(item.equipment.basis),
       item.confidence&&text(decisionConfidence[item.confidence]),
