@@ -541,9 +541,12 @@ export function editFeature(s, clientId, featureId, text, kind) {
   const before = { text: feature.text, kind: feature.kind };
   feature.text = note;
   feature.kind = kind;
+  if(s.clients[clientId].restrictionDecisions)delete s.clients[clientId].restrictionDecisions[featureId];
+  const pending=Object.values(s.tasks).find(task=>task.kind==='athlete-restriction-review'&&task.clientId===clientId&&task.restrictionId===featureId&&!task.deletedAt&&task.phase!=='done');
+  if(pending)pending.title='Разобрать ограничение · '+note.slice(0,900);
   event(s, 'feature-edited', clientId, featureId, { text: note, before });
 }
-export function setFeatureActive(s,clientId,featureId,active){const f=s.clients[clientId]?.features.find(f=>f.id===featureId);if(!f)throw Error('Особенность не найдена');f.active=active;event(s,active?'feature-restored':'feature-archived',clientId,featureId);}
+export function setFeatureActive(s,clientId,featureId,active){const f=s.clients[clientId]?.features.find(f=>f.id===featureId);if(!f)throw Error('Особенность не найдена');f.active=active;if(!active){if(s.clients[clientId].restrictionDecisions)delete s.clients[clientId].restrictionDecisions[featureId];closeRestrictionReviews(s,clientId,featureId);}event(s,active?'feature-restored':'feature-archived',clientId,featureId);}
 const REPORTED_RESTRICTION='reported-athlete-restriction';
 export function currentAthleteRestrictions(client){
   const list=client.features.filter(feature=>feature.active!==false).map(({id,text,kind})=>({id,text,kind:kind||'Сейчас'}));
@@ -551,6 +554,31 @@ export function currentAthleteRestrictions(client){
   if(reported?.status==='reported'&&reported.text&&!client.features.some(feature=>normalizeSearch(feature.text)===normalizeSearch(reported.text)))
     list.push({id:REPORTED_RESTRICTION,text:reported.text,kind:'Сейчас'});
   return list;
+}
+export function restrictionDecision(client,item){
+  const result=client.restrictionDecisions?.[item.id];
+  return result?.text===item.text&&result.kind===item.kind?result:null;
+}
+function closeRestrictionReviews(s,clientId,restrictionId){
+  for(const task of Object.values(s.tasks))if(task.kind==='athlete-restriction-review'&&task.clientId===clientId&&task.restrictionId===restrictionId&&task.phase!=='done')completeTask(s,task.id);
+}
+function requestRestrictionReview(s,client,item){
+  const coachId=coachQuestionRecipients(s,client)[0]?.[0]||assignedCoach(s,client);
+  const due=localDate(),title='Разобрать ограничение · '+item.text.slice(0,900);
+  const task=Object.values(s.tasks).find(t=>t.kind==='athlete-restriction-review'&&t.clientId===client.id&&t.restrictionId===item.id&&!t.deletedAt)
+    ||createTask(s,client.id,title,{category:'schedule',due});
+  Object.assign(task,{kind:'athlete-restriction-review',restrictionId:item.id,title,coachId,due});
+  if(task.phase==='done')completeTask(s,task.id,false);
+}
+export function resolveAthleteRestriction(s,clientId,expected,decision,coachId,{superadmin=false}={}){
+  const client=s.clients[clientId],item=client&&currentAthleteRestrictions(client).find(entry=>entry.id===expected.id);
+  if(!item||item.text!==expected.text||item.kind!==expected.kind)throw Error('Ограничение изменилось. Открой его заново.');
+  if(!superadmin&&!coachQuestionRecipients(s,client).some(([id])=>id===coachId))throw Error('Решение доступно тренеру спортсмена');
+  const note=String(decision||'').trim();
+  if(!note||note.length>1500)throw Error('Укажи решение тренера');
+  client.restrictionDecisions={...client.restrictionDecisions,[item.id]:{text:item.text,kind:item.kind,note,coachId,at:stamp()}};
+  closeRestrictionReviews(s,clientId,item.id);
+  return client.restrictionDecisions[item.id];
 }
 export function saveAthleteRestrictions(s,clientId,values,{expected}={}){
   const client=s.clients[clientId];
@@ -572,6 +600,12 @@ export function saveAthleteRestrictions(s,clientId,values,{expected}={}){
     // Keep the old imported report in the history while the editable list becomes authoritative.
     event(s,'profile-edited',clientId,clientId,{previousRestriction:clone(reported)});
     client.athlete.restrictions={status:'unknown',text:null,day:null};
+  }
+  const updated=currentAthleteRestrictions(client);
+  for(const item of current)if(!updated.some(entry=>entry.id===item.id))closeRestrictionReviews(s,clientId,item.id);
+  for(const item of updated){
+    const previous=current.find(entry=>entry.id===item.id);
+    if(!previous||previous.text!==item.text||previous.kind!==item.kind)requestRestrictionReview(s,client,item);
   }
 }
 export function confirmedContact(s,clientId,{at=stamp(),channel='Telegram',direction='out',source='coach',messageKey=null}={}){const c=s.clients[clientId];if(!c)throw Error('Клиент не найден');if(messageKey&&s.events.some(e=>e.type==='contact'&&e.messageKey===messageKey))return;if(!c.lastContact||Date.parse(at)>=Date.parse(c.lastContact.at))c.lastContact={at,channel,direction,source};event(s,'contact',clientId,clientId,{at,channel,direction,source,messageKey});}

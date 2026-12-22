@@ -145,6 +145,7 @@ export function createTrainingCalendarUI({state,el,append,text,button,row,sectio
           item.subtitle&&text(item.subtitle),item.cancelled&&text('Встреча отменена','warning-text small'),mapsAnchor(el,item.mapUrl),
           item.trainingPeaks?.builder?.length&&builderChart({el,append,text,button},item.trainingPeaks.builder),
           description&&el('p',description,'training-calendar-description'),sourcePanel(item),
+          athletePlan&&item.kind==='weekly-report'&&button('Отчёт за неделю',()=>navigate('#todo/weekly-report/'+athleteWeekStart(item.day)),'subtle'),
           exerciseGuidePanel({el,append,button,text},item.exerciseGuides),
           onGroupDay&&canJoinGroup?.(item)&&button('Можно выполнить с группой ›',()=>onGroupDay(day),'subtle athlete-group-link'));
       });

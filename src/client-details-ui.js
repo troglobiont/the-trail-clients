@@ -386,10 +386,12 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       });
     },{onSaved});
   }
+  const athleteGoalType=type=>['race','community'].includes(goalType(type))?goalType(type):'fitness';
+  const athleteGoalTypes={race:'Старт',fitness:'Форма',community:'Клуб'};
   function editAthleteGoal(c,goal=null){
     modal(goal?'Изменить цель':'Добавить цель',form=>{
       const title=input('text',goal?.title||'','Например, пробежать полумарафон');title.maxLength=500;
-      const type=select([['','Без типа'],...Object.entries(GOAL_TYPES)],goal?goalType(goal.type)||'':'other');
+      const type=select(Object.entries(athleteGoalTypes),athleteGoalType(goal?.type));
       const race=select([['','Не выбран'],...raceCatalog(state(),{includeRecommended:true}).map(r=>[r.id,r.name+' · '+formatDate(r.date)])],raceById(state(),goal?.raceId)?.id||'');
       const stage=select(Object.entries(RACE_STAGES),goal?.raceStage||'choosing');
       const distance=input('text',goal?.distance||'','Например, 10 км');distance.maxLength=45;
@@ -405,7 +407,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       },{saveLabel:'Удалить',saveClass:'danger'}),'subtle danger'));
       return ()=>commit(s=>{
         own(s);if(!goal&&!type.value)throw Error('Выбери тип цели');
-        C.saveAthleteGoal(s,c.id,{title:title.value,type:type.value,raceId:race.value,raceStage:stage.value,distance:distance.value},
+        C.saveAthleteGoal(s,c.id,{title:title.value,type:goal&&type.value===athleteGoalType(goal.type)?goalType(goal.type)||null:type.value,raceId:race.value,raceStage:stage.value,distance:distance.value},
           {goalId:goal?.id,expectedUpdatedAt:goal?.updatedAt});
       });
     });
@@ -415,11 +417,12 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     if(c.athlete?.goalId)current.sort((a,b)=>Number(b.id===c.athlete.goalId)-Number(a.id===c.athlete.goalId));
     return append(el('div',null,'stack'),...(current.length?current.map(goal=>{
       const race=goal.raceId&&raceById(state(),goal.raceId);
-      const type=({regularity:'Привычки',fitness:'Здоровье и форма',community:'Клуб'})[goalType(goal.type)]||GOAL_TYPES[goalType(goal.type)]||'Без типа';
+      const type=athleteGoalTypes[athleteGoalType(goal.type)];
+      const status=goal.status==='Желание клиента'?'На согласовании':goal.status;
       const raceDetails=[race?.date?formatDate(race.date):goal.sourceEventDate&&formatDate(goal.sourceEventDate),goal.distance,RACE_STAGES[goal.raceStage]].filter(Boolean).join(' · ');
       const card=append(el('article',null,'panel stack athlete-goal-card'),
         append(el('div',null,'personal-card-header'),el('h2',goal.title),button('Изменить',()=>editAthleteGoal(c,goal),'subtle')),
-        row(el('span',type,'chip'),el('span',goal.status,'chip')),
+        row(el('span',type,'chip'),el('span',status,'chip'+(goal.status==='Желание клиента'?' goal-pending':''))),
         goal.type==='race'&&raceDetails&&text(raceDetails));
       card.id='goal-'+goal.id;card.tabIndex=-1;return card;
     }):[text('Целей пока нет.') ]));

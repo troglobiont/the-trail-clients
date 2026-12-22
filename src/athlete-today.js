@@ -84,7 +84,7 @@ export function athletePaymentNotice(state,clientId,today,days){
   const debt=outstandingClientDebts(state,today).people.find(person=>person.client.id===clientId);
   const dueToday=openMonthlyPayments(state,today.slice(0,7),today).filter(({client})=>client.id===clientId&&client.status==='Активный')
     .flatMap(({charges,prior})=>[...charges,...prior].filter(({charge})=>charge.due===today).map(({charge,service,month})=>({service,month,...charge})));
-  const upcoming=[...dueToday,...paymentReminders(state,today,days).filter(item=>item.service.clientId===clientId&&item.due>today)];
+  const upcoming=[...dueToday,...paymentReminders(state,today,days,{clientId,requireReminder:false}).filter(item=>item.due>today)];
   return {debts:debt?.totals||{},upcoming};
 }
 
@@ -148,13 +148,15 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
         append(el('div',null,'row between'),el('strong',label),el('strong',money(item.remaining,item.service.currency))),
         text(tariffLabel(item.service)+' · '+formatDate(item.due))));
     }
-    return append(button('',()=>navigate('#account'),'panel stack athlete-payment-reminder'),append(el('div',null,'row between'),el('strong','Оплата','athlete-payment-heading'),el('span','›','athlete-shortcut-chevron')),...rows);
+    return append(button('',()=>navigate('#account'),'panel stack athlete-payment-reminder'+(debts.length?' athlete-payment-overdue':'')),append(el('div',null,'row between'),el('strong','Оплата','athlete-payment-heading'),el('span','›','athlete-shortcut-chevron')),...rows);
   }
-  function page(client,{today=localDate(),paused=false,feedback=[],payment}={}){
+  function page(client,{today=localDate(),paused=false,feedback=[],payment,weeklyReport}={}){
     const tomorrow=addDays(today,1),start=athleteWeekStart(today),tomorrowWeek=athleteWeekStart(tomorrow);
     const raceBlock=el('div',null,'stack athlete-today-race'),workouts=el('div',null,'stack'),next=el('div',null,'stack'),notes=el('div',null,'stack');
     const body=append(el('div',null,'stack-lg athlete-today'),append(el('header',null,'stack'),el('h1','Сегодня'),text(dayFormat.format(new Date(today+'T12:00:00Z')))),
-      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next,paymentCard(payment,today));
+      Object.keys(payment?.debts||{}).length>0&&paymentCard(payment,today),
+      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),!paused&&weeklyReport,notes,...feedback,!paused&&next,
+      !Object.keys(payment?.debts||{}).length&&paymentCard(payment,today));
     function showRace(sessions){
       const race=nextAthleteRace(state(),client.id,today,sessions);
       raceBlock.replaceChildren(...(race?[append(button('',()=>navigate(race.route),'panel athlete-today-race-card'),
@@ -176,8 +178,9 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
         next.replaceChildren(append(button('',()=>navigate('#calendar/'+tomorrow),'athlete-shortcut'),
           append(el('span',null,'stack'),el('strong','Завтра'),text(label)),el('span','›','athlete-shortcut-chevron')));
       }
-      if(current.notes.length)notes.replaceChildren(append(el('section',null,'stack'),el('h2','Задачи и заметки'),
-        ...current.notes.map(item=>append(button('',()=>navigate('#calendar/'+item.day),'athlete-today-note'),el('strong',item.title),el('span','›','athlete-shortcut-chevron')))));
+      const otherNotes=current.notes.filter(item=>item.kind!=='weekly-report');
+      if(otherNotes.length)notes.replaceChildren(append(el('section',null,'stack'),el('h2','Задачи и заметки'),
+        ...otherNotes.map(item=>append(button('',()=>navigate('#calendar/'+item.day),'athlete-today-note'),el('strong',item.title),el('span','›','athlete-shortcut-chevron')))));
       if(result.some(entry=>entry.status==='rejected')||current.unavailable||following.unavailable)next.append(button('Обновить календарь',refresh,'subtle'));
     }
     if(paused)workouts.append(text('Тренировочный план и прогресс на паузе.'));
