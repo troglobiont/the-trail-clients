@@ -169,7 +169,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     return [...(items.length||links.length?items:[text('Контактные данные пока не внесены')]),contactLinks(c,links),!coach&&button('Изменить данные',()=>editProfile(c),'subtle')].filter(Boolean);
   }
   function editTraining(c,{bodyOnly=false}={}) {
-    modal(bodyOnly?'Антропометрия':'Тренировочные данные',form=>{
+    modal(bodyOnly?'Рост и вес':'Тренировочные данные',form=>{
       const data=c.training||{}, values={};
       for(const [key,label,min,max,step] of trainingFields.filter(([key])=>bodyOnly?['height','weight'].includes(key):!c.athlete&&!['height','weight'].includes(key))){
         const control=input('number',data[key]??'');control.min=min;control.max=max;control.step=step;
@@ -181,15 +181,20 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
         ...(!bodyOnly&&!c.athlete&&{date:date.value,status:status.value,source:source.value})}));
     });
   }
-  function bodyMeasurements(c) {
+  function bodyMeasurements(c,{athlete=false}={}) {
     const data=c.training||{};
     const bmi=bodyMass(c,C.localDate());
     const body=[...trainingFields.filter(([key])=>['height','weight'].includes(key)).map(([key,label])=>
       append(el('div',null,'detail-line'),text(label),el('strong',data[key]!=null?String(data[key]):'Не указан'))),
-      append(el('div',null,'detail-line'),text('ИМТ'),el('strong',bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1})+' кг/м²':'—')),
+      !athlete&&append(el('div',null,'detail-line'),text('ИМТ'),el('strong',bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1})+' кг/м²':'—')),
       bmi&&text(bmi.label,'bmi-status '+bmi.tone),
       text(bmi?.adult?'Обычный диапазон для взрослых: 18,5–24,9. ИМТ не учитывает соотношение мышц и жира.':'ИМТ рассчитывается по росту и весу.'),
-      button('Изменить рост и вес',()=>editTraining(c,{bodyOnly:true}),'subtle')];
+      !athlete&&button('Изменить рост и вес',()=>editTraining(c,{bodyOnly:true}),'subtle')];
+    if(athlete){
+      const value=bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1}):'—';
+      const fold=section('ИМТ · '+value,c.id+'-bmi',body);
+      return append(el('section',null,'panel bmi-panel'),fold,button('Изменить',()=>editTraining(c,{bodyOnly:true}),'subtle bmi-edit'));
+    }
     return section('Антропометрия'+(bmi?' · ИМТ '+bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1}):''),c.id+'-bmi',body);
   }
   function training(c,{showZones=true}={}) {
@@ -359,7 +364,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     if(!compact)return wrap;
     const detail=section(g.title,g.id+'-athlete-goal',[wrap]);detail.classList.add('athlete-goal-entry');return detail;
   }
-  function goals(c, addGoal,{compact=false,readOnly=false}={}) {
+  function goals(c, addGoal,{compact=false,readOnly=false,standalone=false}={}) {
     const all=Object.values(state().goals).filter(g=>g.clientId===c.id);
     const current=all.filter(g=>!g.deletedAt),removed=all.filter(g=>g.deletedAt);
     if(compact&&c.athlete?.goalId)current.sort((a,b)=>Number(b.id===c.athlete.goalId)-Number(a.id===c.athlete.goalId));
@@ -377,6 +382,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       control.dataset.filter=key;filter.append(control);
     }
     update();
+    if(standalone)return append(el('div',null,'stack'),el('h2','Цели · '+current.length),current.length&&filter,results);
     const fold=section((compact?'Цели':'Цели клиента')+' · '+current.length,c.id+'-goals',[
       row(!readOnly&&button('Добавить цель',addGoal,'subtle'),current.length&&filter),results,
       !readOnly&&removed.length&&section('Удалённые цели · '+removed.length,c.id+'-deleted-goals',removed.map(goal=>goalRow(goal)))

@@ -302,7 +302,13 @@ function renderRoleSwitch(){
       link.hash==='#races'||link.hash==='#tg'&&ui.role!=='superadmin'
     );
     if(link.hash==='#todo')link.textContent=isAthlete(ui.role)?'Сегодня':'ToDo';
-    if(link.hash==='#account')link.textContent=isAthlete(ui.role)?'Оплаты':'Учёт';
+    if(link.hash==='#account'){
+      link.textContent=isAthlete(ui.role)?'Оплаты':'Учёт';
+      const person=isAthlete(ui.role)?ownAthlete():null;
+      const overdue=person&&accountingUI.todoItems(-1,{clientId:person.id}).length;
+      link.removeAttribute('aria-label');
+      if(overdue){link.append(el('span','!','athlete-payment-alert'));link.setAttribute('aria-label','Оплаты · есть просрочка');}
+    }
   }
 }
 function cloudLogin(){
@@ -382,7 +388,7 @@ function garminData(client){
 }
 function garminRouteClient(hash=location.hash){
   if(hash.startsWith('#client/'))return state().clients[hash.split('/')[1]];
-  if(isAthlete(ui.role)&&['#profile','#admin','#progress'].includes(hash))return ownAthlete();
+  if(isAthlete(ui.role)&&(['#profile','#admin','#progress'].includes(hash)||hash==='#profile/physiology'))return ownAthlete();
   return null;
 }
 function refreshGarmin(client,manual=false){
@@ -1432,7 +1438,7 @@ function contactSummary(c){
   return activity.kind==='telegram-opened'?'Переписка открыта: '+formatDate(activity.at,true):'Последний контакт: '+formatDate(activity.at,!c.lastContact.dateOnly)+' · '+c.lastContact.channel;
 }
 function restrictionCard(c,id){
-  const feature=c.features.find(item=>item.id===id),back=button('← К спортсмену',()=>navigate('#client/'+c.id),'back subtle');
+  const feature=c.features.find(item=>item.id===id),back=button(isAthlete(ui.role)?'← К целям и ограничениям':'← К спортсмену',()=>navigate(isAthlete(ui.role)?'#profile/goals':'#client/'+c.id),'back subtle');
   if(!feature)return append(el('div',null,'stack-lg'),back,text('Ограничение не найдено'));
   return append(el('div',null,'stack-lg'),back,text(c.name),el('h1','Ограничение'),el('div',feature.text),
     text(feature.kind||'Сейчас'),feature.active===false&&text('Уже не актуально'),
@@ -1451,7 +1457,7 @@ function contactCoach(client){
     if(open)open.setAttribute('aria-label','Открыть переписку в Telegram · '+name);
     return append(el('div',null,'stack coach-contact'),el('strong',name),open||text('Telegram тренера пока не указан.'));
   });
-  return section('Связь с тренером',client.id+'-coach-contact',contacts.length?contacts:[text('Контактов тренеров пока нет.')]);
+  return append(el('div',null,'stack-lg'),subpageHeading('Связь с тренером','#coach','К тренеру'),...(contacts.length?contacts.map(contact=>append(el('section',null,'panel'),contact)):[text('Контактов тренеров пока нет.')]));
 }
 const questionDrafts=new Map();
 function questionCoachName(id){
@@ -1490,7 +1496,7 @@ function athleteQuestion(client){
       if(!isAthlete(ui.role)||ownAthlete()?.id!==client.id)throw Error('Открой свою карточку спортсмена');
       C.askCoach(s,client.id,coachId,note.value,draft.id);
     },false);
-    questionDrafts.delete(client.id);render();message('Вопрос отправлен тренеру');
+    questionDrafts.delete(client.id);navigate('#coach/questions');message('Вопрос отправлен тренеру');
   },'primary');
   const update=()=>{
     draft.text=note.value;draft.coachId=recipient?recipient.value:choices[0][0];
@@ -1512,6 +1518,7 @@ async function acknowledgeAthleteAnswer(client,task){
   if(!isAthlete(ui.role)||ownAthlete()?.id!==client.id)return;
   const changed=await commit(s=>C.markCoachAnswerRead(s,client.id,task.id,task.coachAnswer.at),false);
   if(changed&&isAthlete(ui.role)&&ownAthlete()?.id===client.id&&location.hash==='#todo')render();
+  return changed;
 }
 function openAthleteAnswer(client,task,unread){
   modal('Ответ тренера',form=>append(form,
@@ -1522,22 +1529,33 @@ function openAthleteAnswer(client,task,unread){
 }
 function athleteCoachPage(client){
   const questions=C.athleteQuestions(state(),client.id);
+  const unread=C.athleteAnswers(state(),client.id).filter(answer=>answer.unread).length;
+  return append(el('div',null,'stack-lg'),subpageHeading('Тренер','#club','К клубу'),
+    athleteLink('Задать вопрос',null,'#coach/ask'),
+    athleteLink('Мои вопросы',unread?`Новых ответов · ${unread}`:`Вопросов · ${questions.length}`,'#coach/questions'),
+    athleteLink('Связь с тренером','Telegram','#coach/contact'));
+}
+function athleteQuestionsPage(client){
+  const questions=C.athleteQuestions(state(),client.id);
   const unread=new Set(C.athleteAnswers(state(),client.id).filter(answer=>answer.unread).map(({task})=>task.id));
-  return append(el('div',null,'stack-lg'),button('← К клубу',()=>navigate('#club'),'back subtle'),el('h1','Тренер'),athleteQuestion(client),
-    ...(questions.length?[append(el('section',null,'stack'),el('h2','Мои вопросы'),
-      ...questions.map(({task,record})=>{
-        const answer=task.coachAnswer;
-        const fold=section(record.text.length>90?record.text.slice(0,89)+'…':record.text,
-          'athlete-question-'+task.id+(answer?'-'+answer.at:''),[
-            text(record.text,'feature-copy'),text(questionCoachLabel(task)),text(formatDate(record.createdAt,true)),
-            answer?append(el('div',null,'stack'),el('strong',answerCoachName(task)),text(answer.text,'feature-copy'),
-              text(formatDate(answer.at,true))):text(task.phase==='done'?'Закрыт без ответа в приложении':'Ожидает ответа')
-          ]);
-        if(unread.has(task.id))fold.addEventListener('toggle',()=>{
-          if(fold.open&&fold.isConnected)void run(()=>acknowledgeAthleteAnswer(client,task));
-        });
-        return fold;
-      }))]:[]),contactCoach(client));
+  return append(el('div',null,'stack-lg'),subpageHeading('Мои вопросы','#coach','К тренеру'),
+    ...(questions.length?questions.map(({task,record})=>{
+      const answer=task.coachAnswer;
+      const fold=section(record.text.length>90?record.text.slice(0,89)+'…':record.text,
+        'athlete-question-'+task.id+(answer?'-'+answer.at:''),[
+        text(record.text,'feature-copy'),text(questionCoachLabel(task)),text(formatDate(record.createdAt,true)),
+        answer?append(el('div',null,'stack'),el('strong',answerCoachName(task)),text(answer.text,'feature-copy'),
+          text(formatDate(answer.at,true))):text(task.phase==='done'?'Закрыт без ответа в приложении':'Ожидает ответа')]);
+      fold.classList.add('panel','question-history-card');
+      if(unread.has(task.id)){
+        const badge=el('span','Новый ответ','chip attention');
+        fold.firstElementChild.append(badge);
+        fold.addEventListener('toggle',()=>{if(fold.open&&fold.isConnected&&badge.isConnected)void run(async()=>{
+          if(await acknowledgeAthleteAnswer(client,task))badge.remove();
+        });});
+      }
+      return fold;
+    }):[text('Вопросов пока нет.')]),athleteLink('Задать вопрос',null,'#coach/ask'));
 }
 function athleteToday(client){
   const today=C.localDate(),paused=athleteBenefitsPaused(client);
@@ -1549,8 +1567,6 @@ function athleteToday(client){
     ...answers.map(({task,unread})=>append(button('',()=>openAthleteAnswer(client,task,unread),'panel athlete-answer-card athlete-answer-unread'),
       append(el('span',null,'row between'),el('strong',answerCoachName(task)),el('span','Новый ответ','chip attention')),
       el('span',task.coachAnswer.text,'feature-copy')))));
-  const payments=[...accountingUI.todoItems(-1,{clientId:client.id}),...accountingUI.todoItems(3,{clientId:client.id})];
-  const reminders=payments.map(item=>athleteLink(item.title,[item.due<today?'Просрочено':item.due===today?'Сегодня':'',formatDate(item.due),item.next].filter(Boolean).join(' · '),'#account'));
   const todayUI=createAthleteTodayUI({state,el,append,text,button,formatDate,navigate,
     readAthleteWeek:(clientId,start)=>trainingCalendarUI.readAthleteWeek(state().clients[clientId],start),
     saveWellbeing:async(clientId,day,value)=>{
@@ -1558,7 +1574,7 @@ function athleteToday(client){
       if(!isAthlete(ui.role)||ownAthlete()?.id!==clientId)throw Error('Открой свою карточку спортсмена.');
       await commit(s=>saveAthleteWellbeing(s,clientId,day,value,recordId),false);
     }});
-  return todayUI.page(client,{today,paused,feedback,payments:reminders});
+  return todayUI.page(client,{today,paused,feedback});
 }
 function knowledgeReader(role,person){
   return async(section,id)=>{
@@ -1577,6 +1593,7 @@ function knowledgeAccessPage(){
 function athleteClubPage(client){
   return append(el('div',null,'stack-lg'),el('h1','Клуб'),
     athleteLink('Старты','Календарь стартов и участие','#races'),
+    athleteLink('Кэмпы','Предстоящие кэмпы','#club/camps'),
     athleteLink('Тренер','Задать вопрос, переписка и ответы','#coach'),
     knowledgeEntrance({read:knowledgeReader('athlete',client.id),el,shortcut:athleteLink}),
     athletePartnerAccess(state(),client)&&athleteLink('Партнёры','Предложения для участников THE.TRAIL','#partners'));
@@ -1593,15 +1610,23 @@ function subpageHeading(title,parentRoute,parentLabel,action=null){
   back.title=parentLabel;
   return append(el('header',null,'subpage-heading'),append(el('div',null,'subpage-title'),back,el('h1',title)),action);
 }
+function athleteCampsPage(){
+  return append(el('div',null,'stack-lg'),subpageHeading('Кэмпы','#club','К клубу'),
+    el('h2','Предстоящие'),C.localDate()<='2027-06-20'?append(el('article',null,'panel stack'),
+      el('strong','THE.TRAIL — Vučko Trail Camp 2027'),text('11–20 июня 2027 · 9 ночей'),text('Bjelašnica, Босния и Герцеговина'),
+      el('span','Предварительно','chip'),text('Vučko Trail · 18–20 июня')):text('Предстоящих кэмпов пока нет.'));
+}
 function athleteProfile(client){
   return append(el('div',null,'stack-lg'),
     append(el('header',null,'stack'),el('h1','Профиль'),el('strong',client.name),text(clientStatus(client))),
-    !athleteBenefitsPaused(client)&&athleteLink('Прогресс','Цели, показатели и результаты тестов','#progress'),
-    athleteLink('Личные данные','Контакты и антропометрия','#profile/details'),
+    !athleteBenefitsPaused(client)&&athleteLink('Прогресс','Нагрузка и результаты тестов','#progress'),
+    !athleteBenefitsPaused(client)&&athleteLink('Пульс и зоны',athleteUI.pulseSummary(client),'#profile/physiology'),
+    !athleteBenefitsPaused(client)&&athleteLink('Цели и ограничения',null,'#profile/goals'),
+    athleteLink('Личные данные','Контакты, рост, вес и устройства','#profile/details'),
     athleteLink('Настройки',null,'#settings'));
 }
 function athletePersonalData(client){
-  return append(el('div',null,'stack-lg'),subpageHeading('Личные данные','#profile','К профилю'),append(el('section',null,'panel stack'),...detailsUI.profile(client)),detailsUI.bodyMeasurements(client),
+  return append(el('div',null,'stack-lg'),subpageHeading('Личные данные','#profile','К профилю'),append(el('section',null,'panel stack'),...detailsUI.profile(client)),detailsUI.bodyMeasurements(client,{athlete:true}),athleteUI.devices(client),
     isOwnerPerson(client)&&athleteLink('Источники данных',null,'#client/'+client.id+'/sources'));
 }
 function clientTestsPanel(client,{readOnly=false}={}){
@@ -1611,13 +1636,16 @@ function clientTestsPanel(client,{readOnly=false}={}){
 }
 function athleteProgress(client){
   return append(el('div',null,'stack-lg'),subpageHeading('Прогресс','#profile','К профилю'),
-    athleteUI.summary(client,detailsUI.goals(client,undefined,{compact:true,readOnly:true})),
-    assessmentUI.testsLink(client),
-    section('Тренировочные данные',client.id+'-zones',[
-      client.athlete&&athleteUI.details(client,{includeTests:false}),...detailsUI.training(client,{showZones:false})
-    ]),detailsUI.wellbeingHistory(client),
-    client.camps?.length&&section('Кемпы и история участия',client.id+'-camps',
-      client.camps.map(camp=>text(camp.name+' · '+camp.status))));
+    append(el('section',null,'panel stack'),...logUI.summary(client,{includeRecovery:false})),assessmentUI.testsLink(client));
+}
+function athletePhysiology(client){
+  return append(el('div',null,'stack-lg'),subpageHeading('Пульс и зоны','#profile','К профилю'),
+    append(el('section',null,'panel stack'),athleteUI.physiology(client)));
+}
+function athleteGoals(client){
+  const goals=detailsUI.goals(client,undefined,{compact:true,readOnly:true,standalone:true});
+  return append(el('div',null,'stack-lg'),subpageHeading('Цели и ограничения','#profile','К профилю'),
+    append(el('section',null,'panel stack'),goals),append(el('section',null,'panel stack'),renderFeatures(client,{embedded:true})));
 }
 
 function athletePortalAccessPanel(client){
@@ -1671,7 +1699,7 @@ function renderClient(clientId,targetType,targetId){
       const entry=ui.athleteReturnEntry;delete ui.athleteReturnEntry;
       if(entry)focusCard('athlete-row',entry);
       else if(targetType==='goal'&&targetId)focusCard('goal',targetId);
-      return athleteProgress(c);
+      return targetType==='goal'?athleteGoals(c):targetType==='training'?athletePhysiology(c):athleteProgress(c);
     }
     return athleteProfile(c);
   }
@@ -2447,9 +2475,9 @@ function render(){
   if(hash.startsWith('#club/')||ui.role==='coach'&&hash==='#races')activeTab='#club';
   if(athlete){
     if(hash.startsWith('#calendar/'))activeTab='#calendar';
-    else if(['#progress','#profile/details','#settings'].includes(hash)||hash.startsWith('#progress/'))activeTab='#profile';
+    else if(['#progress','#settings'].includes(hash)||hash.startsWith('#progress/')||hash.startsWith('#profile/'))activeTab='#profile';
     else if(hash.startsWith('#client/'))activeTab=hash.split('/')[2]==='task'?'#todo':'#profile';
-    else if(['#club','#coach','#races','#partners'].includes(hash)||hash.startsWith('#partners/'))activeTab='#club';
+    else if(['#club','#coach','#races','#partners'].includes(hash)||hash.startsWith('#coach/')||hash.startsWith('#partners/'))activeTab='#club';
   }
   root.replaceChildren();
   document.querySelectorAll('.app-nav a, .gear-link').forEach(a=>a.setAttribute('aria-current',a.hash===activeTab?'page':'false'));
@@ -2471,10 +2499,16 @@ function render(){
     read:knowledgeReader(ui.role,ui.role==='coach'?ui.previewCoachId:person?.id),
     assessmentUI:ui.role==='coach'&&ui.previewCoachId===OWNER_COACH?assessmentUI:null,
     el,append,text,button,navigate,heading:subpageHeading,shortcut:athleteLink}));
+  else if(athlete&&hash==='#club/camps')root.append(athleteCampsPage());
   else if(hash==='#coach')root.append(person?athleteCoachPage(person):chooseAthlete());
+  else if(athlete&&hash==='#coach/ask')root.append(person?append(el('div',null,'stack-lg'),subpageHeading('Задать вопрос','#coach','К тренеру'),athleteQuestion(person)):chooseAthlete());
+  else if(athlete&&hash==='#coach/questions')root.append(person?athleteQuestionsPage(person):chooseAthlete());
+  else if(athlete&&hash==='#coach/contact')root.append(person?contactCoach(person):chooseAthlete());
   else if(hash==='#progress')root.append(pausedBenefits?pausedPage():person?athleteProgress(person):chooseAthlete());
   else if(hash==='#profile')root.append(person?athleteProfile(person):chooseAthlete());
   else if(hash==='#profile/details')root.append(person?athletePersonalData(person):chooseAthlete());
+  else if(athlete&&hash==='#profile/physiology')root.append(pausedBenefits?pausedPage():person?athletePhysiology(person):chooseAthlete());
+  else if(athlete&&hash==='#profile/goals')root.append(pausedBenefits?pausedPage():person?athleteGoals(person):chooseAthlete());
   else if(hash.startsWith('#client/')){
     const [,id,type,target]=hash.split('/');
     if(type==='goal'&&ui.focusRoute!==hash&&ui.goalFilters)ui.goalFilters[id]='';

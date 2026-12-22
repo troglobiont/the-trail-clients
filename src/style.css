@@ -897,3 +897,24 @@ body:has(.tg-page-chat)>main{display:flex;flex:1 1 0;min-height:0;width:100%;pad
 .knowledge-assessment-list .athlete-shortcut>.stack { flex:1; min-width:0; }
 .knowledge-assessment-list .chip { white-space:nowrap; }
 .assessment-progress { width:100%; height:8px; accent-color:var(--accent); }
+
+/* Athlete personal data and navigation */
+.bmi-panel{position:relative}
+.bmi-panel>.fold{border:0}
+.bmi-panel>.fold>summary{padding:0 88px 0 0;min-height:28px}
+.bmi-panel>.fold>.fold-body{padding:12px 0 0}
+.bmi-panel .bmi-edit{position:absolute;right:16px;top:9px}
+.bmi-panel .bmi-status{font-weight:650;color:var(--text)}
+.bmi-panel .bmi-status.normal{padding:6px 10px;background:var(--soft);border-radius:8px}
+.bmi-panel .bmi-status.attention{color:var(--warning)}
+.question-history-card>summary{padding:0}
+.question-history-card>.fold-body{padding:12px 0 0}
+.question-history-card>summary>.chip{display:inline-block;margin-inline-start:8px}
+.athlete-payment-alert{display:inline-grid;place-items:center;vertical-align:middle;min-width:14px;height:14px;margin-left:2px;border-radius:50%;background:var(--danger);color:var(--panel);font-size:10px;font-weight:700;line-height:1}
+
+.panel>.stack>.athlete-pulse-summary,.panel>button.athlete-load-summary{border-top:0}
+.bmi-panel .bmi-edit{min-height:44px;top:5px}
+.bmi-panel>.fold>summary{min-height:44px;display:flex;align-items:center;list-style-position:inside}
+.bmi-panel>.fold>summary::before{content:'▸';margin-right:6px}
+.bmi-panel>.fold[open]>summary::before{content:'▾'}
+.bmi-panel>.fold>summary::-webkit-details-marker{display:none}
