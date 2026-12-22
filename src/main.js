@@ -266,6 +266,55 @@ function bindHeaderControls(){
   window.addEventListener('online',renderCloudStatus);
   headerBound=true;
 }
+function openAthletePicker(){
+  const switcher=document.getElementById('role-switch');switcher.open=false;
+  const {active,others}=previewAthleteGroups(state());
+  const current=ownAthlete()?.id;
+  let scope=active.some(([id])=>id===current)||!others.some(([id])=>id===current)?'active':'others';
+  modal('Выбрать спортсмена',form=>{
+    form.classList.add('athlete-preview-picker');
+    const search=input('search','','Фамилия или имя');search.setAttribute('aria-label','Фамилия или имя');
+    const list=el('div',null,'athlete-picker-list');
+    list.setAttribute('role','listbox');list.setAttribute('aria-label','Карточки спортсменов');
+    const tabs=el('div',null,'athlete-picker-tabs');
+    const activeButton=button('Активные · '+active.length,()=>{scope='active';refresh();});
+    const othersButton=button('Остальные · '+others.length,()=>{scope='others';refresh();});
+    activeButton.autofocus=true;
+    append(tabs,activeButton,othersButton);
+    function refresh(){
+      activeButton.setAttribute('aria-pressed',String(scope==='active'));
+      othersButton.setAttribute('aria-pressed',String(scope==='others'));
+      const words=C.normalizeSearch(search.value).split(/\s+/).filter(Boolean);
+      const options=(scope==='active'?active:others).filter(([,name])=>words.every(word=>C.normalizeSearch(name).includes(word)));
+      list.replaceChildren(...(options.length?options.map(([id,name])=>{
+        const option=button(name,()=>{
+          if(!previewAthletes(state()).some(client=>client.id===id))throw Error('Карточка спортсмена больше недоступна');
+          ui.previewAthleteId=id;ui.returnTo='#profile';dialog.close();
+          switcher.querySelector('summary').focus();
+          if(location.hash==='#todo')render();else navigate('#todo');
+        },'athlete-picker-option');
+        option.setAttribute('role','option');option.setAttribute('aria-selected',String(id===current));return option;
+      }):[text('Совпадений нет.')]));
+      list.scrollTop=0;
+    }
+    search.addEventListener('input',refresh);
+    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();const options=list.querySelectorAll('[role=option]');if(options.length===1)options[0].click();}});
+    append(form,tabs,search,list);refresh();
+    const viewport=window.visualViewport;
+    if(viewport){
+      const resize=()=>{
+        const height=Math.min(560,viewport.height-24);
+        dialog.style.setProperty('--athlete-picker-height',height+'px');
+        dialog.style.setProperty('--athlete-picker-top',viewport.offsetTop+(viewport.height-height)/2+'px');
+      };
+      viewport.addEventListener('resize',resize);viewport.addEventListener('scroll',resize);resize();
+      dialog.addEventListener('close',()=>{
+        viewport.removeEventListener('resize',resize);viewport.removeEventListener('scroll',resize);
+        dialog.style.removeProperty('--athlete-picker-height');dialog.style.removeProperty('--athlete-picker-top');
+      },{once:true});
+    }
+  },{saveLabel:null,cancelLabel:'Закрыть'});
+}
 function renderRoleSwitch(){
   const switcher=document.getElementById('role-switch'),menu=document.getElementById('role-menu');
   document.getElementById('current-role').textContent=ROLES[ui.role];
@@ -293,17 +342,10 @@ function renderRoleSwitch(){
     coach.addEventListener('change',()=>{ui.previewCoachId=coach.value;switcher.open=false;render();});
     person=field('Тренер в просмотре',coach);
   }else if(isAthlete(ui.role)){
-    const activeId=ownAthlete()?.id||'';
-    const {active,others}=previewAthleteGroups(state());
-    if(!activeId)active.unshift(['','Выбрать спортсмена']);
-    const athlete=inlineSelect(document,active,activeId,'Карточка в просмотре',{search:'Фамилия или имя',secondaryOptions:others});
-    athlete.element.addEventListener('change',()=>{
-      if(!athlete.value)return;
-      ui.previewAthleteId=athlete.value;ui.returnTo='#profile';switcher.open=false;
-      switcher.querySelector('summary').focus();
-      if(location.hash==='#todo')render();else navigate('#todo');
-    });
-    person=athlete.field;
+    const athlete=ownAthlete();
+    const selectAthlete=button(athlete?.name||'Выбрать спортсмена',openAthletePicker,'role-athlete-picker');
+    selectAthlete.setAttribute('aria-label','Карточка в просмотре: '+(athlete?.name||'Выбрать спортсмена'));
+    person=append(el('div',null,'inline-select-field'),el('span','Карточка в просмотре'),selectAthlete);
   }
   menu.replaceChildren(...[text('Просмотр ролей'),...choices,person].filter(Boolean));
   const nav=document.querySelector('.app-nav');
