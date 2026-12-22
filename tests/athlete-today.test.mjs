@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {athleteDayContents,athleteWellbeing,athleteWellbeingId,nextAthleteRace,saveAthleteWellbeing} from '../src/athlete-today.js';
+import {athleteDayContents,athletePaymentNotice,athleteWellbeing,athleteWellbeingId,nextAthleteRace,saveAthleteWellbeing} from '../src/athlete-today.js';
 import {createClient,emptyState,validateState} from '../src/core.js';
 import {cloudData} from '../src/cloud-state.js';
+import {saveOperation,saveService} from '../src/accounting.js';
 import {createStore} from '../src/store.js';
 
 const today='2026-12-22',tomorrow='2026-12-23';
@@ -89,4 +90,23 @@ test('poor wellbeing is a single urgent task for the assigned coach, with correc
   assert.equal(Object.keys(state.tasks).length,1);
   assert.equal(cloudData(state).tasks[task.id].phase,'done');
   validateState(state);
+});
+
+
+test('athlete payment notice respects the chosen lead time, excludes paid amounts and shows only own outstanding debt',()=>{
+  const state=emptyState(),athlete=createClient(state,{name:'Тест оплаты'},'2026-12-01'),other=createClient(state,{name:'Другой атлет'},'2026-12-01');
+  const service=saveService(state,{clientId:athlete.id,kind:'belgrade',block:'belgrade',startsOn:'2026-12-01',endsOn:null,day:25,rate:800000,currency:'RSD',reminder:true,place:null});
+  saveService(state,{clientId:other.id,kind:'belgrade',block:'belgrade',startsOn:'2026-12-01',endsOn:null,day:20,rate:900000,currency:'RSD',reminder:true,place:null});
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,today,2),{debts:{},upcoming:[]});
+  const before=athletePaymentNotice(state,athlete.id,today,3);
+  assert.deepEqual(before.upcoming.map(item=>[item.due,item.remaining]),[['2026-12-25',800000]]);
+  assert.deepEqual(before.debts,{});
+  const onDate=athletePaymentNotice(state,athlete.id,'2026-12-25',0);
+  assert.deepEqual(onDate.upcoming.map(item=>[item.due,item.remaining]),[['2026-12-25',800000]]);
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,'2026-12-26',0).debts,{RSD:800000});
+  saveOperation(state,{kind:'payment',date:today,currency:'RSD',amount:300000,allocations:[{serviceId:service.id,month:'2026-12',part:300000,credit:300000}],payer:'',note:''});
+  assert.equal(athletePaymentNotice(state,athlete.id,today,3).upcoming[0].remaining,500000);
+  saveOperation(state,{kind:'payment',date:today,currency:'RSD',amount:500000,allocations:[{serviceId:service.id,month:'2026-12',part:500000,credit:500000}],payer:'',note:''});
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,today,3),{debts:{},upcoming:[]});
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,'2026-12-26',0),{debts:{},upcoming:[]});
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {answerCoachQuestion,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,shareTaskWithAthlete} from '../src/core.js';
+import {answerCoachQuestion,approveAthleteGoal,askCoach,athleteAnswers,athleteQuestions,createClient,createTask,emptyState,exportState,markCoachAnswerRead,parseImport,saveAthleteGoal,shareTaskWithAthlete,removeAthleteGoal} from '../src/core.js';
 import {adminSections,assignedCoach,athletePartnerAccess,coachClientVisible,coachQuestionRecipients,OWNER_COACH,previewAthlete,previewAthleteGroups,restorePreviewContext,previewRoute,previewScheduleVisible,previewTaskVisible,previewTrainingVisible} from '../src/role-preview.js';
 import {saveService,stopService} from '../src/accounting.js';
 import {savePartner,savePartnerAccess} from '../src/partners.js';
@@ -246,4 +246,22 @@ test('athlete picker separates active and other clients while saved view keeps e
   const invalid=restorePreviewContext(state,{...view,previewCoachId:'unknown',previewAthleteId:'unknown',route:'https://other.test'});
   assert.equal(invalid.previewCoachId,OWNER_COACH);assert.equal(invalid.previewAthleteId,null);assert.equal(invalid.route,'#todo');
   assert.equal(restorePreviewContext(state,{role:'invalid'}),null);
+});
+
+
+test('athlete goal requests stay with the assigned coach and are reopened or closed with the goal',()=>{
+  const {state,coach,athlete}=fixture();
+  const goal=saveAthleteGoal(state,athlete.id,{title:'Пробежать марафон',type:'race'});
+  const tasks=()=>Object.values(state.tasks).filter(task=>task.kind==='athlete-goal-review'&&task.linkedGoalId===goal.id);
+  const task=tasks()[0];assert.equal(tasks().length,1);assert.equal(task.phase,'todo');assert.equal(task.coachId,coach.id);
+  assert(previewTaskVisible(task,{role:'coach',coachId:coach.id}));
+  assert(!previewTaskVisible(task,{role:'coach',coachId:OWNER_COACH}));
+  assert(!previewTaskVisible(task,{role:'athlete',athleteId:athlete.id}));
+  saveAthleteGoal(state,athlete.id,{title:'Пробежать первый марафон',type:'race'},{goalId:goal.id,expectedUpdatedAt:goal.updatedAt});
+  assert.equal(tasks().length,1);assert.match(task.title,/первый марафон/);
+  assert.throws(()=>approveAthleteGoal(state,task.id,OWNER_COACH,goal.updatedAt),/назначенному тренеру/);
+  approveAthleteGoal(state,task.id,coach.id,goal.updatedAt);assert.equal(goal.status,'Согласовано');assert.equal(task.phase,'done');
+  saveAthleteGoal(state,athlete.id,{title:'Пробежать полумарафон',type:'race'},{goalId:goal.id,expectedUpdatedAt:goal.updatedAt});
+  assert.equal(tasks().length,1);assert.equal(task.phase,'todo');assert.equal(goal.status,'Желание клиента');
+  removeAthleteGoal(state,athlete.id,goal.id,goal.updatedAt);assert.equal(task.phase,'done');
 });

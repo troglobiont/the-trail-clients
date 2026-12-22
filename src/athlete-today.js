@@ -2,6 +2,7 @@ import {addDays,localDate,TIMEZONE,validDate} from './model-utils.js';
 import {completeTask,createTask,saveJournalEntry} from './core.js';
 import {assignedCoach} from './role-preview.js';
 import {raceById} from './client-details.js';
+import {money,openMonthlyPayments,outstandingClientDebts,paymentReminders,tariffLabel} from './accounting.js';
 import {athleteWeekStart,availableGroupMeeting,canTrainWithGroup,trainingPlanDisplay} from './training-calendar-ui.js';
 
 export const WELLBEING_OPTIONS={good:{emoji:'😊',label:'Хорошо'},normal:{emoji:'😐',label:'Нормально'},poor:{emoji:'😔',label:'Плохо'}};
@@ -79,6 +80,14 @@ function dayCountText(days){
   return days+' '+unit;
 }
 
+export function athletePaymentNotice(state,clientId,today,days){
+  const debt=outstandingClientDebts(state,today).people.find(person=>person.client.id===clientId);
+  const dueToday=openMonthlyPayments(state,today.slice(0,7),today).filter(({client})=>client.id===clientId&&client.status==='Активный')
+    .flatMap(({charges,prior})=>[...charges,...prior].filter(({charge})=>charge.due===today).map(({charge,service,month})=>({service,month,...charge})));
+  const upcoming=[...dueToday,...paymentReminders(state,today,days).filter(item=>item.service.clientId===clientId&&item.due>today)];
+  return {debts:debt?.totals||{},upcoming};
+}
+
 export function createAthleteTodayUI({state,el,append,text,button,formatDate,navigate,readAthleteWeek,saveWellbeing}){
   const dayFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:TIMEZONE,weekday:'long',day:'numeric',month:'long'});
 
@@ -126,11 +135,26 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
       contents.unavailable&&entries.length>0&&text('Часть расписания может быть устаревшей.','warning-text small'));
   }
 
-  function page(client,{today=localDate(),paused=false,feedback=[]}={}){
+  function paymentCard(payment,today){
+    const debts=Object.entries(payment?.debts||{}),upcoming=payment?.upcoming||[];
+    if(!debts.length&&!upcoming.length)return null;
+    const rows=[];
+    if(debts.length)rows.push(append(el('div',null,'row between athlete-payment-debt'),el('strong','Задолженность'),
+      el('strong',debts.map(([currency,amount])=>money(amount,currency)).join(' · '),'danger-text')));
+    for(const item of upcoming){
+      const days=Math.round((Date.parse(item.due+'T12:00:00Z')-Date.parse(today+'T12:00:00Z'))/86400000);
+      const label=days===0?'Сегодня':days===1?'Завтра':'Через '+dayCountText(days);
+      rows.push(append(el('div',null,'stack athlete-payment-due'),
+        append(el('div',null,'row between'),el('strong',label),el('strong',money(item.remaining,item.service.currency))),
+        text(tariffLabel(item.service)+' · '+formatDate(item.due))));
+    }
+    return append(button('',()=>navigate('#account'),'panel stack athlete-payment-reminder'),append(el('div',null,'row between'),el('strong','Оплата','athlete-payment-heading'),el('span','›','athlete-shortcut-chevron')),...rows);
+  }
+  function page(client,{today=localDate(),paused=false,feedback=[],payment}={}){
     const tomorrow=addDays(today,1),start=athleteWeekStart(today),tomorrowWeek=athleteWeekStart(tomorrow);
     const raceBlock=el('div',null,'stack athlete-today-race'),workouts=el('div',null,'stack'),next=el('div',null,'stack'),notes=el('div',null,'stack');
     const body=append(el('div',null,'stack-lg athlete-today'),append(el('header',null,'stack'),el('h1','Сегодня'),text(dayFormat.format(new Date(today+'T12:00:00Z')))),
-      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next);
+      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next,paymentCard(payment,today));
     function showRace(sessions){
       const race=nextAthleteRace(state(),client.id,today,sessions);
       raceBlock.replaceChildren(...(race?[append(button('',()=>navigate(race.route),'panel athlete-today-race-card'),

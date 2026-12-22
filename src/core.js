@@ -18,7 +18,7 @@ import {validateStoredTrainingWeek} from './training-week.js';
 import {validateTrainingAssignments} from './training-assignment.js';
 import {TRAINING_VENUE,validateTrainingVenues} from './training-venues.js';
 import {TASK_CATEGORY_EVENT,taskCategories,validateTaskCategories} from './task-category.js';
-import {coachQuestionRecipients} from './role-preview.js';
+import {assignedCoach,coachQuestionRecipients,OWNER_COACH} from './role-preview.js';
 import {validateWeeklySchedule} from './schedule-template.js';
 export { TIMEZONE, id, localDate, normalizeSearch, validDate, addDays } from './model-utils.js';
 
@@ -305,9 +305,38 @@ export function editGoal(s,goalId,title,status,classification){
   const before={title:g.title,status:g.status};
   if(classification)Object.assign(g,raceGoal(s,classification));
   g.title=title.trim();g.status=status;g.updatedAt=stamp();event(s,'goal-edited',g.clientId,g.id,{before});
+  if(status==='Согласовано')closeGoalReviews(s,g.id);
 }
-export function deleteGoal(s,goalId,deleted=true){const g=s.goals[goalId];if(!g)throw Error('Цель не найдена');g.deletedAt=deleted?stamp():null;g.updatedAt=stamp();event(s,deleted?'goal-deleted':'goal-restored',g.clientId,g.id);}
+export function deleteGoal(s,goalId,deleted=true){const g=s.goals[goalId];if(!g)throw Error('Цель не найдена');g.deletedAt=deleted?stamp():null;g.updatedAt=stamp();event(s,deleted?'goal-deleted':'goal-restored',g.clientId,g.id);if(deleted)closeGoalReviews(s,g.id);}
 
+function closeGoalReviews(s,goalId){
+  for(const task of Object.values(s.tasks))if(task.kind==='athlete-goal-review'&&task.linkedGoalId===goalId&&task.phase!=='done')completeTask(s,task.id);
+}
+function requestGoalReview(s,goal){
+  const client=s.clients[goal.clientId];
+  const coachId=coachQuestionRecipients(s,client)[0]?.[0]||assignedCoach(s,client);
+  const title='Согласовать цель · '+goal.title;
+  const existing=Object.values(s.tasks).find(task=>!task.deletedAt&&task.kind==='athlete-goal-review'&&task.linkedGoalId===goal.id);
+  const due=localDate();
+  if(existing){
+    if(existing.phase==='done')completeTask(s,existing.id,false);
+    if(existing.title!==title||existing.coachId!==coachId||existing.due!==due){
+      Object.assign(existing,{title,coachId,due});event(s,'task-edited',goal.clientId,existing.id);
+    }
+    return existing;
+  }
+  const reviewId='goal-review-'+goal.id;
+  const taskId=reviewId.length<=180&&!s.tasks[reviewId]?reviewId:undefined;
+  const task=createTask(s,goal.clientId,title,{category:'coaching',linkedGoalId:goal.id,due,taskId});
+  Object.assign(task,{kind:'athlete-goal-review',coachId});return task;
+}
+export function approveAthleteGoal(s,taskId,coachId,expectedUpdatedAt,{superadmin=false}={}){
+  const task=s.tasks[taskId],goal=task&&s.goals[task.linkedGoalId];
+  if(task?.kind!=='athlete-goal-review'||task.deletedAt||task.phase==='done'||goal?.clientId!==task.clientId||goal.deletedAt||goal.updatedAt!==expectedUpdatedAt)
+    throw Error('Цель или задача изменилась. Открой её заново.');
+  if(!superadmin&&(task.coachId||OWNER_COACH)!==coachId)throw Error('Согласование доступно назначенному тренеру');
+  editGoal(s,goal.id,goal.title,'Согласовано');
+}
 export function saveAthleteGoal(s,clientId,values,{goalId,expectedUpdatedAt}={}){
   const client=s.clients[clientId];
   if(client?.role!=='Клиент'||client.mergedInto)throw Error('Карточка спортсмена не найдена');
@@ -316,7 +345,7 @@ export function saveAthleteGoal(s,clientId,values,{goalId,expectedUpdatedAt}={})
   const classification=raceGoal(s,values);
   if(!goalId){
     const goal=addGoal(s,clientId,title,'Желание клиента',null,{newGoal:true});
-    Object.assign(goal,classification);return goal;
+    Object.assign(goal,classification);requestGoalReview(s,goal);return goal;
   }
   const goal=s.goals[goalId];
   if(goal?.clientId!==clientId||goal.deletedAt||goal.updatedAt!==expectedUpdatedAt)throw Error('Цель изменилась. Открой её заново.');
@@ -325,6 +354,7 @@ export function saveAthleteGoal(s,clientId,values,{goalId,expectedUpdatedAt}={})
   if(goal.title===title&&Object.entries(classification).every(([key,value])=>previous[key]===value))return goal;
   const materialChange=goal.title!==title||['type','raceId','distance'].some(key=>previous[key]!==classification[key]);
   editGoal(s,goalId,title,materialChange?'Желание клиента':goal.status,classification);
+  if(materialChange)requestGoalReview(s,goal);
   return goal;
 }
 export function removeAthleteGoal(s,clientId,goalId,expectedUpdatedAt){
