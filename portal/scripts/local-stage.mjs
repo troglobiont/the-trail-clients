@@ -214,7 +214,7 @@ try {
     create role portal_api_local noinherit login password '${apiPassword}';
     grant anon, authenticated, service_role to portal_api_local;
   `);
-  for(const file of ['trail-sync.sql','partners-sync.sql','training-week-publication.sql','training-week-import.sql','athlete-portal.sql','athlete-portal-notices.sql','knowledge-base.sql','knowledge-access.sql','knowledge-portal.sql']){
+  for(const file of ['trail-sync.sql','partners-sync.sql','training-week-publication.sql','training-week-import.sql','athlete-portal.sql','athlete-portal-notices.sql','knowledge-base.sql','knowledge-access.sql','knowledge-portal.sql','assessment-knowledge.sql','assessment-portal.sql']){
     await db.unsafe(await readFile(new URL('../../server/'+file,import.meta.url),'utf8'));
   }
   for(const [email,password] of [[ownerEmail,staffPassword],[email1,randomBytes(24).toString('hex')],[email2,randomBytes(24).toString('hex')]]) {
@@ -240,6 +240,10 @@ try {
   await db`insert into trail_private.knowledge_rules(owner,audience,subject,allowed) values(${owner.id},'coach','owner-coach',true)`;
   await db`insert into trail_private.knowledge_catalog(section,material_id,position,material) values('principles','P01',0,${db.json({id:'P01',title:'Учебная статья стенда',category:'Тест',body:'SYNTHETIC-ATHLETE-MATERIAL'})})`;
   await db`insert into trail_private.knowledge_materials(section,material_id,title,body) values('principles','P01','Учебная статья стенда','SYNTHETIC-COACH-MATERIAL')`;
+  await db`insert into trail_private.knowledge_catalog(section,material_id,position,material) values('assessment','test-4-4',0,${db.json({id:'test-4-4',title:'Синтетический тест',category:'Тест',goal:'Учебная цель'})})`;
+  await db`insert into trail_private.knowledge_materials(section,material_id,title,body) values('assessment','test-4-4','Синтетический тест','SYNTHETIC-COACH-MATERIAL')`;
+  const fixtureRecord={id:'synthetic-assessment',kind:'journal',clientId:activeClient.id,day:today,title:'Синтетический тест',text:'Результат',createdAt:new Date().toISOString(),assessment:{schemaVersion:1,testId:'test-4-4',title:'Синтетический тест',status:'confirmed',label:'ЧСС',value:'177',unit:'уд/мин',note:'Тест',confirmedBy:'owner-coach',confirmedAt:new Date().toISOString()}};
+  await db`update trail_private.sync_state set data=jsonb_set(data,array['records','synthetic-assessment'],${db.json(fixtureRecord)}) where owner=${owner.id}`;
   const upcoming=addDays(today,1);
   const start=upcoming+'T08:00:00Z',end=upcoming+'T09:00:00Z';
   const calendar=[{id:'club-one',title:'Группа · Калемегдан · Олег',location:'Калемегдан',kind:'group',

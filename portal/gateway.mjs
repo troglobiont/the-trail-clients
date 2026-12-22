@@ -161,6 +161,11 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
           || url.searchParams.getAll('week').length>1) fail(400,'invalid_week');
         return response(200,portalView(await source(person,week),{identity:person,week,today}));
       }
+      if (request.method==='GET' && path==='/api/tests') {
+        const person=await identity(requestToken(request,accessCookie));
+        if(url.search)fail(404,'not_found');
+        return response(200,await rpc('confirmed_assessments',principal(person)));
+      }
       if (request.method==='GET' && path==='/api/knowledge') {
         const person=await identity(requestToken(request,accessCookie));
         const section=url.searchParams.get('section'),id=url.searchParams.get('id');

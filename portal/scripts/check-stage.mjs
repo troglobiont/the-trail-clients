@@ -71,6 +71,8 @@ const aToken=a.match(/trail_athlete_access=([^;]+)/)[1];
 const knowledge=async(cookie,query='')=>{const response=await http('/api/knowledge'+query,{cookie});assert.equal(response.status,200,await response.clone().text());assert.equal(response.headers.get('Cache-Control'),'private, no-store');return response.json();};
 assert.equal((await http('/api/knowledge')).status,401);
 assert.deepEqual(await knowledge(a),{allowed:false,reason:'default'});
+const ownTests=await http('/api/tests',{cookie:a});assert.equal(ownTests.headers.get('Cache-Control'),'private, no-store');assert.equal((await ownTests.json())[0].value,'177');assert.deepEqual(await (await http('/api/tests',{cookie:b})).json(),[]);
+assert.equal((await knowledge(a,'?section=assessment&id=test-4-4')).allowed,true);assert.equal((await knowledge(a,'?section=assessment&id=test-4-4')).professional,null);assert.equal((await knowledge(b,'?section=assessment&id=test-4-4')).allowed,false);assert.equal((await knowledge(a,'?section=assessment&id=test-4-5')).allowed,false);
 assert.equal((await knowledge(a,'?section=principles&id=P01')).material,undefined);
 assert.equal((await rpc('trail_knowledge_preview',aToken,{p_role:'coach',p_person:'owner-coach',p_section:'principles',p_id:'P01'})).status,403);
 assert.equal((await rpc('trail_knowledge_admin',aToken,{p_role:'athlete',p_person:first.client,p_decision:'allow'})).status,403);
