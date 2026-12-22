@@ -6,7 +6,7 @@ import { activeService, clientServices, isAccountEvent, mergeAccounting, overdue
 import { nameKey, validateStoredLedger } from './ledger-import.js';
 import { validateCloudState } from './cloud-state.js';
 import { validateTrainingPeaksLoad } from './trainingpeaks-load.js';
-import { normalizeClientCity, raceById, raceCatalog, raceDefinition, raceGoal, sameRace, setProfile, setTraining } from './client-details.js';
+import { normalizeClientCity, goalType, raceById, raceCatalog, raceDefinition, raceGoal, sameRace, setProfile, setTraining } from './client-details.js';
 import {validatePartners} from './partners.js';
 import {validateTeam} from './team.js';
 import {COACH_CASH,GROUP_STAFFING,isGroupRecord,validateCoachAccounting} from './coach-accounting.js';
@@ -307,6 +307,31 @@ export function editGoal(s,goalId,title,status,classification){
   g.title=title.trim();g.status=status;g.updatedAt=stamp();event(s,'goal-edited',g.clientId,g.id,{before});
 }
 export function deleteGoal(s,goalId,deleted=true){const g=s.goals[goalId];if(!g)throw Error('Цель не найдена');g.deletedAt=deleted?stamp():null;g.updatedAt=stamp();event(s,deleted?'goal-deleted':'goal-restored',g.clientId,g.id);}
+
+export function saveAthleteGoal(s,clientId,values,{goalId,expectedUpdatedAt}={}){
+  const client=s.clients[clientId];
+  if(client?.role!=='Клиент'||client.mergedInto)throw Error('Карточка спортсмена не найдена');
+  const title=String(values.title||'').trim();
+  if(!title||title.length>500)throw Error('Введи цель');
+  const classification=raceGoal(s,values);
+  if(!goalId){
+    const goal=addGoal(s,clientId,title,'Желание клиента',null,{newGoal:true});
+    Object.assign(goal,classification);return goal;
+  }
+  const goal=s.goals[goalId];
+  if(goal?.clientId!==clientId||goal.deletedAt||goal.updatedAt!==expectedUpdatedAt)throw Error('Цель изменилась. Открой её заново.');
+  const previous={type:goalType(goal.type)||null,raceId:raceById(s,goal.raceId)?.id||goal.raceId||null,
+    distance:goal.distance||null,raceStage:goal.raceStage||(goal.type==='race'?'choosing':null)};
+  if(goal.title===title&&Object.entries(classification).every(([key,value])=>previous[key]===value))return goal;
+  const materialChange=goal.title!==title||['type','raceId','distance'].some(key=>previous[key]!==classification[key]);
+  editGoal(s,goalId,title,materialChange?'Желание клиента':goal.status,classification);
+  return goal;
+}
+export function removeAthleteGoal(s,clientId,goalId,expectedUpdatedAt){
+  const goal=s.goals[goalId];
+  if(goal?.clientId!==clientId||goal.deletedAt||goal.updatedAt!==expectedUpdatedAt)throw Error('Цель изменилась. Открой её заново.');
+  deleteGoal(s,goalId);
+}
 export function createTask(s,clientId,title,options={}){
   if(!s.clients[clientId]||!title?.trim())throw Error('Введи действие');
   const {sourceRecordId=null,category}=options,due=options.due||null;
@@ -489,6 +514,36 @@ export function editFeature(s, clientId, featureId, text, kind) {
   event(s, 'feature-edited', clientId, featureId, { text: note, before });
 }
 export function setFeatureActive(s,clientId,featureId,active){const f=s.clients[clientId]?.features.find(f=>f.id===featureId);if(!f)throw Error('Особенность не найдена');f.active=active;event(s,active?'feature-restored':'feature-archived',clientId,featureId);}
+const REPORTED_RESTRICTION='reported-athlete-restriction';
+export function currentAthleteRestrictions(client){
+  const list=client.features.filter(feature=>feature.active!==false).map(({id,text,kind})=>({id,text,kind:kind||'Сейчас'}));
+  const reported=client.athlete?.restrictions;
+  if(reported?.status==='reported'&&reported.text&&!client.features.some(feature=>normalizeSearch(feature.text)===normalizeSearch(reported.text)))
+    list.push({id:REPORTED_RESTRICTION,text:reported.text,kind:'Сейчас'});
+  return list;
+}
+export function saveAthleteRestrictions(s,clientId,values,{expected}={}){
+  const client=s.clients[clientId];
+  if(client?.role!=='Клиент'||client.mergedInto)throw Error('Карточка спортсмена не найдена');
+  const current=currentAthleteRestrictions(client);
+  if(expected!==undefined&&JSON.stringify(expected)!==JSON.stringify(current))throw Error('Ограничения изменились. Открой их заново.');
+  const ids=new Set(current.map(item=>item.id));
+  const next=values.map(({id,text,kind})=>({id:id||null,text:String(text||'').trim(),kind:String(kind||'').trim()}));
+  if(next.some(item=>!item.text||!item.kind||item.id&&!ids.has(item.id)))throw Error('Проверь сведения об ограничении');
+  const used=next.filter(item=>item.id).map(item=>item.id);
+  if(new Set(used).size!==used.length||new Set(next.map(item=>normalizeSearch(item.text))).size!==next.length)throw Error('Ограничение уже есть в списке');
+  if(JSON.stringify(next)===JSON.stringify(current))return;
+  const retained=new Set(used);
+  for(const item of current)if(item.id!==REPORTED_RESTRICTION&&!retained.has(item.id))setFeatureActive(s,clientId,item.id,false);
+  for(const item of next)if(item.id&&item.id!==REPORTED_RESTRICTION)editFeature(s,clientId,item.id,item.text,item.kind);
+  for(const item of next)if(!item.id||item.id===REPORTED_RESTRICTION)addFeature(s,clientId,item.text,item.kind);
+  const reported=client.athlete?.restrictions;
+  if(reported?.status==='reported'){
+    // Keep the old imported report in the history while the editable list becomes authoritative.
+    event(s,'profile-edited',clientId,clientId,{previousRestriction:clone(reported)});
+    client.athlete.restrictions={status:'unknown',text:null,day:null};
+  }
+}
 export function confirmedContact(s,clientId,{at=stamp(),channel='Telegram',direction='out',source='coach',messageKey=null}={}){const c=s.clients[clientId];if(!c)throw Error('Клиент не найден');if(messageKey&&s.events.some(e=>e.type==='contact'&&e.messageKey===messageKey))return;if(!c.lastContact||Date.parse(at)>=Date.parse(c.lastContact.at))c.lastContact={at,channel,direction,source};event(s,'contact',clientId,clientId,{at,channel,direction,source,messageKey});}
 export function processManualRecord(s,recordId,options={}){
   const r=s.records[recordId];if(!r)throw Error('Запись не найдена');if(r.status==='processed')return r.result;

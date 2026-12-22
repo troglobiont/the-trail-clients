@@ -1392,8 +1392,7 @@ function featureRow(clientId,feature) {
 function renderFeatures(client,{embedded=false}={}) {
   const active=client.features.filter(f=>f.active!==false);
   if(embedded){
-    const reported=client.athlete?.restrictions;
-    const extra=reported?.status==='reported'&&reported.text&&!active.some(f=>f.text===reported.text)?reported.text:null;
+    const extra=C.currentAthleteRestrictions(client).find(item=>!active.some(feature=>feature.id===item.id))?.text;
     return append(el('div',null,'stack athlete-restrictions'),
       append(el('div',null,'row between feature-heading'),el('h3','Ограничения'),button('+ Добавить',()=>editFeature(client.id),'subtle')),
       ...active.map(feature=>{
@@ -1502,14 +1501,14 @@ function contactSummary(c){
   return activity.kind==='telegram-opened'?'Переписка открыта: '+formatDate(activity.at,true):'Последний контакт: '+formatDate(activity.at,!c.lastContact.dateOnly)+' · '+c.lastContact.channel;
 }
 function restrictionCard(c,id){
-  const feature=c.features.find(item=>item.id===id),back=button(isAthlete(ui.role)?'← К целям и ограничениям':'← К спортсмену',()=>navigate(isAthlete(ui.role)?'#profile/goals':'#client/'+c.id),'back subtle');
+  const feature=c.features.find(item=>item.id===id),back=button(isAthlete(ui.role)?'← К ограничениям':'← К спортсмену',()=>navigate(isAthlete(ui.role)?'#profile/restrictions':'#client/'+c.id),'back subtle');
   if(!feature)return append(el('div',null,'stack-lg'),back,text('Ограничение не найдено'));
   return append(el('div',null,'stack-lg'),back,text(c.name),el('h1','Ограничение'),el('div',feature.text),
     text(feature.kind||'Сейчас'),feature.active===false&&text('Уже не актуально'),
     button('Изменить',()=>editFeature(c.id,feature),'subtle'),
     button(feature.active===false?'Вернуть в актуальные':'Уже не актуально',async()=>{
       await commit(s=>C.setFeatureActive(s,c.id,id,feature.active===false));
-      if(feature.active!==false)navigate('#client/'+c.id);
+      if(feature.active!==false)navigate(isAthlete(ui.role)?'#profile/restrictions':'#client/'+c.id);
     },'subtle'));
 }
 function contactCoach(client){
@@ -1685,7 +1684,8 @@ function athleteProfile(client){
     append(el('header',null,'stack'),el('h1','Профиль'),el('strong',client.name),text(clientStatus(client))),
     !athleteBenefitsPaused(client)&&athleteLink('Прогресс','Нагрузка и результаты тестов','#progress'),
     !athleteBenefitsPaused(client)&&athleteLink('Пульс и зоны',athleteUI.pulseSummary(client),'#profile/physiology'),
-    !athleteBenefitsPaused(client)&&athleteLink('Цели и ограничения',null,'#profile/goals'),
+    !athleteBenefitsPaused(client)&&athleteLink('Цели',null,'#profile/goals'),
+    !athleteBenefitsPaused(client)&&athleteLink('Ограничения',null,'#profile/restrictions'),
     athleteLink('Личные данные','Контакты, рост, вес и устройства','#profile/details'),
     athleteLink('Настройки',null,'#settings'));
 }
@@ -1707,9 +1707,11 @@ function athletePhysiology(client){
     append(el('section',null,'panel stack'),athleteUI.physiology(client)),athleteUI.physiologyLinks(client,athleteLink));
 }
 function athleteGoals(client){
-  const goals=detailsUI.goals(client,undefined,{compact:true,readOnly:true,standalone:true});
-  return append(el('div',null,'stack-lg'),subpageHeading('Цели и ограничения','#profile','К профилю'),
-    append(el('section',null,'panel stack'),goals),append(el('section',null,'panel stack'),renderFeatures(client,{embedded:true})));
+  return append(el('div',null,'stack-lg'),subpageHeading('Цели','#profile','К профилю',button('Добавить',()=>detailsUI.editAthleteGoal(client),'subtle')),
+    detailsUI.athleteGoalCards(client));
+}
+function athleteRestrictions(client){
+  return append(el('div',null,'stack-lg'),subpageHeading('Ограничения','#profile','К профилю',button(C.currentAthleteRestrictions(client).length?'Изменить':'Добавить',()=>detailsUI.editRestrictions(client),'subtle')),detailsUI.restrictions(client));
 }
 
 function renderClient(clientId,targetType,targetId){
@@ -2539,6 +2541,7 @@ function render(){
   else if(hash==='#profile/details')root.append(person?athletePersonalData(person):chooseAthlete());
   else if(athlete&&hash==='#profile/physiology')root.append(pausedBenefits?pausedPage():person?athletePhysiology(person):chooseAthlete());
   else if(athlete&&hash==='#profile/goals')root.append(pausedBenefits?pausedPage():person?athleteGoals(person):chooseAthlete());
+  else if(athlete&&hash==='#profile/restrictions')root.append(pausedBenefits?pausedPage():person?athleteRestrictions(person):chooseAthlete());
   else if(hash.startsWith('#client/')){
     const [,id,type,target]=hash.split('/');
     if(type==='goal'&&ui.focusRoute!==hash&&ui.goalFilters)ui.goalFilters[id]='';
