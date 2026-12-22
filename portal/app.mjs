@@ -195,16 +195,26 @@ function clubKnowledgePage(){
     heading:(title,parent)=>append(el('header',null,'knowledge-heading'),link('‹',parent,'knowledge-back'),heading(title)),
     shortcut:clubShortcut});
 }
-function testsPage(){
+function testsPage(testId=null){
   const host=stack(text('Загружаю подтверждённые результаты…','muted'));
-  const page=stack(link('‹ К профилю','#profile'),heading('Тесты'),host);
+  const title=heading('Тесты');
+  const page=stack(link(testId?'‹ К тестам':'‹ К профилю',testId?'#tests':'#profile'),title,host);
   const renderTests=items=>{
+    const resultCard=item=>card(text(date(item.day)+' '+item.day.slice(0,4),'muted small'),
+      el('strong',[item.label,item.value,item.unit].filter(Boolean).join(' · ')),item.workingValue&&text('Рабочий LT2 · '+item.workingValue+' уд/мин'),
+      el('span','Подтверждено ведущим тренером','tag'),item.note&&text(item.note));
+    if(testId){
+      const history=items.filter(item=>item.testId===testId);
+      title.textContent=history[0]?.title||'Тесты';
+      host.replaceChildren(...(history.length?[resultCard(history[0]),
+        ...(history.length>1?[el('h2','История результатов'),...history.slice(1).map(resultCard)]:[]),
+        clubShortcut('Описание теста',null,'#tests/'+testId+'/about')]:[text('Результат этого теста ещё не подтверждён.','muted')]));
+      return;
+    }
     const ids=[...new Set(items.map(item=>item.testId))];
     host.replaceChildren(...(ids.length?ids.map(id=>{
       const history=items.filter(item=>item.testId===id),test=history[0];
-      return card(el('strong',test.title),...history.map(item=>stack(text(date(item.day)+' '+item.day.slice(0,4),'muted small'),
-        el('strong',[item.label,item.value,item.unit].filter(Boolean).join(' · ')),item.workingValue&&text('Рабочий LT2 · '+item.workingValue+' уд/мин'),
-        el('span','Подтверждено ведущим тренером','tag'),item.note&&text(item.note))),link('Описание теста','#tests/'+id));
+      return clubShortcut(test.title,[[test.value,test.unit].filter(Boolean).join(' '),date(test.day),history.length>1?'Результатов · '+history.length:''].filter(Boolean).join(' · '),'#tests/'+id);
     }):[text('Подтверждённых результатов пока нет.','muted')]));
   };
   let pending=false;
@@ -249,8 +259,8 @@ function render(){
     let key;
     try{key=decodeURIComponent(param||'');}catch{}
     page=trainingPage(view.calendar.sessions.find(item=>item.id===key));
-  } else if(section==='tests'&&param)page=view.profile.paused?stack(heading('Доступ на паузе'),link('К профилю','#profile')):knowledgePage({route:KNOWLEDGE_ROUTE+'/assessment/'+param,read:readKnowledge,el,append,text,button,navigate:hash=>location.hash=hash,heading:title=>append(el('header',null,'knowledge-heading'),link('‹','#tests','knowledge-back'),heading(title)),shortcut:clubShortcut});
-  else if(section==='tests')page=view.profile.paused?stack(heading('Доступ на паузе'),link('К профилю','#profile')):testsPage();
+  } else if(section==='tests'&&param&&location.hash.endsWith('/about'))page=view.profile.paused?stack(heading('Доступ на паузе'),link('К профилю','#profile')):knowledgePage({route:KNOWLEDGE_ROUTE+'/assessment/'+param,read:readKnowledge,el,append,text,button,navigate:hash=>location.hash=hash,heading:title=>append(el('header',null,'knowledge-heading'),link('‹','#tests/'+param,'knowledge-back'),heading(title)),shortcut:clubShortcut});
+  else if(section==='tests')page=view.profile.paused?stack(heading('Доступ на паузе'),link('К профилю','#profile')):testsPage(param);
   else if(location.hash===KNOWLEDGE_ROUTE||location.hash.startsWith(KNOWLEDGE_ROUTE+'/'))page=clubKnowledgePage();
   else page=({calendar:calendarPage,payments:paymentsPage,profile:profilePage,coach:coachPage,club:clubPage,today:todayPage}[section]||todayPage)();
   navigation.hidden=coachLink.hidden=false;
