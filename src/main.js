@@ -22,7 +22,7 @@ import {cloudConfig} from './cloud-config.js';
 import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_ROUTE,CALENDAR_REVIEW_SECTION,CALENDAR_TODAY_ROUTE,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
 import {createTrainingCalendarUI} from './training-calendar-ui.js';
-import {athleteWellbeingId,createAthleteTodayUI,saveAthleteWellbeing} from './athlete-today.js';
+import {athletePaymentNotice,athleteWellbeingId,createAthleteTodayUI,saveAthleteWellbeing} from './athlete-today.js';
 import {normalizedTestRefs,thresholdTestRecords} from './test-results.js';
 import {todoPeriodEntries} from './todo-period.js';
 import {taskCategory,taskCategories} from './task-category.js';
@@ -367,13 +367,7 @@ function renderRoleSwitch(){
       link.hash==='#races'||link.hash==='#tg'&&ui.role!=='superadmin'
     );
     if(link.hash==='#todo')link.textContent=isAthlete(ui.role)?'Сегодня':'ToDo';
-    if(link.hash==='#account'){
-      link.textContent=isAthlete(ui.role)?'Оплаты':'Учёт';
-      const person=isAthlete(ui.role)?ownAthlete():null;
-      const overdue=person&&accountingUI.todoItems(-1,{clientId:person.id}).length;
-      link.removeAttribute('aria-label');
-      if(overdue){link.append(el('span','!','athlete-payment-alert'));link.setAttribute('aria-label','Оплаты · есть просрочка');}
-    }
+    if(link.hash==='#account'){link.textContent=isAthlete(ui.role)?'Оплаты':'Учёт';link.removeAttribute('aria-label');}
   }
 }
 function cloudLogin(){
@@ -1319,6 +1313,16 @@ function task(t){
   const question=t.kind==='athlete-question'&&state().records[t.sourceRecordId]?.text;
   if(isAthlete(ui.role))return append(wrap,el('div',t.title,'task-title'),question&&el('div',question,'feature-copy'),
     t.due&&text(formatDate(t.due)));
+  if(t.kind==='athlete-goal-review'){
+    const goal=C.taskGoal(state(),t);
+    return append(wrap,el('div','Согласовать цель','task-title'),goal&&!goal.deletedAt&&el('strong',goal.title),
+      t.phase==='done'?text('Закрыта'):goal&&!goal.deletedAt&&row(
+        button('Согласовать',()=>commit(s=>{
+          const current=s.tasks[t.id];
+          if(!current||!visibleTask(current)||!['superadmin','coach'].includes(ui.role))throw Error('Согласование доступно тренеру');
+          C.approveAthleteGoal(s,t.id,ui.previewCoachId,goal.updatedAt,{superadmin:ui.role==='superadmin'});
+        }),'primary'),button('К цели',()=>openClient(t.clientId,'goal',goal.id),'subtle')));
+  }
   if(t.pauseContact)return append(wrap,el('div',t.title,'task-title'),text(formatDate(t.due)),
     t.contactNote&&el('div',t.contactNote,'feature-copy'),
     row(ui.role==='superadmin'&&button('Возобновить',()=>accountingUI.resumeClient(state().clients[t.clientId]),'subtle'),
@@ -1551,7 +1555,7 @@ function athleteQuestion(client){
   const choices=coachQuestionRecipients(state(),client);
   if(!choices.length)return text('Сейчас некому отправить вопрос в приложении.');
   const draft=questionDrafts.get(client.id)||{text:'',id:C.id('record'),coachId:''};
-  const form=el('form',null,'compose'),note=el('textarea');
+  const form=el('form',null,'compose athlete-question-form'),note=el('textarea');
   note.rows=3;note.maxLength=4000;note.value=draft.text;
   const recipient=choices.length>1?inlineSelect(document,[['','Выбери тренера'],...choices],draft.coachId,'Кому задать вопрос'):null;
   const send=button('Отправить тренеру',async()=>{
@@ -1638,7 +1642,7 @@ function athleteToday(client){
       if(!isAthlete(ui.role)||ownAthlete()?.id!==clientId)throw Error('Открой свою карточку спортсмена.');
       await commit(s=>saveAthleteWellbeing(s,clientId,day,value,recordId),false);
     }});
-  return todayUI.page(client,{today,paused,feedback});
+  return todayUI.page(client,{today,paused,feedback,payment:athletePaymentNotice(state(),client.id,today,paymentReminderDays(paymentReminderKey(client)))});
 }
 function knowledgeReader(role,person){
   return async(section,id)=>{

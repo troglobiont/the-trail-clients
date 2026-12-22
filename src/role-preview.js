@@ -107,7 +107,7 @@ export const isPaymentText=value=>/(?:^|[^\p{L}])(?:оплат\p{L}*|плат[е
 
 export function previewTaskVisible(task,{role,athleteId,coachId=OWNER_COACH}){
   if(task.deletedAt)return false;
-  if(['athlete-question','athlete-wellbeing'].includes(task.kind))return role==='superadmin'||role==='coach'&&(task.coachId||OWNER_COACH)===coachId;
+  if(['athlete-question','athlete-wellbeing','athlete-goal-review'].includes(task.kind))return role==='superadmin'||role==='coach'&&(task.coachId||OWNER_COACH)===coachId;
   if(isAthlete(role))return task.clientId===athleteId&&task.sharedWithAthlete===true;
   if(role==='coach')return (!task.coachId||task.coachId===coachId)&&!task.payment
     &&!isPaymentText(task.title);
