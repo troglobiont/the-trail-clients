@@ -13,7 +13,7 @@ if(!manifest.includes('android:allowBackup="false"'))throw Error('Cloud backups 
 for(const permission of ['RECORD_AUDIO','MODIFY_AUDIO_SETTINGS'])if(!manifest.includes('android.permission.'+permission))throw Error('WebView audio permission missing: '+permission);
 for(const name of files){if(!['index.html','app.js','style.css','native.js','build-info.json','icon.png','partners','exercise-guides'].includes(name))throw Error('Unexpected distributable file: '+name);if(!/\.(js|html|css|json)$/.test(name))continue;const contents=await readFile(path.join(root,'dist',name),'utf8');for(const forbidden of ['sk-proj-','ghp_','github_pat_'])if(contents.includes(forbidden))throw Error('Private data or credential in bundle: '+name);}
 const partnerAssets=await readdir(path.join(root,'dist','partners'));
-const expectedCovers=['garmin.jpg','recovery.jpg','salomon.jpg','vernermed.jpg'];
+const expectedCovers=['garmin.jpg','god-of-beauty.jpg','recovery.jpg','salomon.jpg','vernermed.jpg'];
 if(partnerAssets.length!==expectedCovers.length||expectedCovers.some(name=>!partnerAssets.includes(name)))throw Error('Partner artwork missing or unexpected');
 const guideAssets=await readdir(path.join(root,'dist','exercise-guides'));
 const expectedGuides=['kickstand-rdl.webp','step.webp','seated-calf-raise.webp','farmer-carry.webp','deadbug.webp'];
