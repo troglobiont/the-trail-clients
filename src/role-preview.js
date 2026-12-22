@@ -36,6 +36,25 @@ export function previewAthletes(state){
   return Object.values(state.clients).filter(available).sort((left,right)=>left.name.localeCompare(right.name,'ru'));
 }
 
+export function previewAthleteGroups(state){
+  const active=[],others=[];
+  for(const client of previewAthletes(state)){
+    if(client.status==='Активный'&&client.engagement!=='occasional')active.push([client.id,client.name]);
+    else others.push([client.id,client.name+' · '+(client.status==='Активный'?'Разовые':client.status)]);
+  }
+  return {active,others};
+}
+
+const viewRoute=value=>typeof value==='string'&&value.length<=800&&/^#[A-Za-z][A-Za-z0-9_%./-]*$/.test(value)?value:null;
+export function restorePreviewContext(state,saved){
+  if(!saved||!Object.hasOwn(ROLES,saved.role))return null;
+  const role=saved.role;
+  const previewCoachId=previewCoaches(state,{includeHidden:false}).some(([id])=>id===saved.previewCoachId)?saved.previewCoachId:OWNER_COACH;
+  const previewAthleteId=available(state.clients[saved.previewAthleteId])?saved.previewAthleteId:null;
+  const route=viewRoute(saved.route)||(role==='coach'?'#calendar':'#todo');
+  const returnTo=viewRoute(saved.returnTo)||(role==='athlete'?'#profile':'#clients');
+  return {role,previewCoachId,previewAthleteId,route,returnTo};
+}
 export function previewAthlete(state,id){
   const client=state.clients[id];
   return available(client)?client:Object.values(state.clients).find(client=>available(client)&&isOwnerPerson(client));
