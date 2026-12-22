@@ -1,4 +1,4 @@
-import {knowledgePage,KNOWLEDGE_ROUTE} from './knowledge-ui.js';
+import {knowledgePage,knowledgeEntrance,knowledgeAdminPage,KNOWLEDGE_ROUTE} from './knowledge-ui.js';
 import * as C from './core.js';
 import { assistantKind, mentionsCompletedSession, suggestAssistantClients } from './assistant.js';
 import { CURRENCIES, TARIFF_LABELS, activeService, amountMinor, clientPaymentStatuses, clientServices, isAccountEvent, matchingTariffClients, money as accountingMoney, serviceBalance, tariffLabel } from './accounting.js';
@@ -1558,18 +1558,32 @@ function athleteToday(client){
     }});
   return todayUI.page(client,{today,paused,feedback,payments:reminders});
 }
+function knowledgeReader(role,person){
+  return async(section,id)=>{
+    if(!cloud||!person)throw Error('Подключи облачный аккаунт.');
+    await cloudReady;
+    return cloud.knowledgePreview(role,person,section,id);
+  };
+}
+function knowledgeAccessPage(){
+  const requireCloud=async()=>{if(!cloud||ui.role!=='superadmin')throw Error('Подключи облачный аккаунт владельца.');await cloudReady;};
+  return knowledgeAdminPage({read:async()=>{await requireCloud();return cloud.knowledgeAdmin();},
+    write:async(role,person,decision)=>{await requireCloud();return cloud.knowledgeAdmin(role,person,decision);},
+    people:{coach:previewCoaches(state()).map(([id,name])=>({id,name})),athlete:previewAthletes(state()).map(({id,name})=>({id,name}))},
+    el,append,text,button,heading:subpageHeading,select});
+}
 function athleteClubPage(client){
   return append(el('div',null,'stack-lg'),el('h1','Клуб'),
     athleteLink('Старты','Календарь стартов и участие','#races'),
     athleteLink('Тренер','Задать вопрос, переписка и ответы','#coach'),
-    athleteLink('База знаний','Тренировки и тестирование',KNOWLEDGE_ROUTE),
+    knowledgeEntrance({read:knowledgeReader('athlete',client.id),el,shortcut:athleteLink}),
     athletePartnerAccess(state(),client)&&athleteLink('Партнёры','Предложения для участников THE.TRAIL','#partners'));
 }
 function coachClubPage(){
   return append(el('div',null,'stack-lg'),el('h1','Клуб'),
     athleteLink('Старты','Календарь стартов и участие','#races'),
     athleteLink('Клиенты','Карточки доступных спортсменов','#clients'),
-    athleteLink('База знаний','Тренировки и тестирование',KNOWLEDGE_ROUTE));
+    knowledgeEntrance({read:knowledgeReader('coach',ui.previewCoachId),el,shortcut:athleteLink}));
 }
 function subpageHeading(title,parentRoute,parentLabel,action=null){
   const back=button('‹',()=>navigate(parentRoute),'subpage-back');
@@ -2443,7 +2457,7 @@ function render(){
   if(athlete&&hash==='#todo')root.append(person?athleteToday(person):chooseAthlete());
   else if(hash==='#club')root.append(ui.role==='coach'?coachClubPage():person?athleteClubPage(person):chooseAthlete());
   else if(hash===KNOWLEDGE_ROUTE||hash.startsWith(KNOWLEDGE_ROUTE+'/'))root.append(knowledgePage({route:hash,
-    coach:ui.role==='coach',readCoach:cloud?(section,id)=>cloud.knowledgeCoach(section,id):null,
+    read:knowledgeReader(ui.role,ui.role==='coach'?ui.previewCoachId:person?.id),
     el,append,text,button,navigate,heading:subpageHeading,shortcut:athleteLink}));
   else if(hash==='#coach')root.append(person?athleteCoachPage(person):chooseAthlete());
   else if(hash==='#progress')root.append(pausedBenefits?pausedPage():person?athleteProgress(person):chooseAthlete());
@@ -2530,6 +2544,7 @@ function render(){
   else if(hash==='#admin/races')root.append(detailsUI.races({heading:action=>subpageHeading('Старты','#admin','К админу',action)}));
   else if(hash==='#tg')root.append(telegramUI.page());
   else if(hash==='#admin')root.append(adminUI.page());
+  else if(hash==='#admin/knowledge-access')root.append(knowledgeAccessPage());
   else if(hash==='#admin/my-account')root.append(adminUI.myAccount());
   else if(hash.startsWith('#admin/team/'))root.append(adminUI.card(hash.split('/')[2]));
   else if(hash.startsWith('#admin/'))root.append(adminUI.sectionPage(hash.split('/')[1]));
