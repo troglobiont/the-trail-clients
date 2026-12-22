@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as C from '../src/core.js';
+import {reportWeek,reportVisible,setReportMode,weeklyReportId,weeklyReport,saveWeeklyReport} from '../src/weekly-report.js';
+import {previewTaskVisible,OWNER_COACH} from '../src/role-preview.js';
+import {cloudData} from '../src/cloud-state.js';
+
+test('weekly report mode follows the configured day and syncs as an event',()=>{
+  const state=C.emptyState();
+  assert.equal(reportVisible(state,'2026-12-22'),true);
+  setReportMode(state,'5');
+  assert.equal(reportVisible(state,'2026-12-22'),false);
+  assert.equal(reportVisible(state,'2026-12-26'),true);
+  assert.equal(reportVisible(state,'2026-12-27'),false);
+  assert.equal(Object.values(cloudData(state).events).at(-1).mode,'5');
+});
+test('weekly reports use the same record and coach task when changed',async()=>{
+  const state=C.emptyState(),client=C.createClient(state,{name:'Тестовый спортсмен'},'2026-12-01');
+  const today='2026-12-22',week=reportWeek(today),recordId=await weeklyReportId(client.id,week);
+  const values={wellbeing:'normal',rpe:6,completed:false,reason:'Перелёт',days:[1,4],schedule:'Пятница без тренировки'};
+  assert.throws(()=>saveWeeklyReport(state,client.id,week,{...values,reason:''},recordId,today),/Проверь/);
+  const report=saveWeeklyReport(state,client.id,week,values,recordId,today);
+  assert.equal(weeklyReport(state,client.id,week).id,report.id);
+  const task=Object.values(state.tasks)[0];
+  assert.equal(task.kind,'athlete-weekly-report');
+  assert.equal(previewTaskVisible(task,{role:'athlete',athleteId:client.id}),false);
+  assert.equal(previewTaskVisible(task,{role:'coach',coachId:OWNER_COACH}),true);
+  C.completeTask(state,task.id);
+  saveWeeklyReport(state,client.id,week,values,recordId,today);
+  assert.equal(task.phase,'done');
+  saveWeeklyReport(state,client.id,week,{...values,rpe:7},recordId,today);
+  assert.equal(task.phase,'todo');
+  assert.equal(Object.keys(state.records).length,1);
+  assert.equal(Object.keys(state.tasks).length,1);
+  assert.equal(state.records[recordId].weeklyReport.rpe,7);
+  C.validateState(state);
+});
+test('reported restrictions require coach disposition and a subsequent edit reopens review',()=>{
+  const state=C.emptyState(),client=C.createClient(state,{name:'Тестовый спортсмен'});
+  C.saveAthleteRestrictions(state,client.id,[{text:'Вторник недоступен',kind:'Сейчас'}]);
+  const item=C.currentAthleteRestrictions(client)[0],task=Object.values(state.tasks)[0];
+  assert.equal(task.kind,'athlete-restriction-review');
+  assert.equal(previewTaskVisible(task,{role:'athlete',athleteId:client.id}),false);
+  C.resolveAthleteRestriction(state,client.id,item,'Учитывать при планировании',OWNER_COACH);
+  assert.equal(task.phase,'done');
+  assert.equal(C.restrictionDecision(client,item).note,'Учитывать при планировании');
+  C.saveAthleteRestrictions(state,client.id,[{...item,text:'Среда недоступна'}]);
+  assert.equal(task.phase,'todo');
+  assert.equal(C.restrictionDecision(client,C.currentAthleteRestrictions(client)[0]),null);
+  C.saveAthleteRestrictions(state,client.id,[]);
+  assert.equal(task.phase,'done');
+  C.validateState(state);
+});

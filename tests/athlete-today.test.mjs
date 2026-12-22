@@ -110,3 +110,12 @@ test('athlete payment notice respects the chosen lead time, excludes paid amount
   assert.deepEqual(athletePaymentNotice(state,athlete.id,today,3),{debts:{},upcoming:[]});
   assert.deepEqual(athletePaymentNotice(state,athlete.id,'2026-12-26',0),{debts:{},upcoming:[]});
 });
+
+test('athlete lead time is independent of the coach reminder flag, including 23 December',()=>{
+  const state=emptyState(),athlete=createClient(state,{name:'Спортсмен'},'2026-12-01');
+  const service=saveService(state,{clientId:athlete.id,kind:'belgrade',block:'belgrade',startsOn:'2026-12-01',endsOn:null,day:23,rate:800000,currency:'RSD',reminder:false,place:null});
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,today,0).upcoming,[]);
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,today,3).upcoming.map(item=>[item.due,item.remaining]),[['2026-12-23',800000]]);
+  saveOperation(state,{kind:'payment',date:today,currency:'RSD',amount:800000,allocations:[{serviceId:service.id,month:'2026-12',part:800000,credit:800000}],payer:'',note:''});
+  assert.deepEqual(athletePaymentNotice(state,athlete.id,today,3),{debts:{},upcoming:[]});
+});

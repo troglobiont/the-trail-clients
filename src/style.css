@@ -949,3 +949,10 @@ button.athlete-payment-reminder{width:100%;text-align:left;color:var(--text);fon
 .athlete-payment-due{gap:3px}
 
 .athlete-payment-heading{font-size:17px}
+
+.athlete-payment-overdue{background:color-mix(in srgb,var(--panel) 90%,var(--danger));border-color:color-mix(in srgb,var(--line) 80%,var(--danger))}
+.chip.goal-pending{color:var(--warn);background:color-mix(in srgb,var(--panel) 88%,var(--warn));border-color:color-mix(in srgb,var(--line) 70%,var(--warn))}
+
+.report-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.report-days button{padding:6px 1px;min-width:0}
+.report-days button[aria-pressed=true]{background:var(--soft);border-color:var(--ink);color:var(--ink)}

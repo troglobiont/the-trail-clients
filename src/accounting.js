@@ -1875,13 +1875,13 @@ export function clientPaymentStatuses(state, today = localDate()) {
   return result;
 }
 
-export function paymentReminders(state, today = localDate(), days) {
+export function paymentReminders(state, today = localDate(), days, {clientId, requireReminder=true}={}) {
   const book = accounting(state);
   const credits = monthlyCredits(state, today);
   const next = [];
   for (const service of Object.values(book.services)) {
     const client = state.clients[service.clientId];
-    if (service.kind === 'personal' || !service.reminder || client.role !== 'Клиент' || client.status !== 'Активный') continue;
+    if (service.kind === 'personal' || (clientId && service.clientId !== clientId) || (requireReminder && !service.reminder) || client?.role !== 'Клиент' || client.mergedInto || client.status !== 'Активный') continue;
     const horizon = addDays(today, days ?? book.reminders[service.block] ?? DEFAULT_REMINDERS[service.block]);
     const events = clientMovements(state,service.clientId);
     const first = billingStart(service);

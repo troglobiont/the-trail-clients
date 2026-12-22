@@ -22,6 +22,7 @@ import {cloudConfig} from './cloud-config.js';
 import {athleteScheduleKinds,CALENDAR_ARCHIVE_ROUTE,CALENDAR_ARCHIVE_SECTION,CALENDAR_REVIEW_ROUTE,CALENDAR_REVIEW_SECTION,CALENDAR_TODAY_ROUTE,CALENDAR_UPCOMING_SECTION,createCalendarUI,isSchedulingTask,PERSONAL_COMPLETION,TRAINING_KIND_LABELS} from './calendar-ui.js';
 import {createTrainingWeekUI,TRAINING_WEEK_ROUTE} from './training-week-ui.js';
 import {createTrainingCalendarUI} from './training-calendar-ui.js';
+import {REPORT_DAYS,REPORT_MODES,reportMode,reportVisible,reportWeek,weeklyReport,weeklyReportId,saveWeeklyReport,setReportMode} from './weekly-report.js';
 import {athletePaymentNotice,athleteWellbeingId,createAthleteTodayUI,saveAthleteWellbeing} from './athlete-today.js';
 import {normalizedTestRefs,thresholdTestRecords} from './test-results.js';
 import {todoPeriodEntries} from './todo-period.js';
@@ -1313,6 +1314,20 @@ function task(t){
   const question=t.kind==='athlete-question'&&state().records[t.sourceRecordId]?.text;
   if(isAthlete(ui.role))return append(wrap,el('div',t.title,'task-title'),question&&el('div',question,'feature-copy'),
     t.due&&text(formatDate(t.due)));
+  if(t.kind==='athlete-restriction-review'){
+    const client=state().clients[t.clientId],item=C.currentAthleteRestrictions(client).find(entry=>entry.id===t.restrictionId);
+    return append(wrap,el('div','Ограничение спортсмена','task-title'),item&&el('div',item.text,'feature-copy'),
+      !item?text('Ограничение удалено'):t.phase==='done'?text(C.restrictionDecision(client,item)?.note||'Рассмотрено'):
+        button('Решение',()=>editRestrictionDecision(client,item),'subtle'));
+  }
+  if(t.kind==='athlete-weekly-report'){
+    const report=state().records[t.sourceRecordId];
+    return append(wrap,el('div','Отчёт за неделю','task-title'),report&&el('div',report.text,'feature-copy'),
+      t.phase==='done'?text('Просмотрено'):button('Просмотрено',()=>commit(s=>{
+        if(!visibleTask(s.tasks[t.id]))throw Error('Отчёт доступен назначенному тренеру');
+        C.completeTask(s,t.id);
+      }),'subtle'));
+  }
   if(t.kind==='athlete-goal-review'){
     const goal=C.taskGoal(state(),t);
     return append(wrap,el('div','Согласовать цель','task-title'),goal&&!goal.deletedAt&&el('strong',goal.title),
@@ -1508,7 +1523,10 @@ function contactSummary(c){
 function restrictionCard(c,id){
   const feature=c.features.find(item=>item.id===id),back=button(isAthlete(ui.role)?'← К ограничениям':'← К спортсмену',()=>navigate(isAthlete(ui.role)?'#profile/restrictions':'#client/'+c.id),'back subtle');
   if(!feature)return append(el('div',null,'stack-lg'),back,text('Ограничение не найдено'));
+  const item=C.currentAthleteRestrictions(c).find(entry=>entry.id===id),decision=item&&C.restrictionDecision(c,item);
   return append(el('div',null,'stack-lg'),back,text(c.name),el('h1','Ограничение'),el('div',feature.text),
+    !isAthlete(ui.role)&&item&&append(el('div',null,'panel stack'),el('strong',decision?'Решение тренера':'Требует решения'),
+      decision&&text(decision.note),button(decision?'Изменить решение':'Решение',()=>editRestrictionDecision(c,item),'subtle')),
     text(feature.kind||'Сейчас'),feature.active===false&&text('Уже не актуально'),
     button('Изменить',()=>editFeature(c.id,feature),'subtle'),
     button(feature.active===false?'Вернуть в актуальные':'Уже не актуально',async()=>{
@@ -1625,6 +1643,45 @@ function athleteQuestionsPage(client){
       return fold;
     }):[text('Вопросов пока нет.')]),athleteLink('Задать вопрос',null,'#coach/ask'));
 }
+function weeklyReportCard(client,today){
+  if(client.status!=='Активный'||!reportVisible(state(),today))return null;
+  const week=reportWeek(today),entry=weeklyReport(state(),client.id,week);
+  return append(button('',()=>navigate('#todo/weekly-report/'+week),'panel athlete-today-race-card'),
+    append(el('span',null,'stack'),el('strong','Отчёт за неделю'),text(entry?'Отправлен тренеру · можно изменить':'Самочувствие, тренировки и планы на следующую неделю')),
+    el('span','›','athlete-shortcut-chevron'));
+}
+function weeklyReportPage(client,week){
+  const today=C.localDate();
+  if(!C.validDate(week)||reportWeek(week)!==week||week>reportWeek(today)||client.status!=='Активный')
+    return append(el('div',null,'stack'),subpageHeading('Отчёт за неделю','#todo','К сегодняшнему дню'),text('Отчёт пока недоступен.'));
+  const previous=weeklyReport(state(),client.id,week)?.weeklyReport;
+  const wellbeing=select([['','Выбери'],['good','Хорошо'],['normal','Нормально'],['poor','Плохо']],previous?.wellbeing||'');
+  const rpe=input('range',String(previous?.rpe??5));rpe.min=0;rpe.max=10;rpe.step=1;rpe.setAttribute('aria-label','Общая нагрузка (RPE)');
+  const rpeValue=el('strong',rpe.value+'/10');rpe.addEventListener('input',()=>{rpeValue.textContent=rpe.value+'/10';});
+  const completed=select([['','Выбери'],['yes','Да'],['no','Нет']],previous?previous.completed?'yes':'no':'');
+  const reason=el('textarea');reason.value=previous?.reason||'';reason.maxLength=1500;reason.placeholder='Что помешало?';
+  const reasonField=field('Что не получилось?',reason);
+  const syncReason=()=>{reasonField.hidden=completed.value!=='no';};completed.addEventListener('change',syncReason);syncReason();
+  const days=new Set(previous?.days||[]),dayBar=el('div',null,'report-days');
+  REPORT_DAYS.forEach((label,index)=>{
+    const control=button(label,()=>{if(days.has(index))days.delete(index);else days.add(index);control.setAttribute('aria-pressed',String(days.has(index)));},'filter-chip');
+    control.setAttribute('aria-pressed',String(days.has(index)));dayBar.append(control);
+  });
+  const schedule=el('textarea');schedule.maxLength=1500;schedule.value=previous?.schedule||'';schedule.placeholder='Например, во вторник не смогу тренироваться, в пятницу перелёт.';
+  return append(el('div',null,'stack-lg'),subpageHeading('Отчёт за неделю','#todo','К сегодняшнему дню'),
+    text(formatDate(week)+' — '+formatDate(C.addDays(week,6))),
+    append(el('section',null,'panel stack'),field('Общее самочувствие',wellbeing),
+      append(el('div',null,'row between'),el('strong','Общая нагрузка (RPE)'),rpeValue),rpe,text('0 — без нагрузки · 10 — максимальная'),
+      field('Всё получилось по плану?',completed),reasonField),
+    append(el('section',null,'panel stack'),el('h2','Следующая неделя'),text('Отметь дни с особенностями, если они есть.'),dayBar,field('Особенности графика',schedule)),
+    button(previous?'Сохранить изменения':'Отправить тренеру',async()=>{
+      if(!isAthlete(ui.role)||ownAthlete()?.id!==client.id||!wellbeing.value||!completed.value)throw Error('Ответь на вопросы отчёта');
+      const recordId=await weeklyReportId(client.id,week);
+      if(!isAthlete(ui.role)||ownAthlete()?.id!==client.id)throw Error('Открой свою карточку спортсмена');
+      await commit(s=>saveWeeklyReport(s,client.id,week,{wellbeing:wellbeing.value,rpe:Number(rpe.value),completed:completed.value==='yes',reason:reason.value,days:[...days],schedule:schedule.value},recordId));
+      navigate('#todo');message('Отчёт передан тренеру');
+    },'primary'));
+}
 function athleteToday(client){
   const today=C.localDate(),paused=athleteBenefitsPaused(client);
   const tasks=C.clientTasks(state(),client.id).filter(visibleTask).filter(t=>!t.due||t.due<=today);
@@ -1642,7 +1699,7 @@ function athleteToday(client){
       if(!isAthlete(ui.role)||ownAthlete()?.id!==clientId)throw Error('Открой свою карточку спортсмена.');
       await commit(s=>saveAthleteWellbeing(s,clientId,day,value,recordId),false);
     }});
-  return todayUI.page(client,{today,paused,feedback,payment:athletePaymentNotice(state(),client.id,today,paymentReminderDays(paymentReminderKey(client)))});
+  return todayUI.page(client,{today,paused,feedback,weeklyReport:weeklyReportCard(client,today),payment:athletePaymentNotice(state(),client.id,today,paymentReminderDays(paymentReminderKey(client)))});
 }
 function knowledgeReader(role,person){
   return async(section,id)=>{
@@ -1666,10 +1723,34 @@ function athleteClubPage(client){
     knowledgeEntrance({read:knowledgeReader('athlete',client.id),el,shortcut:athleteLink}),
     athletePartnerAccess(state(),client)&&athleteLink('Партнёры','Предложения для участников THE.TRAIL','#partners'));
 }
+function editRestrictionDecision(client,item){
+  modal('Решение по ограничению',form=>{
+    const note=el('textarea');note.maxLength=1500;note.value=C.restrictionDecision(client,item)?.note||'';
+    note.placeholder='Как учесть ограничение в плане или что уточнить?';
+    append(form,el('strong',item.text),field('Решение тренера',note));
+    return ()=>commit(s=>{
+      if(!['superadmin','coach'].includes(ui.role)||!clientVisible(s.clients[client.id]))throw Error('Нет доступа к спортсмену');
+      C.resolveAthleteRestriction(s,client.id,item,note.value,ui.previewCoachId||OWNER_COACH,{superadmin:ui.role==='superadmin'});
+    });
+  });
+}
+function coachRestrictionsPage(){
+  const entries=Object.values(state().clients).filter(client=>client.role==='Клиент'&&client.status==='Активный'&&!client.mergedInto&&clientVisible(client))
+    .flatMap(client=>C.currentAthleteRestrictions(client).map(item=>({client,item,decision:C.restrictionDecision(client,item)})))
+    .sort((a,b)=>Number(Boolean(a.decision))-Number(Boolean(b.decision))||a.client.name.localeCompare(b.client.name,'ru'));
+  return append(el('div',null,'stack-lg'),subpageHeading('Ограничения','#club','К клубу'),
+    text('Требуют решения · '+entries.filter(entry=>!entry.decision).length),
+    ...entries.map(({client,item,decision})=>append(el('article',null,'panel stack'),
+      append(el('div',null,'row between'),el('strong',client.name),el('span',decision?'Учтено':'Требует решения',decision?'chip':'chip goal-pending')),
+      el('div',item.text,'feature-copy'),text(item.kind),decision&&text(decision.note),
+      row(button(decision?'Изменить решение':'Решение',()=>editRestrictionDecision(client,item),'subtle'),
+        button('Спортсмен',()=>openClient(client.id),'subtle')))),!entries.length&&text('Активных ограничений нет.'));
+}
 function coachClubPage(){
   return append(el('div',null,'stack-lg'),el('h1','Клуб'),
     athleteLink('Старты','Календарь стартов и участие','#races'),
     athleteLink('Клиенты','Карточки доступных спортсменов','#clients'),
+    athleteLink('Ограничения','Решения по ограничениям спортсменов','#club/restrictions'),
     knowledgeEntrance({read:knowledgeReader('coach',ui.previewCoachId),el,shortcut:athleteLink}));
 }
 function subpageHeading(title,parentRoute,parentLabel,action=null){
@@ -2511,6 +2592,11 @@ function renderSettings(){
     row(button('Открыть запись',()=>ui.pendingVoice.clientId===assistantKey?navigate('#assistant'):openClient(ui.pendingVoice.clientId)),button('Удалить аудиочерновик',async()=>{
       if(window.TrailNative?.native)await window.TrailNative.clearVoice();ui.pendingVoice=null;render();
     })));
+  const reportDay=select(REPORT_MODES,reportMode(state()));
+  sections.append(section('Еженедельный отчёт','settings-weekly-report',[
+    field('Когда показывать в «Сегодня»',reportDay),text('Бессрочно — режим тестирования, отчёт доступен каждый день.'),
+    button('Сохранить',()=>commit(s=>{if(ui.role!=='superadmin')throw Error('Настройка доступна суперадмину');setReportMode(s,reportDay.value);}))
+  ]));
   append(sections,section('Данные на устройстве','settings-device',[data]),
     section('Синхронизация','settings-cloud',[cloudPanel]),
     section('Задачи','settings-tasks',[taskDefaults]),
@@ -2558,6 +2644,8 @@ function render(){
     text('Тренировочный план, прогресс и партнёрские преимущества станут доступны после возобновления.'),
     button('← К профилю',()=>navigate('#profile'),'back subtle'));
   if(athlete&&hash==='#todo')root.append(person?athleteToday(person):chooseAthlete());
+  else if(athlete&&hash.startsWith('#todo/weekly-report/'))root.append(person?weeklyReportPage(person,hash.split('/')[2]):chooseAthlete());
+  else if(ui.role==='coach'&&hash==='#club/restrictions')root.append(coachRestrictionsPage());
   else if(hash==='#club')root.append(ui.role==='coach'?coachClubPage():person?athleteClubPage(person):chooseAthlete());
   else if(athlete&&hash==='#progress/tests')root.append(pausedBenefits?pausedPage():person?assessmentUI.testsPage(person):chooseAthlete());
   else if(athlete&&hash.startsWith('#progress/test/')){

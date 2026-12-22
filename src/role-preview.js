@@ -107,7 +107,7 @@ export const isPaymentText=value=>/(?:^|[^\p{L}])(?:оплат\p{L}*|плат[е
 
 export function previewTaskVisible(task,{role,athleteId,coachId=OWNER_COACH}){
   if(task.deletedAt)return false;
-  if(['athlete-question','athlete-wellbeing','athlete-goal-review'].includes(task.kind))return role==='superadmin'||role==='coach'&&(task.coachId||OWNER_COACH)===coachId;
+  if(['athlete-question','athlete-wellbeing','athlete-goal-review','athlete-weekly-report','athlete-restriction-review'].includes(task.kind))return role==='superadmin'||role==='coach'&&(task.coachId||OWNER_COACH)===coachId;
   if(isAthlete(role))return task.clientId===athleteId&&task.sharedWithAthlete===true;
   if(role==='coach')return (!task.coachId||task.coachId===coachId)&&!task.payment
     &&!isPaymentText(task.title);
@@ -161,6 +161,8 @@ export function previewRoute(hash,{role,athleteId,partnerAccess=false}){
       if(!partnerAccess||/^#partners\/[^/]+\//u.test(hash))return '#club';
     }
   }
+  if(!isAthlete(role)&&hash.startsWith('#todo/weekly-report/'))return '#todo';
+  if(role!=='coach'&&hash==='#club/restrictions')return isAthlete(role)?'#club':'#clients';
   if(!isAthlete(role)&&hash.startsWith('#profile/'))return '#clients';
   if(!isAthlete(role)&&role!=='coach'&&(hash==='#club'||hash.startsWith('#club/')))return '#clients';
   if(hash==='#tg'&&role!=='superadmin')return '#todo';
