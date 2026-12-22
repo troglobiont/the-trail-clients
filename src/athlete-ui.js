@@ -126,14 +126,6 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     return {panels:[pulsePanel,zonePanel],preview};
   }
   function physiology(c){return append(el('div',null,'stack'),...pulseSections(c).panels);}
-  function devices(c){
-    const entries=Object.values(c.athlete?.entries||{}).filter(entry=>entry.kind==='device').sort((a,b)=>b.day.localeCompare(a.day));
-    const rows=[['watch','Часы'],['sensor','Датчик']].map(([key,label])=>{
-      const value=entries.find(entry=>entry.equipment?.[key])?.equipment[key];
-      return value&&append(el('div',null,'detail-line'),text(label),el('strong',value));
-    }).filter(Boolean);
-    return append(el('section',null,'panel stack'),el('strong','Устройства'),...(rows.length?rows:[text('Устройства пока не указаны.')]));
-  }
   function summary(c,goals,trainingPlan){
     const {panels,preview}=pulseSections(c);
     const out=append(el('div',null,'stack'),trainingPlan,...panels,...logUI.summary(c));
@@ -298,5 +290,5 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     page.append(section('Подробности',c.id+'-athlete-evidence-'+item.id,[full]));
     return page;
   }
-  return {summary,physiology,pulseSummary,devices,details,testEntries,openEntry,entry,logPage,metricPage};
+  return {summary,physiology,pulseSummary,details,testEntries,openEntry,entry,logPage,metricPage};
 }

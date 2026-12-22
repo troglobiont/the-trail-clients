@@ -1626,7 +1626,7 @@ function athleteProfile(client){
     athleteLink('Настройки',null,'#settings'));
 }
 function athletePersonalData(client){
-  return append(el('div',null,'stack-lg'),subpageHeading('Личные данные','#profile','К профилю'),append(el('section',null,'panel stack'),...detailsUI.profile(client)),detailsUI.bodyMeasurements(client,{athlete:true}),athleteUI.devices(client),
+  return append(el('div',null,'stack-lg'),subpageHeading('Личные данные','#profile','К профилю'),detailsUI.personalProfile(client),detailsUI.bodyMeasurements(client,{athlete:true}),detailsUI.devices(client),
     isOwnerPerson(client)&&athleteLink('Источники данных',null,'#client/'+client.id+'/sources'));
 }
 function clientTestsPanel(client,{readOnly=false}={}){

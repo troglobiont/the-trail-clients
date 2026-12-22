@@ -1,6 +1,8 @@
 import * as C from './core.js';
 import {inlineSelect} from './inline-select.js';
 import {bodyMass} from './body-mass.js';
+import {currentDevices,DEVICE_TYPES} from './athlete.js';
+import {previewAthlete} from './role-preview.js';
 import {TEST_RESULT_LABELS,thresholdTestRecords,currentTestThreshold,validTestResult} from './test-results.js';
 import {WELLBEING_OPTIONS} from './athlete-today.js';
 import {SPORT_SERVICES,SPORT_PROFILE_TYPES,removeSportProfile,saveSportProfile,sportProfileUrl} from './sport-profiles.js';
@@ -66,8 +68,8 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       }
     };
   }
-  function editProfile(c) {
-    modal('О клиенте',form=>{
+  function editProfile(c,{athlete=false}={}) {
+    modal(athlete?'О себе':'О клиенте',form=>{
       const editor=profileEditor(c.profile);
       const required=c.role==='Клиент';
       editor.requireFields(required);
@@ -133,7 +135,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
     return append(el('div',null,'stack'),(items.length||profiles.length)&&el('h3','Ссылки'),...items,...profiles,
       canManage&&row(button('Спортивные профили',()=>manageSportProfiles(c),'subtle')));
   }
-  function profile(c,{coach=false}={}) {
+  function profile(c,{coach=false,hideEdit=false}={}) {
     const data=c.profile||{};
     const links=[];
     const items=profileFields.filter(([key])=>!coach||['phone','telegram'].includes(key)).map(([key,label])=>{
@@ -166,7 +168,43 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       return contactItem(append(el('div',null,'detail-line'),text(label),account));
     }).filter(Boolean);
     if(data.birthday)items.push(append(el('div',null,'detail-line'),text('День рождения'),el('div',formatDate('2000-'+data.birthday.slice(-5))+(!coach&&data.birthday.length===10?' '+data.birthday.slice(0,4):''))));
-    return [...(items.length||links.length?items:[text('Контактные данные пока не внесены')]),contactLinks(c,links),!coach&&button('Изменить данные',()=>editProfile(c),'subtle')].filter(Boolean);
+    return [...(items.length||links.length?items:[text('Контактные данные пока не внесены')]),contactLinks(c,links),!coach&&!hideEdit&&button('Изменить данные',()=>editProfile(c),'subtle')].filter(Boolean);
+  }
+  function personalCard(title,action,children,{label='Изменить',className=''}={}){
+    const header=append(el('header',null,'personal-card-header'),el('h2',title),button(label,action,'subtle'));
+    return append(el('section',null,'panel stack personal-card '+className),header,...children);
+  }
+  function personalProfile(c){
+    return personalCard('О себе',()=>editProfile(c,{athlete:true}),profile(c,{hideEdit:true}));
+  }
+  function editDevices(c){
+    const expected=currentDevices(c);
+    modal('Устройства',form=>{
+      const list=el('div',null,'stack');
+      const controls=[];
+      function add(item={kind:'watch',name:''}){
+        const kind=select(Object.entries(DEVICE_TYPES),item.kind);
+        const name=input('text',item.name,'Модель устройства');name.maxLength=300;
+        const entry={kind,name};
+        const remove=button('×',()=>{controls.splice(controls.indexOf(entry),1);entry.element.remove();},'subtle device-remove');
+        remove.setAttribute('aria-label','Удалить устройство');
+        entry.element=append(el('div',null,'device-editor-row'),field('Тип',kind),field('Модель',name),remove);
+        controls.push(entry);list.append(entry.element);
+      }
+      expected.forEach(add);
+      if(!expected.length)add();
+      append(form,list,button('+ Добавить устройство',()=>add(),'subtle'));
+      return ()=>commit(s=>{
+        if(ui.role!=='athlete'||previewAthlete(s,ui.previewAthleteId)?.id!==c.id)throw Error('Открой свою карточку спортсмена');
+        const devices=controls.map(({kind,name})=>({kind:kind.value,name:name.value.trim()}));
+        C.saveDevices(s,c.id,devices,{expected});
+      });
+    });
+  }
+  function devices(c){
+    const entries=currentDevices(c);
+    const rows=entries.map(({kind,name})=>append(el('div',null,'detail-line'),text(DEVICE_TYPES[kind]),el('strong',name)));
+    return personalCard('Устройства',()=>editDevices(c),rows.length?rows:[text('Устройства пока не указаны.')],{label:rows.length?'Изменить':'Добавить'});
   }
   function editTraining(c,{bodyOnly=false}={}) {
     modal(bodyOnly?'Рост и вес':'Тренировочные данные',form=>{
@@ -192,8 +230,7 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       !athlete&&button('Изменить рост и вес',()=>editTraining(c,{bodyOnly:true}),'subtle')];
     if(athlete){
       const value=bmi?bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1}):'—';
-      const fold=section('ИМТ · '+value,c.id+'-bmi',body);
-      return append(el('section',null,'panel bmi-panel'),fold,button('Изменить',()=>editTraining(c,{bodyOnly:true}),'subtle bmi-edit'));
+      return personalCard('ИМТ · '+value,()=>editTraining(c,{bodyOnly:true}),body,{className:'bmi-panel'});
     }
     return section('Антропометрия'+(bmi?' · ИМТ '+bmi.value.toLocaleString('ru-RU',{maximumFractionDigits:1}):''),c.id+'-bmi',body);
   }
@@ -587,5 +624,5 @@ export function createClientDetailsUI({state,ui,el,append,button,row,field,input
       append(el('div',null,'race-list-tools'),view,history),list);
     setView();refresh();return page;
   }
-  return {profile,profileEditor,training,bodyMeasurements,tests,wellbeingHistory,journal,telegramOptions,openTelegram,goals,races,reviewGoal:(c,proposal,onSave,onSaved)=>editGoal({...proposal,clientId:c.id,id:'new-'+c.id},onSave,onSaved)};
+  return {profile,personalProfile,devices,profileEditor,training,bodyMeasurements,tests,wellbeingHistory,journal,telegramOptions,openTelegram,goals,races,reviewGoal:(c,proposal,onSave,onSaved)=>editGoal({...proposal,clientId:c.id,id:'new-'+c.id},onSave,onSaved)};
 }
