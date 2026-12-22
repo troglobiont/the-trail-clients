@@ -23,11 +23,12 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
     return append(el('span',null,'athlete-load-values'),
       ...loadMetrics.map(([label,code,key])=>sep(label+' · '+code,key==='tsb'?balance(log[key]):summaryNumber(log[key]))));
   }
-  function summary(c){
+  function summary(c,{includeRecovery=true}={}){
     const load=trainingPeaksLoad(c.trainingPeaksLoad)??trainingLoad(c.sportLog?.load);
-    const snapshot=garminData(c),recovery=recoveryIndex(garminRecovery(snapshot,c.sportLog?.recovery));
     const loadPanel=append(button('',()=>navigate(dailyRoute(c,'load')),'athlete-readout athlete-load-summary'),
-      el('strong',titles.load),loadValues(load),c.trainingPeaksLoad&&text('TrainingPeaks · TSS'+(load.through?' · по '+formatDate(load.through):'')));
+      el('strong',titles.load),loadValues(load),!includeRecovery&&loadMetrics.every(([, ,key])=>load[key]==null)&&text('Пока недостаточно данных для расчёта.'),c.trainingPeaksLoad&&text('TrainingPeaks · TSS'+(load.through?' · по '+formatDate(load.through):'')));
+    if(!includeRecovery)return [loadPanel];
+    const snapshot=garminData(c),recovery=recoveryIndex(garminRecovery(snapshot,c.sportLog?.recovery));
     const recoveryPanel=append(button('',()=>navigate(dailyRoute(c,'recovery')),'athlete-readout athlete-recovery-summary'),
       el('strong',titles.recovery),el('span',recovery.value==null?'—':recovery.value+'/100','athlete-recovery-value'));
     return [loadPanel,recoveryPanel];
@@ -203,9 +204,9 @@ export function createSportLogUI({el,append,button,row,text,section,modal,commit
       ])
     ];
   }
-  function page(c,kind,observations=[]){
+  function page(c,kind,observations=[],{back='#client/'+c.id}={}){
     return append(el('div',null,'stack-lg athlete-entry-page'),
-      button('← К спортсмену',()=>navigate('#client/'+c.id),'back subtle'),
+      button(back==='#progress'?'← К прогрессу':back==='#profile/physiology'?'← К пульсу и зонам':'← К спортсмену',()=>navigate(back),'back subtle'),
       text(c.name),el('h1',titles[kind]),...(kind==='load'?loadPage(c):recoveryPage(c,observations)));
   }
   return {summary,page};

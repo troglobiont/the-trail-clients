@@ -142,7 +142,7 @@ export function previewRoute(hash,{role,athleteId,partnerAccess=false}){
       if(!partnerAccess||/^#partners\/[^/]+\//u.test(hash))return '#club';
     }
   }
-  if(!isAthlete(role)&&hash==='#profile/details')return '#clients';
+  if(!isAthlete(role)&&hash.startsWith('#profile/'))return '#clients';
   if(!isAthlete(role)&&role!=='coach'&&(hash==='#club'||hash.startsWith('#club/')))return '#clients';
   if(hash==='#tg'&&role!=='superadmin')return '#todo';
   if(hash==='#races'&&role==='superadmin')return '#admin/races';
@@ -154,10 +154,11 @@ export function previewRoute(hash,{role,athleteId,partnerAccess=false}){
   if(adminSection&&!adminSections(role).some(section=>section.key===adminSection[1]))return '#admin';
   if(hash==='#todo/reimbursements'&&!hasFinance(role))return '#todo';
   if(role==='accountant'&&hash==='#races')return '#todo';
+  if(hash==='#club/camps'&&!isAthlete(role))return role==='coach'?'#club':'#clients';
   if(role==='coach'&&(hash==='#account'||hash==='#todo/payments'))return '#todo';
   if(hash.startsWith('#calendar/')&&role==='coach')return '#calendar';
   if((hash==='#calendar'||hash.startsWith('#calendar/'))&&!['coach','athlete'].includes(role))return '#todo';
-  if((hash==='#coach'||hash==='#progress'||hash.startsWith('#progress/'))&&!isAthlete(role))return '#todo';
+  if((hash==='#coach'||hash.startsWith('#coach/')||hash==='#progress'||hash.startsWith('#progress/'))&&!isAthlete(role))return '#todo';
   if(hash==='#profile'&&!isAthlete(role))return '#clients';
   if(isAthlete(role)){
     if(hash==='#todo/schedule'||hash.startsWith('#todo/schedule/'))return '#calendar';

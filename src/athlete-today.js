@@ -115,22 +115,22 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
       canJoin&&button('Можно выполнить с группой ›',()=>navigate('#calendar/group/'+item.day),'subtle athlete-group-link'));
   }
 
-  function dayItems(contents,day,{tomorrow=false}={}){
-    const title=el('h2',tomorrow?'Завтра':'Тренировка дня');
+  function dayItems(contents,day){
+    const title=el('h2','Тренировка дня');
     const entries=contents.workouts;
     const empty=contents.unavailable?'Не удалось полностью обновить план.':contents.planAvailable?'На этот день нет назначенной тренировки.':'План на этот день пока не опубликован.';
     return append(el('section',null,'stack athlete-today-section'),title,
-      ...entries.map(item=>workoutCard(item,{canJoin:contents.canJoin(item)&&!tomorrow})),
+      ...entries.map(item=>workoutCard(item,{canJoin:contents.canJoin(item)})),
       !entries.length&&text(contents.races.length?'В этот день у тебя старт.':empty),
-      !tomorrow&&!entries.length&&contents.groupMeetings.length>0&&button('Расписание группы · '+contents.groupMeetings.length+' ›',()=>navigate('#calendar/group/'+day),'subtle athlete-group-link'),
-      !tomorrow&&contents.unavailable&&entries.length>0&&text('Часть расписания может быть устаревшей.','warning-text small'));
+      !entries.length&&contents.groupMeetings.length>0&&button('Расписание группы · '+contents.groupMeetings.length+' ›',()=>navigate('#calendar/group/'+day),'subtle athlete-group-link'),
+      contents.unavailable&&entries.length>0&&text('Часть расписания может быть устаревшей.','warning-text small'));
   }
 
-  function page(client,{today=localDate(),paused=false,feedback=[],payments=[]}={}){
+  function page(client,{today=localDate(),paused=false,feedback=[]}={}){
     const tomorrow=addDays(today,1),start=athleteWeekStart(today),tomorrowWeek=athleteWeekStart(tomorrow);
     const raceBlock=el('div',null,'stack athlete-today-race'),workouts=el('div',null,'stack'),next=el('div',null,'stack'),notes=el('div',null,'stack');
     const body=append(el('div',null,'stack-lg athlete-today'),append(el('header',null,'stack'),el('h1','Сегодня'),text(dayFormat.format(new Date(today+'T12:00:00Z')))),
-      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next,...payments);
+      !paused&&raceBlock,workouts,!paused&&wellbeingPanel(client,today),notes,...feedback,!paused&&next);
     function showRace(sessions){
       const race=nextAthleteRace(state(),client.id,today,sessions);
       raceBlock.replaceChildren(...(race?[append(button('',()=>navigate(race.route),'panel athlete-today-race-card'),
@@ -147,7 +147,11 @@ export function createAthleteTodayUI({state,el,append,text,button,formatDate,nav
       const current=athleteDayContents(weeks.get(start),today),following=athleteDayContents(weeks.get(tomorrowWeek),tomorrow);
       showRace([...weeks.values()].flatMap(week=>week?.sessions||[]));
       workouts.replaceChildren(dayItems(current,today));
-      next.replaceChildren(dayItems(following,tomorrow,{tomorrow:true}));
+      if(following.workouts.length||following.races.length){
+        const label=following.workouts.map(item=>item.title).join(' · ')||'Старт';
+        next.replaceChildren(append(button('',()=>navigate('#calendar/'+tomorrow),'athlete-shortcut'),
+          append(el('span',null,'stack'),el('strong','Завтра'),text(label)),el('span','›','athlete-shortcut-chevron')));
+      }
       if(current.notes.length)notes.replaceChildren(append(el('section',null,'stack'),el('h2','Задачи и заметки'),
         ...current.notes.map(item=>append(button('',()=>navigate('#calendar/'+item.day),'athlete-today-note'),el('strong',item.title),el('span','›','athlete-shortcut-chevron')))));
       if(result.some(entry=>entry.status==='rejected')||current.unavailable||following.unavailable)next.append(button('Обновить календарь',refresh,'subtle'));

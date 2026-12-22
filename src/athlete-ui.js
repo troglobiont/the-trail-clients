@@ -64,7 +64,7 @@ export function athletePulseReading(c,metric,{today=localDate(),snapshot}={}){
 export function createAthleteUI({ui,el,append,button,text,section,navigate,renderRestrictions,logUI,garminData,zoneTask,modal,input,select,field,commit}){
   let trail=[],origin=null;
   const clientRoute=c=>'#client/'+c.id;
-  const summaryRoute=c=>ui.role==='athlete'?'#progress':clientRoute(c);
+  const summaryRoute=c=>ui.role==='athlete'?'#profile/physiology':clientRoute(c);
   const route=(c,id)=>'#client/'+c.id+'/training/'+id;
   const metricRoute=(c,metric)=>clientRoute(c)+'/metric/'+metric;
   function openEntry(c,id,source=null){
@@ -88,37 +88,55 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     if(origin==='summary'||Object.values(c.athlete.current).includes(entry.id)&&entry.metric!=='maxHr'){
       navigate(summaryRoute(c));return;
     }
+    if(ui.role==='athlete'){navigate(entry.kind==='device'?'#profile/details':'#profile/physiology');return;}
     ui.open.add(c.id+'-zones');ui.open.add(groupFor(entry)==='tests'?c.id+'-test-results':c.id+'-athlete-'+groupFor(entry));
     ui.athleteReturnEntry=entry.id;navigate('#client/'+c.id+'/training');
   }
   function storedZones(c){
     return athleteZones(c)||(!c.athlete||c.athlete.runProfile?c.zones:null);
   }
-  function summary(c,goals,trainingPlan){
-    const out=el('div',null,'stack');
-    if(trainingPlan)out.append(trainingPlan);
-    const run=athleteRunProfile(c);
-    const metrics=el('div',null,'athlete-metrics');
+  function pulseReadings(c){
     const context={today:localDate(),snapshot:garminData(c)};
-    const preview=el('span',null,'athlete-pulse-preview');
-    for(const [metric,label] of summaryMetrics){
+    return summaryMetrics.map(([metric,label])=>{
       const {value,sleepMinimum}=athletePulseReading(c,metric,context);
       const reading=value!=null?number(value):sleepMinimum!=null?'≈ '+number(sleepMinimum):'—';
+      return {metric,label,value,sleepMinimum,reading};
+    });
+  }
+  const pulseSummary=c=>pulseReadings(c).map(({label,reading})=>label+' '+reading).join(' · ');
+  function pulseSections(c){
+    const run=athleteRunProfile(c);
+    const metrics=el('div',null,'athlete-metrics');
+    const preview=el('span',null,'athlete-pulse-preview');
+    for(const {metric,label,value,sleepMinimum,reading} of pulseReadings(c)){
       const labelAndValue=label+' · '+(value!=null?metricValue(metric,value):sleepMinimum!=null?'ночной минимум '+metricValue(metric,sleepMinimum):'нет данных');
       const item=append(button('',()=>navigate(metricRoute(c,metric)),'athlete-metric'),text(label),el('strong',reading));
       item.setAttribute('aria-label',labelAndValue);
       metrics.append(item);
       preview.append(append(el('span'),el('span',label),el('strong',reading)));
     }
-    out.append(append(el('section',null,'athlete-pulse-summary'),
-      append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics));
+    const pulsePanel=append(el('section',null,'athlete-pulse-summary'),
+      append(button('',()=>navigate(metricRoute(c,'pulse')),'athlete-readout'),el('strong','Пульс')),metrics);
     const zones=storedZones(c);
     const showZones=()=>!run&&zones&&c.athlete?openEntry(c,zones.id,'summary'):navigate(clientRoute(c)+'/metric/zones');
     const zonePanel=append(button('',showZones,'athlete-zones-summary athlete-readout'),el('strong','Пульсовые зоны'));
     if(zones?.rows?.length)zonePanel.append(append(el('span',null,'athlete-zone-scale'),
       ...zones.rows.map(([name,min,max])=>append(el('span',null,'athlete-zone'),el('strong',name),el('span',zoneRange(name,min,max))))));
     else zonePanel.append(text(run?.profile.trainingPeaks==='default_only'?'Индивидуальные зоны не настроены':'Границы зон пока не внесены.'));
-    out.append(zonePanel,...logUI.summary(c));
+    return {panels:[pulsePanel,zonePanel],preview};
+  }
+  function physiology(c){return append(el('div',null,'stack'),...pulseSections(c).panels);}
+  function devices(c){
+    const entries=Object.values(c.athlete?.entries||{}).filter(entry=>entry.kind==='device').sort((a,b)=>b.day.localeCompare(a.day));
+    const rows=[['watch','Часы'],['sensor','Датчик']].map(([key,label])=>{
+      const value=entries.find(entry=>entry.equipment?.[key])?.equipment[key];
+      return value&&append(el('div',null,'detail-line'),text(label),el('strong',value));
+    }).filter(Boolean);
+    return append(el('section',null,'panel stack'),el('strong','Устройства'),...(rows.length?rows:[text('Устройства пока не указаны.')]));
+  }
+  function summary(c,goals,trainingPlan){
+    const {panels,preview}=pulseSections(c);
+    const out=append(el('div',null,'stack'),trainingPlan,...panels,...logUI.summary(c));
     if(renderRestrictions)out.append(renderRestrictions(c));
     if(goals)out.append(goals);
     const progress=ui.role==='athlete';
@@ -157,7 +175,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const observations=kind==='recovery'?Object.values(c.athlete?.entries||{})
       .filter(entry=>entry.kind==='observation').sort((a,b)=>b.day.localeCompare(a.day))
       .map(entry=>entryRow(c,entry,'recovery')):[];
-    return logUI.page(c,kind,observations);
+    return logUI.page(c,kind,observations,{back:ui.role==='athlete'?(kind==='load'?'#progress':'#profile/physiology'):clientRoute(c)});
   }
   function editLt1(c){
     const previous=athleteMetric(c,'lt1');
@@ -202,7 +220,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
       ...captions.map(note=>text(note)),
       entry&&button('Открыть запись показателя',()=>openEntry(c,entry.id,metric),'subtle'),
       metric==='lt1'&&ui.role==='superadmin'&&c.athlete&&button('Внести LT1',()=>editLt1(c),'subtle'),
-      (metric==='restHr'||recovery)&&button('К журналу восстановления',()=>navigate(clientRoute(c)+'/recovery'),'subtle'),
+      ui.role!=='athlete'&&(metric==='restHr'||recovery)&&button('К журналу восстановления',()=>navigate(clientRoute(c)+'/recovery'),'subtle'),
       metric==='lthr'&&button('Пульсовые зоны',()=>navigate(metricRoute(c,'zones')),'subtle'),
       next&&button('К задаче · '+next.title,()=>navigate(clientRoute(c)+'/task/'+next.id),'subtle'));
     return body;
@@ -211,7 +229,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const run=athleteRunProfile(c);
     const title=metric==='zones'?'Пульсовые зоны':'Пульсовые показатели';
     const page=append(el('div',null,'stack-lg athlete-entry-page'),
-      button('← К спортсмену',()=>navigate(summaryRoute(c)),'back subtle'),text(c.name),el('h1',title));
+      button(ui.role==='athlete'?'← К пульсу и зонам':'← К спортсмену',()=>navigate(summaryRoute(c)),'back subtle'),text(c.name),el('h1',title));
     if(metric==='zones'){
       const zones=storedZones(c);
       let next;
@@ -250,7 +268,7 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     const page=append(el('div',null,'stack-lg athlete-entry-page'),
       button('← '+(trail.length>1?'Назад':Object.hasOwn(pulseHeadings,origin)?'К пульсовым показателям':
         item.kind==='observation'?'Восстановление':
-        origin==='summary'||Object.values(c.athlete.current).includes(item.id)&&item.metric!=='maxHr'?'К спортсмену':groupName(item)),()=>back(c,item),'back subtle'),
+        origin==='summary'||Object.values(c.athlete.current).includes(item.id)&&item.metric!=='maxHr'?(ui.role==='athlete'?'К пульсу и зонам':'К спортсмену'):groupName(item)),()=>back(c,item),'back subtle'),
       text(c.name),el('h1',titleFor(item)),text(fullDate(item.day)));
     if(item.kind==='decision'){
       page.append(el('strong',metricValue(item.metric,item.value),'athlete-detail-value'));
@@ -280,5 +298,5 @@ export function createAthleteUI({ui,el,append,button,text,section,navigate,rende
     page.append(section('Подробности',c.id+'-athlete-evidence-'+item.id,[full]));
     return page;
   }
-  return {summary,details,testEntries,openEntry,entry,logPage,metricPage};
+  return {summary,physiology,pulseSummary,devices,details,testEntries,openEntry,entry,logPage,metricPage};
 }
