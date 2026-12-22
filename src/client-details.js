@@ -25,6 +25,11 @@ export function profileTelegramUsername(client) {
   return [client.telegram?.username,client.profile?.telegram,client.telegramHint].map(normalizeTelegramUsername).find(Boolean);
 }
 
+export function profileContactValues(client) {
+  const username=profileTelegramUsername(client);
+  return {...client.profile,telegram:username?'@'+username:client.profile?.telegram||''};
+}
+
 export function instagramProfileLink(value) {
   const username = String(value || '').trim()
     .replace(/^(?:https?:\/\/)?(?:www\.)?instagram\.com\/([^/?#]+)\/?(?:[?#].*)?$/i,'$1').replace(/^@/,'');
