@@ -62,7 +62,7 @@ function pathPrefix(value) {
   return value.replace(/\/$/,'');
 }
 
-export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,now=()=>new Date(),fetcher=fetch}) {
+export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
   const knownOrigin=new URL(origin);
   const secure=knownOrigin.protocol==='https:';
   if (!secure&&!['localhost','127.0.0.1','[::1]'].includes(knownOrigin.hostname)) throw Error('HTTPS is required outside loopback');
@@ -85,7 +85,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
 
   async function api(base,path,{key,bearer=key,method='POST',data}={}) {
     const r=await fetcher(base+path,{method,redirect:'error',signal:AbortSignal.timeout(10000),
-      headers:{apikey:key,Authorization:'Bearer '+bearer,...(data!==undefined&&{'Content-Type':'application/json'})},
+      headers:{apikey:key,...(!bearer.startsWith('sb_')&&{Authorization:'Bearer '+bearer}),...(data!==undefined&&{'Content-Type':'application/json'})},
       ...(data!==undefined&&{body:JSON.stringify(data)})});
     return {status:r.status,ok:r.ok,result:r.status===204?null:await r.json().catch(()=>null)};
   }
@@ -94,6 +94,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     if (r.ok) return r.result;
     if (r.result?.code==='42501') fail(403,'access_revoked');
     if (r.result?.code==='P0002') fail(404,'not_found');
+    console.warn('Athlete portal RPC failed',name,r.status,r.result?.code||'unknown');
     fail(503,'unavailable');
   }
   async function identity(token) {
@@ -217,6 +218,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
       }
       fail(404,'not_found');
     } catch(error) {
+      if (!(error instanceof HttpError)) console.warn('Athlete portal transport failed',error?.name||'Error');
       return response(error instanceof HttpError?error.status:503,{error:error instanceof HttpError?error.message:'unavailable'});
     }
   };

@@ -47,6 +47,13 @@ const guides={'kickstand-rdl':kickstand,step,'seated-calf-raise':calf,'farmer-ca
 export default {
   scheduled(_event,env,ctx){ctx.waitUntil(updateCalendar(env));},
   async fetch(request, env) {
+    const requestURL=new URL(request.url);
+    if (requestURL.protocol!=='https:') {
+      const secureURL=new URL(env.PORTAL_ORIGIN);
+      secureURL.pathname=requestURL.pathname;
+      secureURL.search=requestURL.search;
+      return Response.redirect(secureURL.toString(),308);
+    }
     if (env.PORTAL_MODE==='beta' && !await allowedBeta(request,env.PORTAL_BETA_GATE_SHA256))
       return new Response('Закрытая бета THE.TRAIL',{status:401,headers:{
         'Cache-Control':'private, no-store','WWW-Authenticate':'Basic realm="THE.TRAIL beta", charset="UTF-8"'}});
