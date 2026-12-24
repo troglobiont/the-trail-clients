@@ -34,6 +34,7 @@ const today=localDate(),week=athleteWeekStart(today),period=today.slice(0,7);
 const startOfPeriod=period+'-01';
 const email1='athlete-one@example.com',email2='athlete-two@example.com',ownerEmail='staff-owner@example.com';
 const staffPassword=randomBytes(24).toString('hex');
+const closedBeta=process.env.TRAIL_STAGE_LEADS==='true';
 const controlKey=randomBytes(24).toString('hex');
 const publicOrigin=process.env.TRAIL_STAGE_HTTPS_URL;
 const previewPassword=publicOrigin?randomBytes(30).toString('base64url'):undefined;
@@ -260,7 +261,12 @@ try {
   const staff=await auth('/token?grant_type=password',{email:ownerEmail,password:staffPassword});
   await until(async()=>Boolean((await fetch(restURL+'/')).ok),'PostgREST');
   await rest('trail_athlete_portal_access',staff.access_token,{p_client_id:activeClient.id,p_email:email1});
-  await rest('trail_athlete_portal_access',staff.access_token,{p_client_id:other.id,p_email:email2});
+  if(closedBeta){
+    await db.unsafe(await readFile(new URL('../../server/athlete-portal-leads.sql',import.meta.url),'utf8'));
+    await db`insert into trail_private.beta_superadmin values(${owner.id},${athlete1.id},${email1})`;
+    await db`insert into trail_private.beta_admissions(owner,email,client_id) values
+      (${owner.id},${email2},${other.id}),(${owner.id},'new-lead@example.com',null),(${owner.id},'other-mail@example.com',null)`;
+  }else await rest('trail_athlete_portal_access',staff.access_token,{p_client_id:other.id,p_email:email2});
   const pack=(athleteId,sessions)=>({format:'the-trail-athlete-training-week',schemaVersion:1,
     athleteId,weekStart:week,checkedAt:new Date().toISOString(),sessions});
   const loaded=await rest('trail_training_week_import',staff.access_token,{p_weeks:[
@@ -270,7 +276,8 @@ try {
   ]});
   if(JSON.stringify(loaded)!=='["published","published"]')throw Error('Existing import did not publish both test weeks');
 
-  const {server,origin}=await servePortal({port:base,authURL,restURL,authKey:anonToken,gatewayToken:adminToken,publicOrigin,previewPassword,previewInbox});
+  const sendCode=async({email,body})=>records.set(email,'TRAIL OTP '+body.slice(-6));
+  const {server,origin}=await servePortal({port:base,authURL,restURL,authKey:anonToken,gatewayToken:adminToken,publicOrigin,previewPassword,previewInbox,closedBeta,sendCode});
   servers.push(server);
   const sessionPath=join(directory,'session.json');
   await writeFile(sessionPath,JSON.stringify({origin,mailbox:'http://'+listen+':'+mailPort,controlKey,restURL,ownerToken:staff.access_token,

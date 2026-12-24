@@ -23,7 +23,7 @@ const mail=async email=>{
   throw Error('OTP did not arrive in the test mailbox');
 };
 async function login(page,account){
-  await page.getByRole('heading',{name:'Вход для спортсмена'}).waitFor();
+  await page.getByRole('heading',{name:'Войти или зарегистрироваться'}).waitFor();
   await page.getByLabel('Электронная почта').fill(account.email);
   const delivery=page.waitForResponse(response=>response.url().endsWith('/api/auth/code'),{timeout:8000});
   await page.getByRole('button',{name:'Получить код'}).click();
@@ -48,7 +48,7 @@ try {
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(stage.origin);
-  await page.getByRole('heading',{name:'Вход для спортсмена'}).waitFor();
+  await page.getByRole('heading',{name:'Войти или зарегистрироваться'}).waitFor();
   await screen(page,'01-sign-in');
   await login(page,stage.first);
   await screen(page,'02-today');
@@ -80,14 +80,14 @@ try {
   await page.getByRole('heading',{name:'Тренировка недоступна'}).waitFor();
   await page.getByRole('link',{name:'Профиль',exact:true}).click();
   await page.getByRole('button',{name:'Выйти из аккаунта'}).click();
-  await page.getByRole('heading',{name:'Вход для спортсмена'}).waitFor();
+  await page.getByRole('heading',{name:'Войти или зарегистрироваться'}).waitFor();
   await login(page,stage.second);
   assert.equal(await page.getByText(stage.first.title,{exact:true}).count(),0);
   await page.getByRole('link',{name:'Календарь',exact:true}).click();
   await page.getByRole('link',{name:new RegExp(stage.second.title)}).waitFor();
   await page.getByRole('link',{name:'Профиль',exact:true}).click();
   await page.getByRole('button',{name:'Выйти из аккаунта'}).click();
-  await page.getByRole('heading',{name:'Вход для спортсмена'}).waitFor();
+  await page.getByRole('heading',{name:'Войти или зарегистрироваться'}).waitFor();
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({width:390,realSupabaseJWT:true,privateGuides:5,accountSwitch:true,privateBrowserCache:false,snapshots}));
   await context.close();

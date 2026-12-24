@@ -88,8 +88,8 @@ function login(){
       authEmail=input.value;loginStep='code';render();
     }
   });
-  return append(el('section',null,'login card stack gap'),heading(isCode?'Код из письма':'Вход для спортсмена'),
-    text(accessMessage || (isCode?'Если доступ открыт, код придёт на '+authEmail+'.':'Введи почту, согласованную с тренером.'),'muted break'),
+  return append(el('section',null,'login card stack gap'),heading(isCode?'Код из письма':'Войти или зарегистрироваться'),
+    text(accessMessage || (isCode?'Если доступ открыт, код придёт на '+authEmail+'.':'Введи почту, чтобы получить одноразовый код.'),'muted break'),
     form,isCode&&button('Изменить почту или запросить код снова',()=>{loginStep='email';render();},'subtle'));
 }
 function itemLink(item){
@@ -237,15 +237,94 @@ function testsPage(testId=null){
   document.addEventListener('visibilitychange',visibility);window.addEventListener('offline',clear);queueMicrotask(refresh);
   return page;
 }
+function signOut(){
+  return button('Выйти из аккаунта',async()=>{
+    try {if (refreshPromise) await refreshPromise.catch(()=>{});await http('/api/auth/logout',{});} catch {status('Сервер не подтвердил выход. Повтори после подключения.');return;}
+    forget();history.replaceState(null,'','#today');render();
+  });
+}
+function requestForm(kind,label){
+  const form=el('form',null,'question-form');
+  const message=el('textarea');message.maxLength=500;message.required=kind!=='access';
+  if(kind!=='access')form.append(field(kind==='link'?'Имя и фамилия для сверки':'Как ты хочешь тренироваться?',message));
+  return submit(form,label,async()=>{
+    await api('/api/access/request',{kind,message:message.value.trim()});
+    await load();
+  });
+}
+function welcomePage(){
+  const pendingAccess=view.mode==='pending';
+  const page=stack(heading(pendingAccess?'Доступ к кабинету':'Знакомство с THE.TRAIL'),text(view.email,'muted break'));
+  if(!pendingAccess){
+    const sample=el('details');
+    append(sample,el('summary','Пример недели'),text('Вторник · Лёгкий бег, 30 минут'),text('Четверг · Беговые упражнения, 20 минут'),
+      text('Суббота · Прогулка или спокойный бег, 40 минут'));
+    const workout=el('details');
+    append(workout,el('summary','Лёгкий бег · 30 минут'),text('5 минут ходьбы, 20 минут спокойного бега, 5 минут ходьбы.'));
+    page.append(card(el('h2','Пример плана'),sample,workout));
+  }
+  if(view.request){
+    const states={access:'Запрос на доступ отправлен.',link:'Запрос на смену почты отправлен. Тренер свяжется с тобой по прежнему контакту.',contact:'Тренер получил запрос на обсуждение занятий.'};
+    page.append(card(el('strong',states[view.request]),text('После подтверждения войди заново по коду из письма.','muted')));
+  }else if(pendingAccess){
+    page.append(card(text('Твоя карточка найдена. Запроси доступ у тренера.'),requestForm('access','Запросить доступ')));
+  }else{
+    const contact=el('details'),linkAccount=el('details');
+    append(contact,el('summary','Обсудить занятия с тренером'),requestForm('contact','Отправить запрос'));
+    append(linkAccount,el('summary','Уже тренируюсь в THE.TRAIL'),text('Если раньше ты использовал другую почту, тренер проверит личность по прежнему контакту.'),
+      requestForm('link','Запросить привязку'));
+    page.append(card(contact,linkAccount));
+  }
+  return append(page,signOut());
+}
+function decisionForm(lead,cards,refresh){
+  const form=el('form',null,'question-form');
+  const name=el('input'),target=el('select'),confirm=el('input');
+  const change=lead.request==='link',convert=lead.request==='contact';
+  if(convert){
+    name.required=true;name.maxLength=180;
+    form.append(field('Имя и фамилия',name));
+  }else if(change){
+    target.required=true;target.append(new Option('Выбрать карточку',''));
+    for(const person of cards)target.append(new Option(person.name+' · '+person.email,person.id));
+    form.append(field('Существующая карточка',target),text('Старая почта потеряет доступ. История останется в карточке.','muted small'));
+  }
+  confirm.type='checkbox';confirm.required=true;
+  form.append(append(el('label',null,'row'),confirm,el('span',change?'Личность проверена по прежнему контакту':convert?'Условия согласованы, карточки ещё нет':'Почта и карточка сверены')));
+  return submit(form,change?'Сменить основную почту':convert?'Перевести в клиенты':'Открыть доступ',async()=>{
+    await api('/api/admin/leads',{id:lead.id,clientId:change?target.value:lead.clientId,name:convert?name.value.trim():null,confirmed:confirm.checked});
+    status('Готово. Для входа нужен новый код.');await refresh();
+  });
+}
+function leadsPage(){
+  const list=stack(text('Загружаю…','muted'));
+  const labels={contact:'Обсудить занятия',access:'Запрос доступа',link:'Другая почта'};
+  async function refresh(){
+    try{
+      const {leads,cards}=await api('/api/admin/leads');
+      if(!list.isConnected)return;
+      const group=(title,items)=>stack(el('h2',title+' · '+items.length),...items.map(lead=>{
+        const person=cards.find(c=>c.id===lead.clientId);
+        return card(el('strong',person?.name||lead.email),person&&text(lead.email,'break'),
+          text(labels[lead.request]||'Знакомится с сервисом','muted'),
+          text('Последний вход '+dateLabel.format(new Date(lead.lastSeen)),'small muted'),
+          lead.message&&text(lead.message,'description'),lead.request&&decisionForm(lead,cards,refresh));
+      }));
+      list.replaceChildren(group('Новые лиды',leads.filter(x=>!x.clientId&&x.request!=='link')),
+        group('Запросы действующих спортсменов',leads.filter(x=>x.clientId||x.request==='link')),
+        button('Обновить',refresh,'subtle'));
+    }catch(error){if(list.isConnected)list.replaceChildren(text(error.message,'error'));}
+  }
+  queueMicrotask(refresh);
+  return stack(link('‹ К профилю','#profile'),heading('Лиды'),list);
+}
 function profilePage(){
   return stack(heading('Мой профиль'),card(el('strong',view.profile.name),text(view.profile.email,'muted break'),
     el('span',view.profile.paused?'На паузе':'Кабинет спортсмена','tag')),
+    view.admin&&clubShortcut('Лиды','Суперадмин · заявки и доступы','#admin/leads'),
     !view.profile.paused&&clubShortcut('Тесты','Подтверждённые результаты','#tests'),
     card(text('Договор и условия ведения можно запросить у тренера.'),link('Спросить тренера','#coach')),
-    button('Выйти из аккаунта',async()=>{
-      try {if (refreshPromise) await refreshPromise.catch(()=>{});await http('/api/auth/logout',{});} catch {status('Сервер не подтвердил выход. Повтори после подключения.');return;}
-      forget();history.replaceState(null,'','#today');render();
-    }));
+    signOut());
 }
 function route(){
   const [section,param]=location.hash.slice(1).split('/');
@@ -261,9 +340,11 @@ function routeWeek(){
 }
 function render(){
   if(!view){contextReset();root.replaceChildren(login());return;}
+  if(view.mode){contextReset();root.replaceChildren(welcomePage());return;}
   const {section,param}=route();
   let page;
-  if (section==='training') {
+  if (section==='admin'&&param==='leads'&&view.admin)page=leadsPage();
+  else if (section==='training') {
     let key;
     try{key=decodeURIComponent(param||'');}catch{}
     page=trainingPage(view.calendar.sessions.find(item=>item.id===key));
@@ -284,7 +365,11 @@ async function load(week,{quiet=false}={}){
   pending=(async()=>{
     try {
       const next=await api('/api/me'+(week?'?week='+encodeURIComponent(week):''));
-      if(revision===current){view=next;if(!quiet || !root.querySelector('dialog[open], form:focus-within'))render();}
+      if(revision===current){
+        const keep=quiet&&view?.admin===next.admin&&view?.mode===next.mode&&view?.request===next.request&&
+          (location.hash==='#admin/leads'||next.mode||root.querySelector('dialog[open], form:focus-within'));
+        view=next;if(!keep)render();
+      }
     } catch(error) {
       if (revision!==current) return;
       if ([401,403].includes(error.status)) render();

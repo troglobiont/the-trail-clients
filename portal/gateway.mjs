@@ -62,7 +62,7 @@ function pathPrefix(value) {
   return value.replace(/\/$/,'');
 }
 
-export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,betaTester,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
+export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,betaTester,closedBeta=false,sendCode,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
   const knownOrigin=new URL(origin);
   const secure=knownOrigin.protocol==='https:';
   if (!secure&&!['localhost','127.0.0.1','[::1]'].includes(knownOrigin.hostname)) throw Error('HTTPS is required outside loopback');
@@ -77,7 +77,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     const headers=new Headers();
     const cookieOptions='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'');
     headers.append('Set-Cookie',cookieName(accessCookie)+'='+(expire?'':value.access_token)+cookieOptions+'; Max-Age='+(expire?0:7200));
-    headers.append('Set-Cookie',cookieName(refreshCookie)+'='+(expire?'':value.refresh_token)+cookieOptions+'; Max-Age='+(expire?0:1209600));
+    headers.append('Set-Cookie',cookieName(refreshCookie)+'='+(expire?'':value.refresh_token)+cookieOptions+'; Max-Age='+(expire?0:closedBeta?2592000:1209600));
     return headers;
   };
   function sessionResponse(value,expire=false,status=200){
@@ -99,7 +99,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     console.warn('Athlete portal RPC failed',name,r.status,r.result?.code||'unknown');
     fail(503,'unavailable');
   }
-  const invited=email=>(!betaTester || email===testerEmail) && rpc('invited',{p_email:email});
+  const invited=email=>(!betaTester || email===testerEmail) && rpc(closedBeta?'beta_allowed':'invited',{p_email:email});
   async function identity(token) {
     if (!token || token.length>6000) fail(401,'sign_in');
     const r=await api(auth,'/user',{key:authKey,bearer:token,method:'GET'});
@@ -113,6 +113,16 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
   }
   const principal = ({p_user,p_session}) => ({p_user,p_session});
   const source=(person,week)=>rpc('source',{...principal(person),p_week:week});
+  async function account(person,login=false){
+    if(!closedBeta)return {mode:'athlete'};
+    const result=await rpc('beta_state',{...principal(person),p_login:login});
+    if(!['athlete','pending','lead'].includes(result?.mode))fail(403,'access_revoked');
+    return result;
+  }
+  async function checkSession(token,today,login){
+    const person=await identity(token);
+    if((await account(person,login)).mode==='athlete')await source(person,athleteWeekStart(today));
+  }
 
   return async request=>{
     try {
@@ -123,7 +133,16 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
       const today=localDate(now());
       if (request.method==='POST' && path==='/api/auth/code') {
         const email=normalizedEmail((await body(request)).email);
-        if (await invited(email)) {
+        const permission=await invited(email);
+        if(permission==='new'){
+          // Supabase public signup stays disabled. Only the approved address can receive this code.
+          if(await rpc('beta_reserve',{p_email:email})){
+            const generated=await api(auth,'/admin/generate_link',{key:gatewayToken,data:{email,type:'magiclink'}});
+            const code=generated.result?.email_otp;
+            if(!generated.ok||!/^\d{6}$/.test(code||''))fail(503,'unavailable');
+            await sendCode({email,id:crypto.randomUUID(),subject:'THE.TRAIL — код входа',body:'Код входа в THE.TRAIL: '+code});
+          }
+        }else if (permission) {
           const result=await api(auth,'/otp',{key:authKey,data:{email,create_user:false}});
           if (!result.ok && result.status!==429) fail(503,'unavailable');
         }
@@ -134,7 +153,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
         if (!/^\d{6}$/.test(input.code||'') || !await invited(email)) fail(400,'bad_code');
         const verified=await api(auth,'/verify',{key:authKey,data:{email,token:input.code,type:'email'}});
         if (!verified.ok) { if (verified.status>=500) fail(503,'unavailable'); fail(400,'bad_code'); }
-        await source(await identity(verified.result.access_token),athleteWeekStart(today));
+        await checkSession(verified.result.access_token,today,true);
         return sessionResponse(verified.result);
       }
       if (request.method==='POST' && path==='/api/auth/refresh') {
@@ -142,7 +161,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
         if (!refresh) return sessionResponse(null,true,401);
         const result=await api(auth,'/token?grant_type=refresh_token',{key:authKey,data:{refresh_token:refresh}});
         if (!result.ok) { if (result.status>=500) fail(503,'unavailable'); return sessionResponse(null,true,401); }
-        await source(await identity(result.result.access_token),athleteWeekStart(today));
+        await checkSession(result.result.access_token,today,false);
         return sessionResponse(result.result);
       }
       if (request.method==='POST' && path==='/api/auth/logout') {
@@ -165,7 +184,31 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
         const week=url.searchParams.get('week')??athleteWeekStart(today);
         if (!validDate(week)||week!==athleteWeekStart(week)||[...url.searchParams].some(([key])=>key!=='week')
           || url.searchParams.getAll('week').length>1) fail(400,'invalid_week');
-        return response(200,portalView(await source(person,week),{identity:person,week,today}));
+        const access=await account(person);
+        if(access.mode!=='athlete')return response(200,access);
+        const view=portalView(await source(person,week),{identity:person,week,today});
+        return response(200,access.admin?{...view,admin:true}:view);
+      }
+      if(closedBeta&&request.method==='POST'&&path==='/api/access/request'){
+        const person=await identity(requestToken(request,accessCookie));
+        const {kind,message}=await body(request);
+        if(!['access','contact','link'].includes(kind)||typeof message!=='string'||message.length>500||
+          (kind!=='access'&&!message.trim()))fail(400,'invalid_request');
+        const ok=await rpc('beta_request',{...principal(person),p_kind:kind,p_message:message});
+        if(!ok)fail(409,'try_again');
+        return response(200,{ok:true});
+      }
+      if(closedBeta&&path==='/api/admin/leads'){
+        const person=await identity(requestToken(request,accessCookie));
+        if(request.method==='GET')return response(200,await rpc('beta_leads',principal(person)));
+        if(request.method==='POST'){
+          const {id,clientId=null,name=null,confirmed}=await body(request);
+          if(!uuid.test(id||'')||confirmed!==true||clientId!==null&&!/^[a-zA-Z0-9_-]{1,180}$/.test(clientId)||
+            name!==null&&(typeof name!=='string'||name.length>180))fail(400,'invalid_request');
+          const ok=await rpc('beta_decide',{...principal(person),p_target:id,p_client:clientId,p_name:name,p_confirmed:confirmed});
+          if(!ok)fail(409,'try_again');
+          return response(200,{ok:true});
+        }
       }
       if (request.method==='GET' && path==='/api/tests') {
         const person=await identity(requestToken(request,accessCookie));

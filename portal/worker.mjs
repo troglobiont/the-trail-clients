@@ -68,7 +68,8 @@ export default {
       return Response.redirect(secureURL.toString(),308);
     }
     const beta=env.PORTAL_MODE==='beta';
-    const emailOnly=beta && env.PORTAL_BETA_LOGIN==='single-tester';
+    const closedBeta=beta && env.PORTAL_BETA_LOGIN==='closed-enrollment';
+    const emailOnly=closedBeta||beta && env.PORTAL_BETA_LOGIN==='single-tester';
     if (emailOnly && (!env.PORTAL_CALENDAR_TESTER || !env.PORTAL_CALENDAR_RECIPIENT))
       return new Response('Вход временно недоступен.',{status:503,headers:{'Cache-Control':'no-store'}});
     if (beta && !emailOnly && !await allowedBeta(request,env.PORTAL_BETA_GATE_SHA256))
@@ -77,7 +78,8 @@ export default {
     if (!['beta','stable'].includes(env.PORTAL_MODE) || env.PORTAL_ENABLED!=='true') return new Response('Кабинет готовится к запуску.',{status:503,headers:{'Cache-Control':'no-store'}});
     const origin=env.PORTAL_ORIGIN;
     const app=createPortalApp({origin,authURL:env.PORTAL_AUTH_URL,restURL:env.PORTAL_REST_URL,
-      betaTester:emailOnly ? {id:env.PORTAL_CALENDAR_TESTER,email:env.PORTAL_CALENDAR_RECIPIENT} : undefined,
+      closedBeta,betaTester:emailOnly&&!closedBeta ? {id:env.PORTAL_CALENDAR_TESTER,email:env.PORTAL_CALENDAR_RECIPIENT} : undefined,
+      sendCode:closedBeta?resendTransport({token:env.PORTAL_MAIL_TOKEN,from:env.PORTAL_MAIL_FROM}):undefined,
       clubTester:beta && env.PORTAL_CALENDAR_ENABLED==='true' ? env.PORTAL_CALENDAR_TESTER : undefined,
       authKey:env.PORTAL_AUTH_KEY,gatewayToken:env.PORTAL_GATEWAY_TOKEN,assets:key=>guides[key]},
     async path=>{

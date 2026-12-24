@@ -20,7 +20,7 @@
       "preview_urls": false,
       "routes": [{ "pattern": "beta.thetrail.space", "custom_domain": true }],
       "triggers": { "crons": ["*/5 * * * *"] },
-      "vars": { "PORTAL_ORIGIN": "https://beta.thetrail.space", "PORTAL_MODE": "beta", "PORTAL_BETA_LOGIN": "single-tester" }
+      "vars": { "PORTAL_ORIGIN": "https://beta.thetrail.space", "PORTAL_MODE": "beta", "PORTAL_BETA_LOGIN": "closed-enrollment" }
     },
     "stable": {
       "name": "the-trail-athlete",
