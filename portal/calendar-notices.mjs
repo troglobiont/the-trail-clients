@@ -27,7 +27,7 @@ export function validateCalendar(value){
   })};
 }
 
-export async function calendarNotices({before,after,state,grants,snapshotKey,origin,now=new Date()}){
+export async function calendarNotices({before,after,state,grants,snapshotKey,origin,clubOnly=false,now=new Date()}){
   if(!before)return [];
   const previous=new Map(before.events.map(event=>[event.id,event]));
   const changed=after.events.flatMap(next=>{
@@ -39,7 +39,9 @@ export async function calendarNotices({before,after,state,grants,snapshotKey,ori
   const changes=[];
   for(const grant of grants){
     if(state.clients[grant.clientId]?.status!=='Активный')continue;
-    const visible=new Set(athleteScheduleEntries(state,grant.clientId,changed.map(({old})=>old)).map(({event})=>event.id));
+    const events=changed.map(({old})=>old);
+    const visible=new Set(clubOnly ? events.filter(event=>event.kind==='group').map(event=>event.id)
+      : athleteScheduleEntries(state,grant.clientId,events).map(({event})=>event.id));
     for(const {old,next} of changed){
       if(!visible.has(old.id))continue;
       const subject=next.cancelled?'Тренировка THE.TRAIL отменена':'Изменилось расписание THE.TRAIL';

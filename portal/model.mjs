@@ -50,7 +50,7 @@ function paymentSummary(state, id, today) {
   return {tariffs, receipts, advance:currencyTotals(clientAdvanceSummary(state,id,today).totals)};
 }
 
-function visibleMeetings(state, source, week, today) {
+function visibleMeetings(state, source, week, today, clubOnly) {
   const calendar = source.calendar;
   const available = Boolean(calendar && calendar.from <= week && calendar.through >= addDays(week,6)
     && Number.isFinite(Date.parse(calendar.checkedAt)));
@@ -62,7 +62,9 @@ function visibleMeetings(state, source, week, today) {
     const date = localDate(start);
     return date>=week && date<=until && date<=calendar.through;
   });
-  return {available, sessions:athleteScheduleEntries(state,source.clientId,events).map(({event,day})=>{
+  const entries=clubOnly ? events.filter(event=>event.kind==='group').map(event=>({event,day:localDate(new Date(event.start))}))
+    : athleteScheduleEntries(state,source.clientId,events);
+  return {available, sessions:entries.map(({event,day})=>{
     const group = event.kind === 'group';
     return {id:'meeting.'+event.id, calendarEventId:event.id, kind:group?'group':'meeting', day,
       title:group?'Групповая тренировка':'Персональная тренировка',
@@ -90,7 +92,7 @@ export function portalView(source,{identity,week,today=localDate()}){
   const state = clientsState(source);
   const client = state.clients[source.clientId];
   const coaches = coachQuestionRecipients(state,client,today);
-  const available = visibleMeetings(state,source,week,today);
+  const available = visibleMeetings(state,source,week,today,identity.clubOnly);
   const assigned = plans(source,client);
   const combined = combineAthleteWeek(assigned,available.sessions).map(item => {
     const sameEvent = !workoutKey.test(item.id) && item.calendarEventId
@@ -100,7 +102,9 @@ export function portalView(source,{identity,week,today=localDate()}){
     // Only the unique plan matched by the shared calendar merge can accept a result.
     const report = workoutKey.test(item.id) ? item : attached;
     const linked = report && workoutKey.test(report.id);
+    const plan=item.trainingPeaks;
     return {id:item.id,day:item.day,title:item.title,description:item.description,kind:item.kind,
+      duration:plan?.duration, distance:plan?.planned.find(row=>row.name==='Distance')?.value, builder:plan?.builder,
       start:item.start,end:item.end,location:item.location,coach:item.coach,booking:item.booking,cancelled:item.cancelled,
       guides:item.exerciseGuides || [], guideId:linked?report.id:undefined, result:report?.result,
       resultId:linked && !(report.kind==='external'||report.kind==='weekly-report') && !item.cancelled && item.day<=today ? report.id : undefined};

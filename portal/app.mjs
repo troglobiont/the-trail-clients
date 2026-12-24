@@ -93,7 +93,8 @@ function login(){
     form,isCode&&button('Изменить почту или запросить код снова',()=>{loginStep='email';render();},'subtle'));
 }
 function itemLink(item){
-  const suffix=[date(item.day),item.start&&timeLabel.format(new Date(item.start)),item.location].filter(Boolean).join(' · ');
+  const suffix=[date(item.day),item.start&&timeLabel.format(new Date(item.start)),item.location,item.duration,
+    item.distance&&item.distance+' км'].filter(Boolean).join(' · ');
   return append(link('', '#training/'+encodeURIComponent(item.id),'item card'),el('strong',item.title),
     text(suffix,'muted small'),item.cancelled&&text('Отменена','error small'),item.result&&text('Отметка отправлена','muted small'));
 }
@@ -113,20 +114,27 @@ function todayPage(){
 }
 function calendarPage(){
   const from=view.week,to=addDays(from,6);
-  const entries=view.calendar.sessions.filter(item=>item.day>=from&&item.day<=to);
-  const change=days=>{location.hash='#calendar/'+addDays(from,days);};
+  const group=location.hash.endsWith('/group');
+  const entries=view.calendar.sessions.filter(item=>item.day>=from&&item.day<=to&&(item.kind==='group')===group);
+  const change=days=>{location.hash='#calendar/'+addDays(from,days)+(group?'/group':'');};
   return stack(heading('Календарь'),append(el('div',null,'row between'),button('‹ Назад',()=>change(-7)),
     el('strong',date(from)+' — '+date(to)),button('Дальше ›',()=>change(7))),
+    append(el('div',null,'row'),
+      button('Мой план',()=>{location.hash='#calendar/'+from;},group?'subtle':'primary'),
+      button('Расписание группы',()=>{location.hash='#calendar/'+from+'/group';},group?'primary':'subtle')),
     ...entries.map(itemLink),!entries.length&&card(text(view.profile.paused?'Тренировочный план на паузе.':'На эту неделю тренировок пока нет.')),
     !view.calendar.available&&!view.profile.paused&&text('Клубное расписание этой недели недоступно.','muted'));
 }
 const resultLabels={completed:'Выполнено',partial:'Выполнено частично',skipped:'Пропущено'};
 function trainingPage(item){
   if (!item) return stack(heading('Тренировка недоступна'),link('К календарю','#calendar'));
-  const sections=[link('‹ К календарю','#calendar'),heading(item.title),
+  const back='#calendar/'+view.week+(item.kind==='group'?'/group':'');
+  const sections=[link('‹ К календарю',back),heading(item.title),
     text([date(item.day),item.start&&timeLabel.format(new Date(item.start)),item.location,item.coach].filter(Boolean).join(' · '),'muted'),
     item.cancelled&&text('Тренировка отменена','error'),
     item.description&&card(el('h2','Задание'),text(item.description,'description'))];
+  if(item.builder?.length)sections.push(card(el('h2','Структура тренировки'),
+    ...item.builder.map(step=>text([step.name,step.prescription,step.zone,step.details].filter(Boolean).join(' · '),'description'))));
   if (item.guides.length && item.guideId) sections.push(exerciseGuidePanel({el,append,button,text},item.guides,
     key=>'/api/guides/'+encodeURIComponent(item.guideId)+'/'+key));
   if (item.kind==='group' && !item.cancelled) sections.push(item.booking==='coach'

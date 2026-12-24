@@ -62,7 +62,7 @@ function pathPrefix(value) {
   return value.replace(/\/$/,'');
 }
 
-export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
+export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
   const knownOrigin=new URL(origin);
   const secure=knownOrigin.protocol==='https:';
   if (!secure&&!['localhost','127.0.0.1','[::1]'].includes(knownOrigin.hostname)) throw Error('HTTPS is required outside loopback');
@@ -104,7 +104,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     // Auth just verified this token. The session ID must also still exist when SQL reads the grant.
     const {session_id:session}=claims(token);
     if (!uuid.test(r.result?.id || '') || !uuid.test(session || '')) fail(401,'sign_in');
-    return {p_user:r.result.id,p_session:session,email:r.result.email};
+    return {p_user:r.result.id,p_session:session,email:r.result.email,clubOnly:r.result.id===clubTester};
   }
   const principal = ({p_user,p_session}) => ({p_user,p_session});
   const source=(person,week)=>rpc('source',{...principal(person),p_week:week});

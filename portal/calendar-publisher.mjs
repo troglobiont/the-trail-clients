@@ -30,7 +30,7 @@ export function calendarPublisher({rpc,owner,origin,send}){
         const before=source.calendar;
         const next=clubOnly?reconcileClubCalendar(before,{...incoming,cancelledIds:raw.cancelledIds}):incoming;
         const notices=initial?[]:await calendarNotices({before,after:next,state:clientsState(source),
-          grants:source.grants,snapshotKey:before?.checkedAt,origin});
+          grants:source.grants,snapshotKey:before?.checkedAt,origin,clubOnly});
         const saved=await call('calendar_commit',{p_revision:source.revision,p_previous:before?.checkedAt??null,
           p_from:next.from,p_through:next.through,p_events:next.events,p_notices:notices});
         if(saved)return;

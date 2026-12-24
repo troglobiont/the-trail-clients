@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {clubCalendarFeed} from '../server/club-calendar-feed.js';
 import {calendarPublisher} from '../portal/calendar-publisher.mjs';
+import {portalView} from '../portal/model.mjs';
 
 const now=new Date('2026-12-24T09:00:00Z');
 const token='fixture-token';
@@ -24,10 +25,20 @@ test('club feed checks authorization before reading and projects only group meet
   assert.equal(feed.through,'2027-01-17');
 });
 
+test('the authorised beta tester can see group events without a paid tariff',async()=>{
+  const calendar={...await project([meeting('group','09')]),checkedAt:now.toISOString()};
+  const source={clientId:'athlete',weeks:[],results:[],calendar,
+    data:{clients:{athlete:{id:'athlete',status:'Активный',role:'Клиент',name:'Тест'}}}};
+  const view=clubOnly=>portalView(source,{identity:{clubOnly},week:calendar.from,today:'2026-12-24'});
+  assert.equal(view(false).calendar.sessions.length,0);
+  assert.equal(view(true).calendar.sessions.length,1);
+  assert.deepEqual(view(true).billing.tariffs,[]);
+});
+
 test('club snapshot handles a move, an ID-only cancellation and repeated polling without duplicates',async t=>{
   t.mock.timers.enable({apis:['Date'],now});
   const input={revision:1,grants:[{user:'tester',clientId:'athlete',grantedAt:'2026-12-01'}],
-    data:{clients:{athlete:{id:'athlete',status:'Активный',role:'Клиент'}},services:{group:{clientId:'athlete',kind:'belgrade',startsOn:'2026-12-01'}}}};
+    data:{clients:{athlete:{id:'athlete',status:'Активный',role:'Клиент'}}}};
   const notices=[];
   const rpc=async(name,body)=>{
     if(name.endsWith('calendar_input'))return input;

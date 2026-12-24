@@ -73,6 +73,7 @@ export default {
     if (!['beta','stable'].includes(env.PORTAL_MODE) || env.PORTAL_ENABLED!=='true') return new Response('Кабинет готовится к запуску.',{status:503,headers:{'Cache-Control':'no-store'}});
     const origin=env.PORTAL_ORIGIN;
     const app=createPortalApp({origin,authURL:env.PORTAL_AUTH_URL,restURL:env.PORTAL_REST_URL,
+      clubTester:env.PORTAL_MODE==='beta' && env.PORTAL_CALENDAR_ENABLED==='true' ? env.PORTAL_CALENDAR_TESTER : undefined,
       authKey:env.PORTAL_AUTH_KEY,gatewayToken:env.PORTAL_GATEWAY_TOKEN,assets:key=>guides[key]},
     async path=>{
       const response=await env.PORTAL_ASSETS.fetch(new URL(path,origin));
