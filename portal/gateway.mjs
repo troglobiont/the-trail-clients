@@ -62,12 +62,14 @@ function pathPrefix(value) {
   return value.replace(/\/$/,'');
 }
 
-export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
+export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,betaTester,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
   const knownOrigin=new URL(origin);
   const secure=knownOrigin.protocol==='https:';
   if (!secure&&!['localhost','127.0.0.1','[::1]'].includes(knownOrigin.hostname)) throw Error('HTTPS is required outside loopback');
   if (!authKey || !gatewayToken) throw Error('Portal backend credentials are required');
   const auth=pathPrefix(authURL),rest=pathPrefix(restURL);
+  const testerEmail=betaTester && normalizedEmail(betaTester.email);
+  if(betaTester && !uuid.test(betaTester.id)) throw Error('Invalid beta tester');
   const cookiePrefix=secure?'__Host-':'';
   const cookieName=name=>cookiePrefix+name;
   const requestToken=(request,name)=>tokenCookie(request,cookieName(name));
@@ -97,6 +99,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     console.warn('Athlete portal RPC failed',name,r.status,r.result?.code||'unknown');
     fail(503,'unavailable');
   }
+  const invited=email=>(!betaTester || email===testerEmail) && rpc('invited',{p_email:email});
   async function identity(token) {
     if (!token || token.length>6000) fail(401,'sign_in');
     const r=await api(auth,'/user',{key:authKey,bearer:token,method:'GET'});
@@ -104,6 +107,8 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     // Auth just verified this token. The session ID must also still exist when SQL reads the grant.
     const {session_id:session}=claims(token);
     if (!uuid.test(r.result?.id || '') || !uuid.test(session || '')) fail(401,'sign_in');
+    if (betaTester && (r.result.id!==betaTester.id || r.result.email?.toLowerCase()!==testerEmail))
+      fail(403,'access_revoked');
     return {p_user:r.result.id,p_session:session,email:r.result.email,clubOnly:r.result.id===clubTester};
   }
   const principal = ({p_user,p_session}) => ({p_user,p_session});
@@ -118,7 +123,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
       const today=localDate(now());
       if (request.method==='POST' && path==='/api/auth/code') {
         const email=normalizedEmail((await body(request)).email);
-        if (await rpc('invited',{p_email:email})) {
+        if (await invited(email)) {
           const result=await api(auth,'/otp',{key:authKey,data:{email,create_user:false}});
           if (!result.ok && result.status!==429) fail(503,'unavailable');
         }
@@ -126,7 +131,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
       }
       if (request.method==='POST' && path==='/api/auth/verify') {
         const input=await body(request),email=normalizedEmail(input.email);
-        if (!/^\d{6}$/.test(input.code||'') || !await rpc('invited',{p_email:email})) fail(400,'bad_code');
+        if (!/^\d{6}$/.test(input.code||'') || !await invited(email)) fail(400,'bad_code');
         const verified=await api(auth,'/verify',{key:authKey,data:{email,token:input.code,type:'email'}});
         if (!verified.ok) { if (verified.status>=500) fail(503,'unavailable'); fail(400,'bad_code'); }
         await source(await identity(verified.result.access_token),athleteWeekStart(today));

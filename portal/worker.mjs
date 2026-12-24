@@ -67,13 +67,18 @@ export default {
       secureURL.search=requestURL.search;
       return Response.redirect(secureURL.toString(),308);
     }
-    if (env.PORTAL_MODE==='beta' && !await allowedBeta(request,env.PORTAL_BETA_GATE_SHA256))
+    const beta=env.PORTAL_MODE==='beta';
+    const emailOnly=beta && env.PORTAL_BETA_LOGIN==='single-tester';
+    if (emailOnly && (!env.PORTAL_CALENDAR_TESTER || !env.PORTAL_CALENDAR_RECIPIENT))
+      return new Response('Вход временно недоступен.',{status:503,headers:{'Cache-Control':'no-store'}});
+    if (beta && !emailOnly && !await allowedBeta(request,env.PORTAL_BETA_GATE_SHA256))
       return new Response('Закрытая бета THE.TRAIL',{status:401,headers:{
         'Cache-Control':'private, no-store','WWW-Authenticate':'Basic realm="THE.TRAIL beta", charset="UTF-8"'}});
     if (!['beta','stable'].includes(env.PORTAL_MODE) || env.PORTAL_ENABLED!=='true') return new Response('Кабинет готовится к запуску.',{status:503,headers:{'Cache-Control':'no-store'}});
     const origin=env.PORTAL_ORIGIN;
     const app=createPortalApp({origin,authURL:env.PORTAL_AUTH_URL,restURL:env.PORTAL_REST_URL,
-      clubTester:env.PORTAL_MODE==='beta' && env.PORTAL_CALENDAR_ENABLED==='true' ? env.PORTAL_CALENDAR_TESTER : undefined,
+      betaTester:emailOnly ? {id:env.PORTAL_CALENDAR_TESTER,email:env.PORTAL_CALENDAR_RECIPIENT} : undefined,
+      clubTester:beta && env.PORTAL_CALENDAR_ENABLED==='true' ? env.PORTAL_CALENDAR_TESTER : undefined,
       authKey:env.PORTAL_AUTH_KEY,gatewayToken:env.PORTAL_GATEWAY_TOKEN,assets:key=>guides[key]},
     async path=>{
       const response=await env.PORTAL_ASSETS.fetch(new URL(path,origin));
