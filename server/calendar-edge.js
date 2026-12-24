@@ -435,10 +435,8 @@ async function editGroupEvent({input,calendarId,google,now}){
   return body?{event:calendarEvent(await changed.json(),calendarId,true)}:{cancelled:true};
 }
 
-export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
+export function createGoogleTokenProvider(send,now=Date.now) {
   const tokens=new Map(),renewals=new Map();
-  const reply = (status,value) => new Response(JSON.stringify(value),{status,headers:responseHeaders});
-  const send = (url,options={}) => request(url,{...options,signal:AbortSignal.timeout(15000)});
   async function googleToken(account,write) {
     const token=tokens.get(write);
     if (token?.expires>now()+60000) return token.value;
@@ -463,6 +461,13 @@ export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
     renewals.set(write,renewing);
     return renewing;
   }
+  return googleToken;
+}
+
+export function createCalendarHandler({env,fetch:request=fetch,now=Date.now}) {
+  const reply = (status,value) => new Response(JSON.stringify(value),{status,headers:responseHeaders});
+  const send = (url,options={}) => request(url,{...options,signal:AbortSignal.timeout(15000)});
+  const googleToken=createGoogleTokenProvider(send,now);
   return async request => {
     if (request.method==='OPTIONS') return new Response(null,{status:204,headers:responseHeaders});
     if (request.method!=='POST') return reply(405,{error:'Нужен POST-запрос'});

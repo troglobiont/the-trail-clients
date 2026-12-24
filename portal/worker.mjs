@@ -24,21 +24,34 @@ async function updateCalendar(env){
     throw Error('Portal calendar or mail environment is incomplete');
   const feed=new URL(env.PORTAL_CALENDAR_FEED_URL);
   if (feed.protocol!=='https:') throw Error('The calendar feed requires HTTPS');
+  const clubOnly=env.PORTAL_MODE==='beta';
+  if(clubOnly&&(!env.PORTAL_CALENDAR_RECIPIENT||!env.PORTAL_CALENDAR_TESTER||!env.PORTAL_CALENDAR_FEED_KEY))
+    throw Error('Closed beta calendar settings missing');
   const rpc=async (name,body)=>{
     const token=env.PORTAL_GATEWAY_TOKEN;
     const response=await fetch(env.PORTAL_REST_URL+'/rpc/'+name,{method:'POST',
-      headers:{apikey:token,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      headers:{apikey:token,...(!token.startsWith('sb_')&&{Authorization:'Bearer '+token}),'Content-Type':'application/json'},
       redirect:'error',signal:AbortSignal.timeout(10000),body:JSON.stringify(body)});
     if(!response.ok)throw Error('Portal calendar database returned '+response.status);
-    return response.json();
+    const result=await response.json();
+    if(clubOnly&&name.endsWith('calendar_input')&&
+       (result?.grants?.length!==1||result.grants[0].user!==env.PORTAL_CALENDAR_TESTER))
+      throw Error('Unexpected beta audience');
+    return result;
   };
+  const send=resendTransport({token:env.PORTAL_MAIL_TOKEN,from:env.PORTAL_MAIL_FROM,fetcher:(...args)=>fetch(...args)});
   const publisher=calendarPublisher({rpc,owner:env.PORTAL_CALENDAR_OWNER,origin:env.PORTAL_ORIGIN,
-    send:resendTransport({token:env.PORTAL_MAIL_TOKEN,from:env.PORTAL_MAIL_FROM})});
+    send:message=>{
+      if(clubOnly&&message.email!==env.PORTAL_CALENDAR_RECIPIENT)throw Error('Unexpected recipient');
+      return send(message);
+    }});
   try {
-    const response=await fetch(feed,{headers:{Authorization:'Bearer '+env.PORTAL_CALENDAR_FEED_TOKEN},
+    const headers=clubOnly?{apikey:env.PORTAL_CALENDAR_FEED_KEY,'x-trail-feed-token':env.PORTAL_CALENDAR_FEED_TOKEN}:
+      {Authorization:'Bearer '+env.PORTAL_CALENDAR_FEED_TOKEN};
+    const response=await fetch(feed,{headers,
       redirect:'error',signal:AbortSignal.timeout(10000)});
     if (!response.ok) throw Error('Portal calendar feed returned '+response.status);
-    await publisher.publish(await response.json());
+    await publisher.publish(await response.json(),{clubOnly});
   } finally { await publisher.deliver(); }
 }
 
