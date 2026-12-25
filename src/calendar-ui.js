@@ -21,10 +21,21 @@ const activityTime=new Intl.DateTimeFormat('ru-RU',{timeZone:TIMEZONE,day:'numer
   hour:'2-digit',minute:'2-digit',second:'2-digit'});
 export function suuntoSummary(workout){
   const sport=sports[workout.activity]||'Активность №'+workout.activity;
+  return activitySummary(workout,'Suunto',sport);
+}
+export function polarSummary(workout){
+  const names={OTHER_OUTDOOR:'Другое на улице',OTHER_INDOOR:'Другое в помещении',
+    WALKING:'Ходьба',RUNNING:'Бег',CYCLING:'Велосипед',SWIMMING:'Плавание',HIKING:'Поход'};
+  const sport=names[workout.detail]||names[workout.sport]||workout.detail||workout.sport;
+  const summary=activitySummary(workout,'Polar',sport);
+  if(workout.maxBpm)summary.metrics+=' · Макс. '+workout.maxBpm+' уд/мин';
+  return summary;
+}
+function activitySummary(workout,provider,sport){
   const seconds=Math.round(workout.seconds);
   const duration=seconds<60?seconds+' с':Math.floor(seconds/60)+' мин '+seconds%60+' с';
   const distance=workout.meters==null?null:workout.meters.toLocaleString('ru-RU',{maximumFractionDigits:2})+' м';
-  return {title:workout.note?workout.note+' · Suunto — '+sport:sport,
+  return {title:workout.note?workout.note+' · '+provider+' — '+sport:sport,
     when:activityTime.format(new Date(workout.start)),
     metrics:[duration,distance,workout.bpm&&workout.bpm+' уд/мин'].filter(Boolean).join(' · ')};
 }
@@ -215,7 +226,7 @@ export function calendarTodayEvents(state,events,day=localDate()){
   return [...new Map(today.map(event=>[event.id,event])).values()].sort((a,b)=>Date.parse(a.start)-Date.parse(b.start));
 }
 
-export function createCalendarUI({state, service, readCalendar, readSuunto, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
+export function createCalendarUI({state, service, readCalendar, readSuunto, readPolar, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
     navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues, canNotifyTelegram, telegramConnectionForSend, sendCancellationOperation}) {
   const dataSource = createCalendarData({read:readCalendar,saved:()=>state().settings.calendarCache,save:saveCalendar});
   const selectedClients = new Map();
@@ -445,28 +456,35 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, writ
     return {node:review,draw};
   }
 
-  function suuntoPanel(){
+  function activityPanel(provider,read,summary){
     const body=el('div',null,'stack');
-    const panel=section('Мои тренировки · Suunto','schedule-suunto',[body]);
+    const panel=section('Мои тренировки · '+provider,'schedule-'+provider.toLowerCase(),[body]);
     panel.hidden=true;
     let version=0;
     async function refresh(){
       const current=++version;
       try{
-        const workouts=await readSuunto();
+        const data=await read();
+        const workouts=Array.isArray(data)?data:data.workouts;
+        const issue=data.issue&&({
+          polar_reauthorization_required:'Подключите Polar заново.',
+          polar_consent_required:'Проверьте разрешения в Polar Flow.',
+          polar_not_connected:'Подключите Polar Flow.'
+        }[data.issue]||'Синхронизация прервана. Повторим автоматически.');
         if(current!==version||roleContext().role!=='superadmin')return;
-        panel.hidden=!workouts.length;
-        panel.querySelector('summary').textContent='Мои тренировки · Suunto · '+workouts.length;
+        panel.hidden=!workouts.length&&!issue;
+        panel.querySelector('summary').textContent='Мои тренировки · '+provider+' · '+workouts.length;
         const show=count=>{
           body.replaceChildren(...workouts.slice(0,count).map(workout=>{
-            const {title,when,metrics}=suuntoSummary(workout);
+            const {title,when,metrics}=summary(workout);
             return append(el('div',null,'stack'),el('strong',title),text(when+' · '+metrics,'muted small'));
           }));
+          if(issue)body.prepend(text(issue));
           if(count<workouts.length)body.append(button('+ Ещё',()=>show(count+historyPageSize),'subtle'));
         };
         show(historyPageSize);
       }catch{
-        if(current===version){panel.hidden=false;body.replaceChildren(text('Не удалось загрузить тренировки Suunto.'));}
+        if(current===version){panel.hidden=false;body.replaceChildren(text('Не удалось загрузить тренировки '+provider+'.'));}
       }
     }
     return {panel,refresh};
@@ -480,7 +498,9 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, writ
     }
     const list = el('div', null, 'stack'), status = text('','muted small calendar-load-status'), box = el('section', null, 'stack');
     const archive = pastSchedule(kind,context);
-    const facts=!kind&&context.role==='superadmin'&&readSuunto&&suuntoPanel();
+    const showFacts=!kind&&context.role==='superadmin';
+    const facts=showFacts&&readSuunto&&activityPanel('Suunto',readSuunto,suuntoSummary);
+    const polar=showFacts&&readPolar&&activityPanel('Polar',readPolar,polarSummary);
     const upcomingSection = section('Ближайшие тренировки',CALENDAR_UPCOMING_SECTION,[list]);
     status.setAttribute('role', 'status');
     const display = async data => {
@@ -501,6 +521,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, writ
     let refreshing;
     const update=force=>refreshing??=(async()=>{
       if(facts)void facts.refresh();
+      if(polar)void polar.refresh();
       const snapshot=dataSource.snapshot();
       if(snapshot&&!list.children.length)await display(snapshot);
       status.textContent=snapshot?modeHint(snapshot)+' Обновляю…':'Загружаю расписание…';
@@ -549,7 +570,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, writ
     append(box,append(el('div',null,'page-title calendar-heading'),el('h2','Тренировки'),newTraining),
       (context.role==='superadmin'||staffing)&&row(context.role==='superadmin'&&
         button('Собрать неделю',()=>navigate(SCHEDULE_BUILDER_ROUTE),'subtle'),staffing),
-      pull,status,append(el('div'),review&&review.node,facts&&facts.panel,archive.fold,upcomingSection));
+      pull,status,append(el('div'),review&&review.node,facts&&facts.panel,polar&&polar.panel,archive.fold,upcomingSection));
     void update(false);
     return box;
   }

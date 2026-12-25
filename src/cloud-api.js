@@ -53,6 +53,7 @@ export function createCloudAPI({ url, key, request }) {
     knowledgePreview(role,person,section,id,token) { return post('/rest/v1/rpc/trail_knowledge_preview',{p_role:role,p_person:person,p_section:section,p_id:id},token); },
     knowledgeAdmin(role,person,decision,token) { return post('/rest/v1/rpc/trail_knowledge_admin',{p_role:role,p_person:person,p_decision:decision},token); },
     groupWeek(day, token) { return post('/rest/v1/rpc/trail_group_week_read',{p_day:day},token); },
+    polarCalendar(token) { return post('/rest/v1/rpc/trail_polar_calendar',{},token); },
     suuntoCalendar(token) { return post('/rest/v1/rpc/trail_suunto_calendar',{},token); },
     garmin(clientId, token) { return post('/functions/v1/trail-garmin',{clientId},token); },
     garminConnection(clientId, action, token) { return post('/functions/v1/trail-garmin-connect',{clientId,action},token); },

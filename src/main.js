@@ -167,6 +167,10 @@ const trainingVenuesUI=createTrainingVenuesUI({state,el,append,button,row,field,
 const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,row,field,input,select,text,section,modal,commit,formatDate,navigate,openClient,message,venues:trainingVenuesUI,
   canNotifyTelegram:()=>Boolean(window.TrailNative?.telegram?.sendConfirmed),telegramConnectionForSend,
   sendCancellationOperation:(operation,{resumeOnly})=>sendTelegramOperation(operation,{direct:window.TrailNative?.telegram,service,resumeOnly}),
+  readPolar:async()=>{
+    await cloudReady;
+    return cloud&&cloud.state().status!=='disconnected'?cloud.polarCalendar():{workouts:[]};
+  },
   readSuunto:async()=>{
     await cloudReady;
     return cloud&&cloud.state().status!=='disconnected'?cloud.suuntoCalendar():[];
