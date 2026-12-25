@@ -67,9 +67,23 @@ test('history loads only the chosen calendar month and keeps the saved upcoming 
   assert.deepEqual(f.requests,[['2026-11-19','2026-12-19'],['2026-11-01','2026-11-20'],['2026-10-01','2026-11-01']]);
   assert.deepEqual(f.disk().events,[event]);
   f.offline();
-  assert.equal((await data.loadHistory('2026-10',true)).mode,'saved');
+  const cached=await data.loadHistory('2026-10',true);
+  assert.equal(cached.mode,'saved');
+  assert.equal(cached.refreshError,'offline');
+  await assert.rejects(data.readDay('2026-10-31'),/offline/u);
   await assert.rejects(data.loadHistory('2026-09'),/offline/u);
   await assert.rejects(data.loadHistory('2026-12'),/Некорректный месяц/u);
+});
+
+test('retry for a saved training checks the specific Belgrade day without using the monthly cache',async()=>{
+  const f=fixture();
+  const data=createCalendarData({...f.options,read:async(from,to)=>{
+    if(from==='2026-11-01')throw Error('Monthly request failed');
+    return f.options.read(from,to);
+  }});
+  await assert.rejects(data.loadHistory('2026-11',true),/Monthly request failed/u);
+  assert.deepEqual((await data.readDay('2026-11-19')).events,[event]);
+  assert.deepEqual(f.requests,[['2026-11-19','2026-11-20']]);
 });
 
 test('athlete week reuses the schedule cache and reads both sides of a month boundary',async()=>{

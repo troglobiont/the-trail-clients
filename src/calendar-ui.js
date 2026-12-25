@@ -745,8 +745,16 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     return list;
   }
 
-  async function changeEvent(event, action, changes) {
+  async function changeEvent(event, action, changes, verifyFirst=false) {
     if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
+    if(verifyFirst){
+      const day=localDate(new Date(event.start));
+      const {events}=await dataSource.readDay(day);
+      const current=events.find(item=>item.id===event.id);
+      if(!current||['start','end','location','clientId','title','premiumServiceId'].some(key=>current[key]!==event[key]))
+        throw Error('Тренировка изменилась. Обнови расписание перед сохранением.');
+      if(current.canEdit===false)throw Error('Google Календарь ограничил изменения этой встречи.');
+    }
     const {start,end,location} = event;
     const cancellation=action==='cancel'&&await sessionIds(event.id);
     const client=cancellation&&cancellationRecipients(state(),event,selectedClients.get(event.id))[0];
@@ -799,7 +807,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     if(!sameSlot)throw Error('В этом месяце уже назначена встреча Премиум: '+formatDate(existing.start,true));
   }
 
-  function editEvent(event, client, onSaved) {
+  function editEvent(event, client, onSaved, verifyFirst) {
     let updated;
     modal('Изменить тренировку',form=>{
       const date=input('date',localDate(new Date(event.start))),time=input('time',clock.format(new Date(event.start)));
@@ -819,7 +827,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
             if(!client)throw Error('Уточни клиента для занятия Премиум.');
             await checkPremiumBooking(client.id,event.premiumServiceId,slot,event.location,event.id);
           }
-          updated=await changeEvent(event,'edit',{...slot,location:event.location||''});
+          updated=await changeEvent(event,'edit',{...slot,location:event.location||''},verifyFirst);
         };
       }
       const people=searchClients('').filter(person=>person.status==='Активный'||person.id===client?.id);
@@ -869,7 +877,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
         const replacement=allowClientChange&&person&&(person.id!==client?.id||premiumServiceId&&!event.clientId);
         const premiumChanged=premiumServiceId!==(event.premiumServiceId??null);
         updated=await changeEvent(event,'edit',{...slot,location,...(replacement&&{clientId:person.id,clientName:person.name}),
-          ...((replacement||premiumChanged)&&{premiumServiceId})});
+          ...((replacement||premiumChanged)&&{premiumServiceId})},verifyFirst);
       };
     },{onSaved:()=>{onSaved(updated);message('Тренировка обновлена в календаре');}});
   }
@@ -976,9 +984,9 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
       if(!event.location)return null;
       const label=personalLocationLabel(event.location);
       if(calendarKind(event)!=='gym')return append(el('div',null,'stack'),el('p',label),venues.link(event.location));
-      const caption=label+' · Открыть в Google Maps';
-      const url=venues.mapUrl(event.location)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(label+', Белград');
-      return mapsAnchor(el,url,caption);
+      const address=label==='Mega Gym Central'?'Mega Gym Central, Viline vode 47, Beograd':label+', Белград';
+      const url=venues.mapUrl(event.location)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(address);
+      return mapsAnchor(el,url,label);
     }
     function attendanceDetails(attendance,id,edit){
       if(!attendance&&!edit)return null;
@@ -995,7 +1003,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
         ...present.map(client=>text(client.name)),count>namedCount&&text('По именам отмечено · '+namedCount),edit
       ]);
     }
-    const display = async (event, ids, mode) => {
+    const display = async (event, ids, mode, refreshError) => {
       const s = state(), date = localDate(new Date(event.start));
       if (athlete && !athleteScheduleEntries(s,context.athleteId,[event]).length) {
         content.replaceChildren(text('Тренировка недоступна в этом режиме.'));
@@ -1108,13 +1116,31 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
 
       const canReviewPersonal=mode==='live'&&context.role==='superadmin'&&hasEnded(event)&&!recorded&&!confirmed;
       const editable=!recorded&&!confirmed&&!skipped&&context.role==='superadmin';
-      const canChange=mode==='live'&&event.canEdit!==false;
+      const verifyFirst=mode!=='live'||event.canEdit===false;
       const edit=button('Изменить',()=>editEvent(event,client,updated=>{
         if(hasEnded(event))navigate(back);
         else display(updated,ids,mode);
-      }),'subtle');
-      const cancel=button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger');
-      edit.disabled=cancel.disabled=!canChange;
+      },verifyFirst),'subtle');
+      const cancel=button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel',undefined,verifyFirst),()=>navigate(back)),'subtle danger');
+      const status=text(refreshError?'Показана сохранённая копия. '+refreshError:mode==='live'?
+        'Google Календарь ограничил изменения этой встречи.':'Проверяю расписание…');
+      status.setAttribute('role','status');
+      const retry=button('Обновить расписание',async()=>{
+        status.textContent='Проверяю тренировку в Google Календаре…';
+        try{
+          const data=await dataSource.readDay(date);
+          const current=data.events.find(matchesEvent);
+          if(!current){
+            dataSource.invalidate();
+            content.replaceChildren(text('На эту дату тренировки в Google Календаре больше нет.'),button('К расписанию',()=>navigate(back),'subtle'));
+            return;
+          }
+          await display(current,ids,'live');
+          message('Расписание обновлено');
+        }catch(error){
+          status.textContent='Не удалось обновить расписание. '+error.message;
+        }
+      },'subtle');
       const markPersonal=()=>modal(skipped?'Вернуть тренировку на проверку':'Тренировка не состоялась',form=>{
         form.append(text(formatDate(date)+' · '+timeRange(event)));
         return ()=>commit(draft=>{
@@ -1141,8 +1167,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
             &&button(client?'Уточнить клиента':'Выбрать клиента',pickClient,'subtle'),
           place!=='Зал'&&eventLink(event,'Открыть в Google Календаре'),
           editable&&append(el('div',null,'row calendar-action-row'),edit,cancel),
-          editable&&!canChange&&(mode==='live'?text('Google Календарь ограничил изменения этой встречи.'):
-            button('Обновить расписание',()=>loadDetails(true),'subtle')),
+          editable&&verifyFirst&&append(el('div',null,'stack'),status,retry),
           canReviewPersonal&&button(skipped?'Вернуть на проверку':'Не состоялась',markPersonal,'subtle')));
       if (!client||skipped) return;
       const actions = el('section',null,'stack calendar-actions');
@@ -1199,7 +1224,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     const loadDetails=force=>Promise.all([month?dataSource.loadHistory(month,force):load(force),identifiers]).then(([data,ids])=>{
       const event = data.events.find(matchesEvent) || fresh;
       if (!event) throw Error('Тренировка не найдена в расписании');
-      return display(event,ids,data.mode);
+      return display(event,ids,data.mode,data.refreshError);
     }).catch(error=>{if(storedVisible)displayStored();else if(!fresh)content.replaceChildren(text(error.message));});
     void loadDetails(context.role==='superadmin'&&Boolean(month)&&savedEvent?.kind!=='group');
     return page;

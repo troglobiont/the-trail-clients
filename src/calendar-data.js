@@ -50,10 +50,16 @@ export function createCalendarData({read,saved,save,now=Date.now}) {
     catch(error) {
       const value = rangeSlice(archives.get(from),range) || rangeSlice(current(),range);
       if (!value) throw error;
-      return {...value,mode:'saved'};
+      return {...value,mode:'saved',refreshError:error.message};
     }
   }
   const loadHistory = async (month,force) => loadRange(historyRange(month),force);
+  async function readDay(day) {
+    const to=addDays(day,1);
+    const result=await read(day,to);
+    if(result.mode!=='live'||!Array.isArray(result.events))throw Error('Google Календарь недоступен.');
+    return result;
+  }
   function loadMonth(month,force=false) {
     const from = month+'-01';
     if (!validDate(from)) throw Error('Некорректный месяц расписания');
@@ -106,5 +112,5 @@ export function createCalendarData({read,saved,save,now=Date.now}) {
       throw error;
     }
   }
-  return {snapshot,refresh,historySnapshot,loadHistory,load,loadMonth,loadWeek,invalidate(){cached=null;archives.clear();}};
+  return {snapshot,refresh,historySnapshot,loadHistory,load,loadMonth,loadWeek,readDay,invalidate(){cached=null;archives.clear();}};
 }
