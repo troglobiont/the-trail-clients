@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {emptyState,exportState,parseImport,validateState} from '../src/core.js';
 import {cloudData,beginCloudSync,receiveCloudData,trackCloudChanges,prepareCloudWrite} from '../src/cloud-state.js';
 import {googleMapsLink,saveTrainingVenue,trainingVenues,venueForLocation,venueLocation} from '../src/training-venues.js';
-import {matchesScheduleKind} from '../src/calendar-ui.js';
+import {matchesScheduleKind,personalLocationLabel} from '../src/calendar-ui.js';
 
 const gym={name:'Тестовый центр',kind:'gym',mapUrl:'https://maps.app.goo.gl/Demo123'};
 
@@ -39,6 +39,8 @@ test('only Google Maps destinations are accepted, with short share links and loc
 
 
 test('older Mega Gym spellings resolve to the same canonical place',async()=>{
+  assert.equal(personalLocationLabel('Зал · Mega Gym Central'),'Mega Gym Central');
+  assert.equal(personalLocationLabel('Mega Gym'),'Mega Gym Central');
   const {canonicalTrainingLocation}=await import('../src/training-venues.js');
   assert.equal(canonicalTrainingLocation('MegaGym'),'Mega Gym Central');
   assert.equal(canonicalTrainingLocation('Зал · Mega Gym'),'Зал · Mega Gym Central');

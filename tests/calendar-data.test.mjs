@@ -282,6 +282,27 @@ test('cloud saves a time-only move on the same day for an existing gym session',
   assert.deepEqual(log,[['PATCH',raw.id]]);
 });
 
+test('a missed gym session can be moved or cancelled without changing the other bookings',async()=>{
+  const gym=(id,hour,location)=>({id,summary:'Персональная · Тестовый Клиент · Сергей',location,etag:'original',
+    start:{dateTime:'2026-12-25T'+hour+':00:00+01:00'},end:{dateTime:'2026-12-25T'+(Number(hour)+1).toString().padStart(2,'0')+':00:00+01:00'},
+    extendedProperties:{private:{trailClientId:'client-1'}}});
+  const move=gym('move','10','Зал · Mega Gym Central'),cancel=gym('cancel','08','Mega Gym Central');
+  move.extendedProperties.private.trailPremiumServiceId='premium-1';
+  const {send,rows,log}=await writableCalendar([move,cancel],'2026-12-25T18:00:00Z');
+  const expected=raw=>({start:raw.start.dateTime,end:raw.end.dateTime,location:raw.location});
+  const response=await send({action:'edit-personal',eventId:move.id,expected:expected(move),
+    day:'2026-12-28',time:'10:00',minutes:60,location:move.location});
+  assert.equal(response.status,200);
+  const {event}=await response.json();
+  assert.equal(event.id,move.id);
+  assert.equal(event.premiumServiceId,'premium-1');
+  assert.equal(event.start,'2026-12-28T09:00:00.000Z');
+  assert.equal((await send({action:'cancel-personal',eventId:move.id,expected:expected(move)})).status,409);
+  assert.deepEqual(await (await send({action:'cancel-personal',eventId:cancel.id,expected:expected(cancel)})).json(),{status:'cancelled'});
+  assert.equal(rows.get(cancel.id).status,'cancelled');
+  assert.deepEqual(log,[['PATCH',move.id],['DELETE',cancel.id]]);
+});
+
 test('cloud gym copies link to their original and cannot change its client or repeat a processed copy',async()=>{
   const raw={id:'original',summary:'Персональная · Клиент · Сергей',location:'Mega Gym',etag:'old',description:'Старый протокол',
     start:{dateTime:'2026-11-25T08:00:00+01:00'},end:{dateTime:'2026-11-25T09:00:00+01:00'}};

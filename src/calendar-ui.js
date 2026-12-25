@@ -9,6 +9,7 @@ import {createScheduleCancellation} from './schedule-cancellation-ui.js';
 import {createScheduleTemplateUI,SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 import {inlineSelect} from './inline-select.js';
 import {canonicalTrainingLocation} from './training-venues.js';
+import {mapsAnchor} from './training-venues-ui.js';
 import {activityCards,activityEdit,activityTypes} from './activity-cards.js';
 
 const clock = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, hour:'2-digit', minute:'2-digit'});
@@ -127,6 +128,10 @@ export function calendarPlace(location) {
 export const TRAINING_KIND_LABELS = {group:'Группа',gym:'Зал',outside:'Улица'};
 const personalKind = place => place==='Зал'?'gym':place==='Улица'?'outside':null;
 const calendarKind = event => event.kind==='group'?'group':personalKind(calendarPlace(event.location));
+
+export function personalLocationLabel(location) {
+  return canonicalTrainingLocation(location).replace(/^Зал\s*·\s*/iu,'');
+}
 
 export function matchesScheduleKind(event, kind) {
   return !kind || calendarKind(event)===kind;
@@ -732,7 +737,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
       list.append(append(card,
         text(timeRange(event),'calendar-time'),
         append(el('div'),el('strong',title),
-          group?text('Ответственный · '+responsible):event.location&&text(canonicalTrainingLocation(event.location)),
+          group?text('Ответственный · '+responsible):event.location&&text(personalLocationLabel(event.location)),
           event.premiumServiceId&&text('Включено в Премиум'),
           past&&(mark!=='Без отметки'||canReview(context)&&(context.role==='superadmin'||group))&&
             el('span',mark,mark==='Без отметки'?'chip calendar-review-mark':'chip'))));
@@ -741,6 +746,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
   }
 
   async function changeEvent(event, action, changes) {
+    if(roleContext().role!=='superadmin')throw Error('Расписание меняет суперадмин');
     const {start,end,location} = event;
     const cancellation=action==='cancel'&&await sessionIds(event.id);
     const client=cancellation&&cancellationRecipients(state(),event,selectedClients.get(event.id))[0];
@@ -800,6 +806,22 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
       const minutes=input('number',String(Math.round((Date.parse(event.end)-Date.parse(event.start))/60000)));
       const tariffField=el('div'),placeField=el('div'),billingField=el('div');
       const originalKind=calendarKind(event),allowClientChange=roleContext().role==='superadmin'&&Date.parse(event.start)>Date.now();
+      const timing=row(field('Дата',date),field('Время Белграда',time));
+      date.required=time.required=minutes.required=true;minutes.min='1';minutes.max='1440';
+      if(hasEnded(event)){
+        append(form,text(client?.name||calendarName(event)),text(personalLocationLabel(event.location)),
+          timing,field('Длительность, мин',minutes));
+        return async()=>{
+          if(!form.reportValidity())throw Error('Проверь дату, время и длительность');
+          const slot={day:date.value,time:time.value,minutes:Number(minutes.value)};
+          if(personalBookingTiming(slot.day,slot.time,slot.minutes)!=='future')throw Error('Выбери новую дату и время в будущем.');
+          if(event.premiumServiceId){
+            if(!client)throw Error('Уточни клиента для занятия Премиум.');
+            await checkPremiumBooking(client.id,event.premiumServiceId,slot,event.location,event.id);
+          }
+          updated=await changeEvent(event,'edit',{...slot,location:event.location||''});
+        };
+      }
       const people=searchClients('').filter(person=>person.status==='Активный'||person.id===client?.id);
       const picker=allowClientChange?inlineSelect(form.ownerDocument,[['','Выбери клиента'],...people.map(person=>[person.id,person.name])],client?.id||'','Клиент',{search:'Фамилия или имя'}):null;
       const selectedClient=()=>picker?state().clients[picker.value]:client;
@@ -832,8 +854,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
         tariff=inlineSelect(form.ownerDocument,options,kinds.includes(selected)?selected:originalKind,'Вид занятия');
         tariff.element.addEventListener('change',updatePlace);tariffField.replaceChildren(tariff.field);updatePlace();
       };
-      date.required=time.required=minutes.required=true;minutes.min='1';minutes.max='1440';
-      append(form,picker?.field,row(field('Дата',date),field('Время Белграда',time)),field('Длительность, мин',minutes),tariffField,placeField,billingField);
+      append(form,picker?.field,timing,field('Длительность, мин',minutes),tariffField,placeField,billingField);
       picker?.element.addEventListener('change',()=>{billing=null;updateTariffs();});
       date.addEventListener('input',updateTariffs);updateTariffs();
       return async()=>{
@@ -951,6 +972,14 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     const backLabel=back.startsWith('#admin')?'← К учёту тренера':back.startsWith(CALENDAR_REVIEW_ROUTE)?'← К тренировкам без отметки':
       month?'← К прошлым тренировкам':'← К расписанию';
     const page = append(el('div',null,'stack-lg'),button(backLabel,()=>navigate(back),'back subtle'),content);
+    function locationLink(event){
+      if(!event.location)return null;
+      const label=personalLocationLabel(event.location);
+      if(calendarKind(event)!=='gym')return append(el('div',null,'stack'),el('p',label),venues.link(event.location));
+      const caption=label+' · Открыть в Google Maps';
+      const url=venues.mapUrl(event.location)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(label+', Белград');
+      return mapsAnchor(el,url,caption);
+    }
     function attendanceDetails(attendance,id,edit){
       if(!attendance&&!edit)return null;
       const {count}=attendanceSummary(attendance);
@@ -1050,7 +1079,7 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
       if(restricted){
         content.replaceChildren(el('h1','Персональная тренировка'),append(el('section',null,'panel stack calendar-detail'),
           client&&(context.role==='coach'?button(client.name,()=>openClient(client.id),'calendar-client'):el('h2',client.name)),
-          text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),event.location&&el('p',canonicalTrainingLocation(event.location)),venues.link(event.location),
+          text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),locationLink(event),
           (recorded||confirmed)&&el('span',recorded?'Проведена':'Состоялась','chip')));
         return;
       }
@@ -1078,6 +1107,14 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
       },{saveLabel:null});
 
       const canReviewPersonal=mode==='live'&&context.role==='superadmin'&&hasEnded(event)&&!recorded&&!confirmed;
+      const editable=!recorded&&!confirmed&&!skipped&&context.role==='superadmin';
+      const canChange=mode==='live'&&event.canEdit!==false;
+      const edit=button('Изменить',()=>editEvent(event,client,updated=>{
+        if(hasEnded(event))navigate(back);
+        else display(updated,ids,mode);
+      }),'subtle');
+      const cancel=button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger');
+      edit.disabled=cancel.disabled=!canChange;
       const markPersonal=()=>modal(skipped?'Вернуть тренировку на проверку':'Тренировка не состоялась',form=>{
         form.append(text(formatDate(date)+' · '+timeRange(event)));
         return ()=>commit(draft=>{
@@ -1099,13 +1136,13 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
             (recorded||confirmed||skipped||canReviewPersonal) && el('span',recorded||premiumRecorded?'Проведена':confirmed?'Состоялась':
               skipped?'Не проведена':'Без отметки',canReviewPersonal&&!skipped?'chip calendar-review-mark':'chip')),
           text([date===localDate()?'Сегодня':null,formatDate(date),timeRange(event)].filter(Boolean).join(' · '),'calendar-time'),
-          event.location && el('p',canonicalTrainingLocation(event.location)),venues.link(event.location),
+          locationLink(event),
           (!client||!started&&roleContext().role==='superadmin'&&!cancellationRecipients(s,event,selectedClients.get(event.id)).length)
             &&button(client?'Уточнить клиента':'Выбрать клиента',pickClient,'subtle'),
-          eventLink(event,'Открыть в Google Календаре'),
-          !recorded && !premiumRecorded && mode==='live' && event.canEdit && append(el('div',null,'row calendar-action-row'),
-            button('Изменить',()=>editEvent(event,client,updated=>display(updated,ids,mode)),'subtle'),
-            button('Отменить',()=>cancelTraining(event,()=>changeEvent(event,'cancel'),()=>navigate(back)),'subtle danger')),
+          place!=='Зал'&&eventLink(event,'Открыть в Google Календаре'),
+          editable&&append(el('div',null,'row calendar-action-row'),edit,cancel),
+          editable&&!canChange&&(mode==='live'?text('Google Календарь ограничил изменения этой встречи.'):
+            button('Обновить расписание',()=>loadDetails(true),'subtle')),
           canReviewPersonal&&button(skipped?'Вернуть на проверку':'Не состоялась',markPersonal,'subtle')));
       if (!client||skipped) return;
       const actions = el('section',null,'stack calendar-actions');
@@ -1159,11 +1196,12 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     const savedEvent = fresh || snapshot?.events.find(matchesEvent);
     const identifiers = sessionIds(eventId);
     if (savedEvent && savedEvent.kind!=='group') void identifiers.then(ids=>display(savedEvent,ids,'saved'));
-    void Promise.all([month?dataSource.loadHistory(month):load(),identifiers]).then(([data,ids])=>{
+    const loadDetails=force=>Promise.all([month?dataSource.loadHistory(month,force):load(force),identifiers]).then(([data,ids])=>{
       const event = data.events.find(matchesEvent) || fresh;
       if (!event) throw Error('Тренировка не найдена в расписании');
       return display(event,ids,data.mode);
     }).catch(error=>{if(storedVisible)displayStored();else if(!fresh)content.replaceChildren(text(error.message));});
+    void loadDetails(context.role==='superadmin'&&Boolean(month)&&savedEvent?.kind!=='group');
     return page;
   }
 
