@@ -9,7 +9,7 @@ import {createScheduleCancellation} from './schedule-cancellation-ui.js';
 import {createScheduleTemplateUI,SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 import {inlineSelect} from './inline-select.js';
 import {canonicalTrainingLocation} from './training-venues.js';
-import {activityCards} from './activity-cards.js';
+import {activityCards,activityEdit,activityTypes} from './activity-cards.js';
 
 const clock = new Intl.DateTimeFormat('ru-RU', {timeZone:TIMEZONE, hour:'2-digit', minute:'2-digit'});
 const bookingClock = new Intl.DateTimeFormat('sv-SE', {timeZone:TIMEZONE, year:'numeric', month:'2-digit',
@@ -227,7 +227,7 @@ export function calendarTodayEvents(state,events,day=localDate()){
   return [...new Map(today.map(event=>[event.id,event])).values()].sort((a,b)=>Date.parse(a.start)-Date.parse(b.start));
 }
 
-export function createCalendarUI({state, service, readCalendar, readSuunto, readPolar, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
+export function createCalendarUI({state, service, readCalendar, readSuunto, readPolar, editActivity, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
     navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues, canNotifyTelegram, telegramConnectionForSend, sendCancellationOperation}) {
   const dataSource = createCalendarData({read:readCalendar,saved:()=>state().settings.calendarCache,save:saveCalendar});
   const selectedClients = new Map();
@@ -462,17 +462,30 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     const panel=section('Мои тренировки','schedule-activities',[body]);
     panel.hidden=true;
     let version=0;
-    function cardNode({polar,suunto}){
+    function cardNode(entry){
+      const {polar,suunto}=entry;
       const first=polar&&polarSummary(polar);
       const second=suunto&&suuntoSummary(suunto);
-      const title=second?.title||first.title;
-      const card=append(el('div',null,'stack'),el('strong',title));
+      const original=second?.title||first.title;
+      const type=polar?.displayType||suunto?.displayType;
+      const title=type||original;
+      const details=el('div',null,'stack');
       for(const [provider,summary] of [['Polar',first],['Suunto',second]]){
         if(!summary)continue;
-        const label=summary.title===title?provider:provider+' · '+summary.title;
-        card.append(text(label+' · '+summary.when+' · '+summary.metrics,'muted small'));
+        const label=summary.title===original?provider:provider+' · '+summary.title;
+        details.append(text(label+' · '+summary.when+' · '+summary.metrics,'muted small'));
       }
-      return card;
+      const edit=()=>modal('Изменить тренировку',form=>{
+        const choice=select([['','Как в источнике · '+original],...activityTypes],type||'');
+        const remove=()=>modal('Удалить из расписания?',confirmForm=>{
+          append(confirmForm,el('strong',title),details.cloneNode(true),
+            text('Запись останется в приложении источника. В расписании она больше не появится.'));
+          return ()=>editActivity(activityEdit(entry,null,true));
+        },{saveLabel:'Удалить',saveClass:'danger',onSaved:refresh});
+        append(form,details.cloneNode(true),field('Тип тренировки',choice),button('Удалить из расписания',remove,'subtle danger'));
+        return ()=>editActivity(activityEdit(entry,choice.value));
+      },{onSaved:refresh});
+      return append(el('div',null,'stack'),row(el('strong',title),editActivity&&button('Изменить',edit,'subtle')),details);
     }
     async function refresh(){
       const current=++version;

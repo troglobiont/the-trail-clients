@@ -171,6 +171,10 @@ const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,ro
     await cloudReady;
     return cloud&&cloud.state().status!=='disconnected'?cloud.polarCalendar():{workouts:[]};
   },
+  editActivity:async change=>{
+    await cloudReady;
+    return cloud.editActivity(change);
+  },
   readSuunto:async()=>{
     await cloudReady;
     return cloud&&cloud.state().status!=='disconnected'?cloud.suuntoCalendar():[];

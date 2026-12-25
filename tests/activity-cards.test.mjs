@@ -1,10 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {activityCards} from '../src/activity-cards.js';
+import {activityCards,activityEdit} from '../src/activity-cards.js';
 import {polarSummary,suuntoSummary} from '../src/calendar-ui.js';
 
 const polar={clientId:'owner',start:'2026-12-25T16:55:33Z',sport:'RUNNING',detail:'RUNNING',seconds:113.973,meters:142};
 const suunto={clientId:'owner',start:'2026-12-25T16:55:54.504Z',activity:1,seconds:146.49,meters:214.06};
+
+test('the calendar edit targets both sources together and removal only targets the selected card',()=>{
+  const [walk]=activityCards([{...polar,id:'p',displayType:'Прогулка'}],[{...suunto,id:'s'}]);
+  assert.deepEqual(activityEdit(walk,'Прогулка'),{p_polar:'p',p_suunto:'s',p_type:'Прогулка',p_hidden:false});
+  assert.deepEqual(activityEdit({polar:{id:'short'}},null,true),{p_polar:'short',p_suunto:null,p_type:null,p_hidden:true});
+  assert.equal(activityEdit(walk,'').p_type,null);
+});
 
 test('one card retains both measurements and keeps the short recording separate',()=>{
   const short={...polar,start:'2026-12-25T16:54:44Z',seconds:3,meters:2};

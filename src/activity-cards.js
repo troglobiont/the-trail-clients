@@ -3,6 +3,13 @@ const sports = new Map([
   [21, 'SWIMMING'], [22, 'TRAIL_RUNNING'], [24, 'NORDIC_WALKING'], [53, 'TREADMILL_RUNNING']
 ]);
 
+export const activityTypes = ['Прогулка','Бег','Велосипед','Поход','Плавание','Трейл',
+  'Скандинавская ходьба','Беговая дорожка','Другое'];
+
+export function activityEdit({polar,suunto}, displayType, hidden=false) {
+  return {p_polar:polar?.id ?? null,p_suunto:suunto?.id ?? null,p_type:displayType || null,p_hidden:hidden};
+}
+
 function matches(polar, suunto) {
   if (!polar.clientId || polar.clientId !== suunto.clientId) return false;
   const sport = sports.get(suunto.activity);

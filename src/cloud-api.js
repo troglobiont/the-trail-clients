@@ -36,6 +36,7 @@ export function createCloudAPI({ url, key, request }) {
         response.status === 403 ? 'Этот аккаунт ещё не подключён к базе The.Trail' : 'Облако не приняло изменения');
       throw Object.assign(Error(message), { status: response.status });
     }
+    if (response.status===204) return null;
     return typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
   }
 
@@ -54,6 +55,7 @@ export function createCloudAPI({ url, key, request }) {
     knowledgeAdmin(role,person,decision,token) { return post('/rest/v1/rpc/trail_knowledge_admin',{p_role:role,p_person:person,p_decision:decision},token); },
     groupWeek(day, token) { return post('/rest/v1/rpc/trail_group_week_read',{p_day:day},token); },
     polarCalendar(token) { return post('/rest/v1/rpc/trail_polar_calendar',{},token); },
+    editActivity(change,token) { return post('/rest/v1/rpc/trail_activity_edit',change,token); },
     suuntoCalendar(token) { return post('/rest/v1/rpc/trail_suunto_calendar',{},token); },
     garmin(clientId, token) { return post('/functions/v1/trail-garmin',{clientId},token); },
     garminConnection(clientId, action, token) { return post('/functions/v1/trail-garmin-connect',{clientId,action},token); },

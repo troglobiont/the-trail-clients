@@ -109,6 +109,7 @@ export function createCloudSync({ store, api, vault, onChange = () => {}, onRece
     knowledgeAdmin: (role=null,person=null,decision=null) => request(token=>api.knowledgeAdmin(role,person,decision,token)),
     groupWeek: day => request(token=>api.groupWeek(day,token)),
     polarCalendar: () => request(token=>api.polarCalendar(token)),
+    editActivity: change => request(token=>api.editActivity(change,token)),
     suuntoCalendar: () => request(token=>api.suuntoCalendar(token)),
     garmin: clientId => request(token=>api.garmin(clientId,token)),
     garminConnection: (clientId,action) => request(token=>api.garminConnection(clientId,action,token)),
