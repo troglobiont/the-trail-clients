@@ -167,6 +167,10 @@ const trainingVenuesUI=createTrainingVenuesUI({state,el,append,button,row,field,
 const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,row,field,input,select,text,section,modal,commit,formatDate,navigate,openClient,message,venues:trainingVenuesUI,
   canNotifyTelegram:()=>Boolean(window.TrailNative?.telegram?.sendConfirmed),telegramConnectionForSend,
   sendCancellationOperation:(operation,{resumeOnly})=>sendTelegramOperation(operation,{direct:window.TrailNative?.telegram,service,resumeOnly}),
+  readZepp:async()=>{
+    await cloudReady;
+    return cloud&&cloud.state().status!=='disconnected'?cloud.zeppCalendar():[];
+  },
   readSuunto:async()=>{
     await cloudReady;
     return cloud&&cloud.state().status!=='disconnected'?cloud.suuntoCalendar():[];
@@ -2505,6 +2509,28 @@ function appearancePanel() {
   updateSelection();
   return panel;
 }
+function zeppSettings(){
+  const status=text('Доступ для владельца. Импортируются только завершённые тренировки.');
+  const runAction=async action=>{
+    try{
+      await cloudReady;
+      if(!cloud||!state().cloudSync?.owner)throw Error('Войди в облако THE.TRAIL.');
+      const result=await cloud.zeppAction(action);
+      if(action==='revoke'){status.textContent='Синхронизация отключена.';return;}
+      const url=new URL(result.url);
+      if(url.origin!=='https://user.zepp.com'||url.pathname!=='/oauth2/index.html'||!url.hash.startsWith('#/login?'))
+        throw Error('Проверь адрес Zepp.');
+      status.textContent='Подтверди доступ в Zepp и вернись в приложение.';
+      window.location.assign(url.href);
+    }catch(error){status.textContent=error.message;}
+  };
+  return section('Zepp / Amazfit','settings-zepp',[status,
+    button('Подключить Zepp',()=>runAction('start'),'primary'),
+    button('Отключить',()=>modal('Отключить Zepp?',form=>{
+      form.append(text('Новые тренировки перестанут загружаться.'));
+      return ()=>runAction('revoke');
+    },{saveLabel:'Отключить'}),'subtle')]);
+}
 function renderSettings(){
   const page=el('div',null,'stack-lg');
   const update=el('section',null,'stack settings-section');update.id='update-panel';
@@ -2527,6 +2553,7 @@ function renderSettings(){
     }
     return page;
   }
+  if(ui.role==='superadmin')sections.append(zeppSettings());
   const data=append(el('div',null,'stack'),text(Object.keys(state().clients).length+' человек · '+Object.keys(state().records).length+' записей · версия базы '+state().schemaVersion),
     row(button('Импортировать базу',()=>importDatabase()),button('Экспортировать резервную копию',()=>backup())),
     text('Резервная копия содержит клиентские сведения. Ключи подключений в неё не входят. При обновлении интерфейса база сохраняется.'));
