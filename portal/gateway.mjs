@@ -1,6 +1,6 @@
 import {askCoach} from '../src/core.js';
 import {hasExerciseGuide} from '../src/exercise-guides.js';
-import {athleteWeekStart,clientsState,guideKey,localDate,portalView,validDate,workoutKey} from './model.mjs';
+import {athleteWeekStart,clientsState,guideKey,localDate,portalView,suuntoActivities,validDate,workoutKey} from './model.mjs';
 
 const accessCookie = 'trail_athlete_access';
 const refreshCookie = 'trail_athlete_refresh';
@@ -62,7 +62,7 @@ function pathPrefix(value) {
   return value.replace(/\/$/,'');
 }
 
-export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,betaTester,closedBeta=false,sendCode,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
+export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken,assets,clubTester,betaTester,closedBeta=false,sendCode,suunto,now=()=>new Date(),fetcher=(...args)=>fetch(...args)}) {
   const knownOrigin=new URL(origin);
   const secure=knownOrigin.protocol==='https:';
   if (!secure&&!['localhost','127.0.0.1','[::1]'].includes(knownOrigin.hostname)) throw Error('HTTPS is required outside loopback');
@@ -99,7 +99,13 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     console.warn('Athlete portal RPC failed',name,r.status,r.result?.code||'unknown');
     fail(503,'unavailable');
   }
-  const invited=email=>(!betaTester || email===testerEmail) && rpc(closedBeta?'beta_allowed':'invited',{p_email:email});
+  async function invited(email,provision=false){
+    if(betaTester && email!==testerEmail)return false;
+    const permission=await rpc(closedBeta?'beta_allowed':'invited',{p_email:email});
+    if(permission||!provision||!closedBeta||!suunto)return permission;
+    if(!await rpc('suunto_invite',{p_email:email}))return null;
+    return rpc('beta_allowed',{p_email:email});
+  }
   async function identity(token) {
     if (!token || token.length>6000) fail(401,'sign_in');
     const r=await api(auth,'/user',{key:authKey,bearer:token,method:'GET'});
@@ -116,6 +122,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
   async function account(person,login=false){
     if(!closedBeta)return {mode:'athlete'};
     const result=await rpc('beta_state',{...principal(person),p_login:login});
+    if(login&&suunto&&result?.mode==='pending'&&await rpc('suunto_claim',principal(person)))return {mode:'athlete'};
     if(!['athlete','pending','lead'].includes(result?.mode))fail(403,'access_revoked');
     return result;
   }
@@ -133,7 +140,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
       const today=localDate(now());
       if (request.method==='POST' && path==='/api/auth/code') {
         const email=normalizedEmail((await body(request)).email);
-        const permission=await invited(email);
+        const permission=await invited(email,true);
         if(permission==='new'){
           // Supabase public signup stays disabled. Only the approved address can receive this code.
           if(await rpc('beta_reserve',{p_email:email})){
@@ -186,8 +193,44 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
           || url.searchParams.getAll('week').length>1) fail(400,'invalid_week');
         const access=await account(person);
         if(access.mode!=='athlete')return response(200,access);
-        const view=portalView(await source(person,week),{identity:person,week,today});
+        const snapshot=await source(person,week);
+        const view=portalView(snapshot,{identity:person,week,today});
+        if(closedBeta&&suunto){
+          const actor=await rpc('suunto_actor',principal(person));
+          if(actor){
+            const connection=await suunto({actor,week,action:'read'}).catch(()=>({unavailable:true}));
+            const {connected,lastSuccess,paused,issue,unavailable}=connection;
+            view.suunto={connected,lastSuccess,paused,issue,unavailable,owner:actor==='owner'};
+            if(actor==='owner')view.suunto.athlete=await rpc('suunto_admin',principal(person));
+            if(actor==='athlete')view.billing.unavailable=true;
+            view.calendar.activities=suuntoActivities(connection.workouts,week);
+          }else if(snapshot.clientId==='client-33')view.billing.unavailable=true;
+        }
         return response(200,access.admin?{...view,admin:true}:view);
+      }
+      if(closedBeta&&suunto&&request.method==='POST'&&path==='/api/admin/suunto'){
+        const person=await identity(requestToken(request,accessCookie));
+        if(!(await account(person)).admin)fail(403,'access_revoked');
+        const {enabled}=await body(request);
+        if(typeof enabled!=='boolean')fail(400,'invalid_request');
+        if(await rpc('suunto_actor',{...principal(person),p_enabled:enabled})!=='owner')fail(403,'access_revoked');
+        if(!enabled)await suunto({actor:'athlete',action:'disconnect'});
+        return response(200,{ok:true});
+      }
+      if(closedBeta&&suunto&&request.method==='POST'&&path==='/api/suunto'){
+        const person=await identity(requestToken(request,accessCookie));
+        if((await account(person)).mode!=='athlete'||await rpc('suunto_actor',principal(person))!=='athlete')
+          fail(403,'access_revoked');
+        const input=await body(request);
+        if(!['start','disconnect'].includes(input.action)||input.action==='start'&&input.consent!==true)
+          fail(400,'invalid_request');
+        const result=await suunto({actor:'athlete',action:input.action});
+        if(input.action==='disconnect')return response(200,{ok:result.ok===true});
+        const link=new URL(result.url);
+        if(link.origin!=='https://cloudapi-oauth.suunto.com'||link.pathname!=='/oauth/authorize'||
+          link.username||link.password||link.hash||!/^web-[a-f0-9]{64}$/.test(link.searchParams.get('state')||''))
+          fail(503,'unavailable');
+        return response(200,{url:link.href});
       }
       if(closedBeta&&request.method==='POST'&&path==='/api/access/request'){
         const person=await identity(requestToken(request,accessCookie));

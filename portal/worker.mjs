@@ -34,9 +34,10 @@ async function updateCalendar(env){
       redirect:'error',signal:AbortSignal.timeout(10000),body:JSON.stringify(body)});
     if(!response.ok)throw Error('Portal calendar database returned '+response.status);
     const result=await response.json();
-    if(clubOnly&&name.endsWith('calendar_input')&&
-       (result?.grants?.length!==1||result.grants[0].user!==env.PORTAL_CALENDAR_TESTER))
-      throw Error('Unexpected beta audience');
+    if(clubOnly&&name.endsWith('calendar_input')){
+      result.grants=result.grants.filter(grant=>grant.user===env.PORTAL_CALENDAR_TESTER);
+      if(result.grants.length!==1)throw Error('Unexpected beta audience');
+    }
     return result;
   };
   const send=resendTransport({token:env.PORTAL_MAIL_TOKEN,from:env.PORTAL_MAIL_FROM,fetcher:(...args)=>fetch(...args)});
@@ -56,9 +57,33 @@ async function updateCalendar(env){
 }
 
 
+function suuntoBridge(env){
+  if(env.PORTAL_MODE!=='beta'||env.PORTAL_BETA_LOGIN!=='closed-enrollment'||!env.PORTAL_SUUNTO_TOKEN)return;
+  return async data=>{
+    const response=await fetch('https://hguyopotuhgxoxjivztd.supabase.co/functions/v1/trail-suunto/portal',{
+      method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
+      headers:{'Content-Type':'application/json','x-trail-suunto-portal':env.PORTAL_SUUNTO_TOKEN},
+      body:JSON.stringify(data)});
+    if(!response.ok)throw Error('Suunto unavailable');
+    return response.json();
+  };
+}
+async function updateSuunto(env){
+  const bridge=suuntoBridge(env);
+  if(!bridge||env.PORTAL_ENABLED!=='true')return;
+  const key=env.PORTAL_GATEWAY_TOKEN;
+  const access=await fetch(env.PORTAL_REST_URL+'/rpc/trail_athlete_portal_suunto_enabled',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+    headers:{apikey:key,...(!key.startsWith('sb_')&&{Authorization:'Bearer '+key}),'Content-Type':'application/json'},
+    body:JSON.stringify({p_owner:env.PORTAL_CALENDAR_OWNER})});
+  if(access.ok&&await access.json()===true)await bridge({action:'sync',actor:'athlete'});
+}
 const guides={'kickstand-rdl':kickstand,step,'seated-calf-raise':calf,'farmer-carry':carry,deadbug};
 export default {
-  scheduled(_event,env,ctx){ctx.waitUntil(updateCalendar(env));},
+  scheduled(event,env,ctx){
+    ctx.waitUntil(updateCalendar(env));
+    if(new Date(event.scheduledTime).getUTCMinutes()%30===0)ctx.waitUntil(updateSuunto(env));
+  },
   async fetch(request, env) {
     const requestURL=new URL(request.url);
     if (requestURL.protocol!=='https:') {
@@ -78,7 +103,7 @@ export default {
     if (!['beta','stable'].includes(env.PORTAL_MODE) || env.PORTAL_ENABLED!=='true') return new Response('Кабинет готовится к запуску.',{status:503,headers:{'Cache-Control':'no-store'}});
     const origin=env.PORTAL_ORIGIN;
     const app=createPortalApp({origin,authURL:env.PORTAL_AUTH_URL,restURL:env.PORTAL_REST_URL,
-      closedBeta,betaTester:emailOnly&&!closedBeta ? {id:env.PORTAL_CALENDAR_TESTER,email:env.PORTAL_CALENDAR_RECIPIENT} : undefined,
+      closedBeta,suunto:suuntoBridge(env),betaTester:emailOnly&&!closedBeta ? {id:env.PORTAL_CALENDAR_TESTER,email:env.PORTAL_CALENDAR_RECIPIENT} : undefined,
       sendCode:closedBeta?resendTransport({token:env.PORTAL_MAIL_TOKEN,from:env.PORTAL_MAIL_FROM}):undefined,
       clubTester:beta && env.PORTAL_CALENDAR_ENABLED==='true' ? env.PORTAL_CALENDAR_TESTER : undefined,
       authKey:env.PORTAL_AUTH_KEY,gatewayToken:env.PORTAL_GATEWAY_TOKEN,assets:key=>guides[key]},

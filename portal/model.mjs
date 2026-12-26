@@ -88,6 +88,19 @@ function plans(source, client) {
   });
 }
 
+export function suuntoActivities(rows,week){
+  const sports={0:'Ходьба',1:'Бег',2:'Велосипед',11:'Поход',21:'Плавание',22:'Трейл',24:'Скандинавская ходьба',53:'Беговая дорожка'};
+  if(!Array.isArray(rows))return [];
+  return rows.flatMap(row=>{
+    const start=new Date(row.start);
+    if(!Number.isFinite(+start)||!Number.isFinite(row.seconds)||row.seconds<=0)return [];
+    const day=localDate(start);
+    if(day<week||day>addDays(week,6))return [];
+    return [{day,start:start.toISOString(),title:sports[row.activity]||'Тренировка',
+      seconds:Math.round(row.seconds),meters:row.meters,bpm:row.bpm}];
+  });
+}
+
 export function portalView(source,{identity,week,today=localDate()}){
   const state = clientsState(source);
   const client = state.clients[source.clientId];

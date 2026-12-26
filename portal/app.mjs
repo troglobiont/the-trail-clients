@@ -123,6 +123,11 @@ function calendarPage(){
       button('Мой план',()=>{location.hash='#calendar/'+from;},group?'subtle':'primary'),
       button('Расписание группы',()=>{location.hash='#calendar/'+from+'/group';},group?'primary':'subtle')),
     ...entries.map(itemLink),!entries.length&&card(text(view.profile.paused?'Тренировочный план на паузе.':'На эту неделю тренировок пока нет.')),
+    !group&&view.calendar.activities?.length&&card(el('h2','Выполнено · Suunto'),
+      ...view.calendar.activities.map(item=>append(el('div',null,'stack'),el('strong',item.title),
+        text([date(item.day),timeLabel.format(new Date(item.start)),Math.floor(item.seconds/60)+' мин '+item.seconds%60+' с',
+          item.meters!=null&&item.meters.toLocaleString('ru-RU',{maximumFractionDigits:2})+' м',
+          item.bpm&&item.bpm+' уд/мин'].filter(Boolean).join(' · '),'muted small')))),
     !view.calendar.available&&!view.profile.paused&&text('Клубное расписание этой недели недоступно.','muted'));
 }
 const resultLabels={completed:'Выполнено',partial:'Выполнено частично',skipped:'Пропущено'};
@@ -154,6 +159,7 @@ function trainingPage(item){
   return stack(...sections);
 }
 function paymentsPage(){
+  if(view.billing.unavailable)return stack(heading('Оплаты'),card(text('Данные об оплатах пока недоступны в бете.')));
   const sums=amounts=>Object.entries(amounts).map(([currency,total])=>money(total,currency)).join(' · ');
   const state={paid:'Месяц оплачен',pending:'Ожидается оплата',overdue:'Просрочено',none:'Нет начисления'};
   return stack(heading('Оплаты'),...view.billing.tariffs.map(service=>card(el('h2',service.title),
@@ -318,10 +324,52 @@ function leadsPage(){
   queueMicrotask(refresh);
   return stack(link('‹ К профилю','#profile'),heading('Лиды'),list);
 }
+function syncPage(){
+  const source=view.suunto;
+  const info=source.unavailable?'Временно недоступно':source.paused?'Импорт приостановлен':
+    source.issue==='reauthorize'?'Нужно подключить заново':source.issue?'Повторим синхронизацию автоматически':
+    source.connected?'Подключён':'Не подключён';
+  const box=card(el('h2','Suunto App'),el('span',info,'tag'),
+    source.lastSuccess&&text('Обновлено · '+new Date(source.lastSuccess).toLocaleString('ru-RU',{timeZone:TIMEZONE}),'muted small'));
+  if(!source.owner&&!source.unavailable){
+    if(!source.connected||source.issue==='reauthorize'){
+      const form=el('form');
+      const consent=el('input');consent.type='checkbox';consent.required=true;
+      form.append(text('THE.TRAIL будет получать новые тренировки из Suunto. В твоём календаре появятся время, вид активности, длительность, дистанция и средний пульс, если он есть.'),
+        append(el('label',null,'row'),consent,el('span','Разрешаю импорт и хранение этих данных')),
+        link('Политика конфиденциальности','https://thetrail.space/app-privacy'));
+      submit(form,'Подключить Suunto',async()=>{
+        const {url}=await api('/api/suunto',{action:'start',consent:consent.checked});
+        if(form.isConnected)location.assign(url);
+      });
+      box.append(form);
+    }
+    if(source.connected)box.append(button('Отключить Suunto',async()=>{
+      if(!confirm('Остановить импорт и удалить тренировки Suunto из этого кабинета?'))return;
+      try{await api('/api/suunto',{action:'disconnect'});await load(view.week);}
+      catch(error){status(error.message);}
+    },'subtle'));
+  }
+  return stack(link('‹ К профилю','#profile'),heading('Настройки'),el('h2','Синхронизация аккаунтов'),box,
+    button('Обновить',()=>load(view.week),'subtle'));
+}
+function integrationsPage(){
+  const access=view.suunto.athlete;
+  return stack(link('‹ К профилю','#profile'),heading('Интеграции'),card(el('h2','Suunto App'),
+    text('Сергей Шелковой · '+(view.suunto.connected?'Подключён':'Проверь подключение')),
+    text('Вячеслав Ефимов · '+(access.enabled?(access.joined?'Доступ открыт':'Ожидает входа по почте'):'Доступ закрыт')),
+    button(access.enabled?'Закрыть доступ к Suunto':'Разрешить подключение',async()=>{
+      if(access.enabled&&!confirm('Отключить Suunto у Вячеслава и удалить импортированные данные из беты?'))return;
+      try{await api('/api/admin/suunto',{enabled:!access.enabled});await load(view.week);}
+      catch(error){status(error.message);}
+    },'subtle')));
+}
 function profilePage(){
   return stack(heading('Мой профиль'),card(el('strong',view.profile.name),text(view.profile.email,'muted break'),
     el('span',view.profile.paused?'На паузе':'Кабинет спортсмена','tag')),
     view.admin&&clubShortcut('Лиды','Суперадмин · заявки и доступы','#admin/leads'),
+    view.admin&&view.suunto?.athlete&&clubShortcut('Интеграции','Доступ к Suunto App','#admin/suunto'),
+    view.suunto&&clubShortcut('Настройки','Синхронизация аккаунтов','#settings'),
     !view.profile.paused&&clubShortcut('Тесты','Подтверждённые результаты','#tests'),
     card(text('Договор и условия ведения можно запросить у тренера.'),link('Спросить тренера','#coach')),
     signOut());
@@ -344,6 +392,8 @@ function render(){
   const {section,param}=route();
   let page;
   if (section==='admin'&&param==='leads'&&view.admin)page=leadsPage();
+  else if(section==='admin'&&param==='suunto'&&view.admin&&view.suunto?.athlete)page=integrationsPage();
+  else if(section==='settings'&&view.suunto)page=syncPage();
   else if (section==='training') {
     let key;
     try{key=decodeURIComponent(param||'');}catch{}
@@ -354,7 +404,7 @@ function render(){
   else page=({calendar:calendarPage,payments:paymentsPage,profile:profilePage,coach:coachPage,club:clubPage,today:todayPage}[section]||todayPage)();
   navigation.hidden=coachLink.hidden=false;
   for(const item of navigation.querySelectorAll('a')){
-    if(item.hash==='#'+(section==='training'?'calendar':section==='tests'?'profile':section||'today'))item.setAttribute('aria-current','page');
+    if(item.hash==='#'+(section==='training'?'calendar':['tests','settings','admin'].includes(section)?'profile':section||'today'))item.setAttribute('aria-current','page');
     else item.removeAttribute('aria-current');
   }
   root.replaceChildren(page);
@@ -367,7 +417,7 @@ async function load(week,{quiet=false}={}){
       const next=await api('/api/me'+(week?'?week='+encodeURIComponent(week):''));
       if(revision===current){
         const keep=quiet&&view?.admin===next.admin&&view?.mode===next.mode&&view?.request===next.request&&
-          (location.hash==='#admin/leads'||next.mode||root.querySelector('dialog[open], form:focus-within'));
+          (location.hash==='#admin/leads'||next.mode||root.querySelector('dialog[open], form:focus-within, form input:checked'));
         view=next;if(!keep)render();
       }
     } catch(error) {
