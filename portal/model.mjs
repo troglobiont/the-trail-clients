@@ -5,11 +5,12 @@ import {athleteWeekStart, combineAthleteWeek} from '../src/training-calendar-ui.
 import {athleteQuestions} from '../src/core.js';
 import {addDays, localDate, validDate} from '../src/model-utils.js';
 import {coachContact, coachQuestionRecipients} from '../src/role-preview.js';
-import {parseTrainingAssignment} from '../src/training-assignment.js';
+import {parseTrainingAssignment, visibleTrainingAssignment} from '../src/training-assignment.js';
 
 export {athleteWeekStart, localDate, validDate};
 export const guideKey = /^[a-z-]{1,40}$/;
 export const workoutKey = /^(\d{4}-\d\d-\d\d)\.(\d{1,24})$/;
+const matchingSports={run:[1,22,53],bike:[2],swim:[21],walk:[0],hike:[11]};
 const currencyTotals = totals => Object.fromEntries(CURRENCIES
   .filter(currency => Number.isSafeInteger(totals?.[currency]) && totals[currency] > 0)
   .map(currency => [currency, totals[currency]]));
@@ -78,7 +79,7 @@ function visibleMeetings(state, source, week, today, clubOnly) {
 function plans(source, client) {
   if (client.status!=='Активный') return [];
   return source.weeks.flatMap(week => {
-    const plan = parseTrainingAssignment(JSON.stringify(week));
+    const plan = visibleTrainingAssignment(parseTrainingAssignment(JSON.stringify(week)));
     if (plan.athleteId !== client.athlete?.trainingPeaksId) return [];
     return plan.sessions.map(session => {
       const result = source.results.find(row=>row.weekStart===plan.weekStart && row.workoutId===session.id);
@@ -97,8 +98,39 @@ export function suuntoActivities(rows,week){
     const day=localDate(start);
     if(day<week||day>addDays(week,6))return [];
     return [{day,start:start.toISOString(),title:sports[row.activity]||'Тренировка',
+      id:typeof row.id==='string' && /^[a-f0-9]{64}$/.test(row.id)?row.id:undefined, activity:row.activity,
       seconds:Math.round(row.seconds),meters:row.meters,bpm:row.bpm}];
   });
+}
+
+// Require a single workout on each side. A short device test must not complete a long run.
+export function matchSuunto(calendar,week,links){
+  const {sessions,activities}=calendar;
+  const plans=sessions.filter(item=>item.resultId?.startsWith(week+'.'));
+  const suggestions=[];
+  for(const fact of activities){
+    const saved=links.find(link=>link.activity===fact.id);
+    if(saved){
+      if(plans.some(item=>item.resultId===saved.plan)){
+        fact.plan=saved.plan;
+        fact.auto=saved.auto;
+      }
+      continue;
+    }
+    if(!fact.id||activities.filter(item=>item.day===fact.day).length!==1)continue;
+    const day=plans.filter(item=>item.day===fact.day);
+    const plan=day[0];
+    if(day.length!==1||plan.result||links.some(link=>link.plan===plan.resultId))continue;
+    if(!matchingSports[plan.sport?.toLowerCase()]?.includes(fact.activity))continue;
+    const time=/^(\d+):([0-5]\d):([0-5]\d)$/.exec(plan.duration);
+    if(!time)continue;
+    const seconds=Number(time[1])*3600+Number(time[2])*60+Number(time[3]);
+    if(!seconds||Math.abs(fact.seconds-seconds)>seconds*0.3)continue;
+    const km=Number(String(plan.distance).replace(',','.'));
+    if(km>0&&fact.meters!=null&&Math.abs(fact.meters-km*1000)>km*300)continue;
+    suggestions.push({activity:fact.id,plan:plan.resultId});
+  }
+  return suggestions;
 }
 
 export function portalView(source,{identity,week,today=localDate()}){
@@ -117,7 +149,7 @@ export function portalView(source,{identity,week,today=localDate()}){
     const linked = report && workoutKey.test(report.id);
     const plan=item.trainingPeaks;
     return {id:item.id,day:item.day,title:item.title,description:item.description,kind:item.kind,
-      duration:plan?.duration, distance:plan?.planned.find(row=>row.name==='Distance')?.value, builder:plan?.builder,
+      sport:plan?.sport, duration:plan?.duration, distance:plan?.planned.find(row=>row.name==='Distance')?.value, builder:plan?.builder,
       start:item.start,end:item.end,location:item.location,coach:item.coach,booking:item.booking,cancelled:item.cancelled,
       guides:item.exerciseGuides || [], guideId:linked?report.id:undefined, result:report?.result,
       resultId:linked && !(report.kind==='external'||report.kind==='weekly-report') && !item.cancelled && item.day<=today ? report.id : undefined};

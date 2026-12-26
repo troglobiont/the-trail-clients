@@ -9,6 +9,8 @@ nav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:min(100%,7
 nav a{padding:8px 1px;min-height:44px;text-align:center;display:grid;place-content:center;border-radius:8px;text-decoration:none;font-size:clamp(.75rem,3.5vw,.93rem)}nav a[aria-current=page]{font-weight:720;background:var(--tint)}
 .notice{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(62px + env(safe-area-inset-bottom));max-width:min(90vw,600px);width:max-content;z-index:3;background:var(--accent);color:var(--inverse);padding:8px 12px;border-radius:9px}
 .item{display:grid;gap:2px;text-align:left;padding:11px;text-decoration:none;color:var(--text);width:100%;min-height:47px}
+.fact{background:var(--tint);color:var(--accent);padding:8px 10px;border-radius:9px;margin-top:5px}
+.training-exercise-dialog select{width:100%;min-width:0;text-overflow:ellipsis}
 .training-exercise-guides{display:grid;gap:8px}.training-exercise-guide{width:100%;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.training-exercise-guide p{font-size:.88rem;color:var(--muted)}.training-exercise-dialog{width:min(94vw,560px);max-height:91dvh;padding:14px;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:auto}.training-exercise-dialog::backdrop{background:#0008}.training-exercise-photo{display:block;width:100%;height:auto;margin-block:10px}.training-exercise-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:.88rem}.training-exercise-dialog button[aria-pressed=true]{background:var(--tint)}
 summary{cursor:pointer;color:var(--accent);min-height:44px;padding-block:10px;font-weight:650}
 

@@ -1,6 +1,6 @@
 import {askCoach} from '../src/core.js';
 import {hasExerciseGuide} from '../src/exercise-guides.js';
-import {athleteWeekStart,clientsState,guideKey,localDate,portalView,suuntoActivities,validDate,workoutKey} from './model.mjs';
+import {athleteWeekStart,clientsState,guideKey,localDate,matchSuunto,portalView,suuntoActivities,validDate,workoutKey} from './model.mjs';
 
 const accessCookie = 'trail_athlete_access';
 const refreshCookie = 'trail_athlete_refresh';
@@ -96,6 +96,7 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
     if (r.ok) return r.result;
     if (r.result?.code==='42501') fail(403,'access_revoked');
     if (r.result?.code==='P0002') fail(404,'not_found');
+    if (r.result?.code==='23505') fail(409,'try_again');
     console.warn('Athlete portal RPC failed',name,r.status,r.result?.code||'unknown');
     fail(503,'unavailable');
   }
@@ -119,6 +120,36 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
   }
   const principal = ({p_user,p_session}) => ({p_user,p_session});
   const source=(person,week)=>rpc('source',{...principal(person),p_week:week});
+  async function suuntoCalendar(person,view,actor,change){
+    const {week,calendar}=view;
+    const connection=await suunto({actor,week,action:'read'}).catch(()=>({unavailable:true}));
+    const {connected,lastSuccess,paused,issue,unavailable}=connection;
+    view.suunto={connected,lastSuccess,paused,issue,unavailable,owner:actor==='owner'};
+    if(actor==='owner')view.suunto.athlete=await rpc('suunto_admin',principal(person));
+    if(actor==='athlete')view.billing.unavailable=true;
+    calendar.activities=suuntoActivities(connection.workouts,week);
+    const save=(changes,auto=false)=>rpc('suunto_links',{
+      ...principal(person),p_week:week,p_changes:changes,p_auto:auto
+    });
+    if(change){
+      const {activity,plan}=change;
+      if(!activity||!calendar.activities.some(item=>item.id===activity&&item.day<=view.today)||
+          (plan!==null&&!calendar.sessions.some(item=>item.resultId===plan&&plan?.startsWith(week+'.'))))
+        fail(404,'not_found');
+      await save([{activity,plan}]);
+      return;
+    }
+    if(!calendar.activities.some(item=>item.id))return;
+    const links=await save([]);
+    const suggestions=matchSuunto(calendar,week,links);
+    if(suggestions.length){
+      try{matchSuunto(calendar,week,await save(suggestions,true));}
+      catch(error){
+        if(error.status!==409)throw error;
+        matchSuunto(calendar,week,await save([]));
+      }
+    }
+  }
   async function account(person,login=false){
     if(!closedBeta)return {mode:'athlete'};
     const result=await rpc('beta_state',{...principal(person),p_login:login});
@@ -198,15 +229,23 @@ export function createPortalGateway({origin,authURL,restURL,authKey,gatewayToken
         if(closedBeta&&suunto){
           const actor=await rpc('suunto_actor',principal(person));
           if(actor){
-            const connection=await suunto({actor,week,action:'read'}).catch(()=>({unavailable:true}));
-            const {connected,lastSuccess,paused,issue,unavailable}=connection;
-            view.suunto={connected,lastSuccess,paused,issue,unavailable,owner:actor==='owner'};
-            if(actor==='owner')view.suunto.athlete=await rpc('suunto_admin',principal(person));
-            if(actor==='athlete')view.billing.unavailable=true;
-            view.calendar.activities=suuntoActivities(connection.workouts,week);
+            await suuntoCalendar(person,view,actor);
           }else if(snapshot.clientId==='client-33')view.billing.unavailable=true;
         }
         return response(200,access.admin?{...view,admin:true}:view);
+      }
+      if(closedBeta&&suunto&&request.method==='POST'&&path==='/api/suunto/plan'){
+        const person=await identity(requestToken(request,accessCookie));
+        const access=await account(person);
+        if(access.mode!=='athlete')fail(403,'access_revoked');
+        const actor=await rpc('suunto_actor',principal(person));
+        if(!actor)fail(403,'access_revoked');
+        const {week,activity,plan}=await body(request);
+        if(!validDate(week)||week!==athleteWeekStart(week)||typeof activity!=='string'||
+            (plan!==null&&(typeof plan!=='string'||!workoutKey.test(plan))))fail(400,'invalid_request');
+        const view=portalView(await source(person,week),{identity:person,week,today});
+        await suuntoCalendar(person,view,actor,{activity,plan});
+        return response(200,{ok:true});
       }
       if(closedBeta&&suunto&&request.method==='POST'&&path==='/api/admin/suunto'){
         const person=await identity(requestToken(request,accessCookie));

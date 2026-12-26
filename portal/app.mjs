@@ -92,11 +92,26 @@ function login(){
     text(accessMessage || (isCode?'Если доступ открыт, код придёт на '+authEmail+'.':'Введи почту, чтобы получить одноразовый код.'),'muted break'),
     form,isCode&&button('Изменить почту или запросить код снова',()=>{loginStep='email';render();},'subtle'));
 }
-function itemLink(item){
-  const suffix=[date(item.day),item.start&&timeLabel.format(new Date(item.start)),item.location,item.duration,
+function factDetails(item,withDate=true){
+  const duration=Math.floor(item.seconds/60)+' мин '+item.seconds%60+' с';
+  const distance=item.meters!=null&&item.meters.toLocaleString('ru-RU',{maximumFractionDigits:2})+' м';
+  return [withDate&&date(item.day),withDate&&timeLabel.format(new Date(item.start)),item.title,duration,distance,
+    item.bpm&&item.bpm+' уд/мин'].filter(Boolean).join(' · ');
+}
+function linkedFact(item){
+  return item.resultId&&view.calendar.activities?.find(fact=>fact.plan===item.resultId);
+}
+function planSummary(item){
+  return [date(item.day),item.start&&timeLabel.format(new Date(item.start)),item.location,item.duration,
     item.distance&&item.distance+' км'].filter(Boolean).join(' · ');
+}
+function itemLink(item){
+  const fact=linkedFact(item);
+  const suffix=planSummary(item);
   return append(link('', '#training/'+encodeURIComponent(item.id),'item card'),el('strong',item.title),
-    text(suffix,'muted small'),item.cancelled&&text('Отменена','error small'),item.result&&text('Отметка отправлена','muted small'));
+    text(fact?'План · '+suffix:suffix,'muted small'),
+    fact&&text('Suunto · '+factDetails(fact),'fact small'),
+    item.cancelled&&text('Отменена','error small'),item.result&&text('Отметка отправлена','muted small'));
 }
 function todayPage(){
   const list=view.calendar.sessions.filter(item=>item.kind!=='weekly-report'&&item.day>=view.today);
@@ -112,22 +127,68 @@ function todayPage(){
       text(view.questions.find(item=>item.answer).answer.text,'description')),
     view.billing.tariffs.find(item=>item.due)&&link('Оплаты · следующий срок '+date(view.billing.tariffs.find(item=>item.due).due),'#payments','item card'));
 }
+function choosePlan(fact){
+  const week=view.week;
+  const select=el('select');
+  select.required=true;
+  const placeholder=el('option','Выбери занятие');placeholder.value='';select.append(placeholder);
+  for(const item of view.calendar.sessions){
+    if(!item.resultId?.startsWith(week+'.')||linkedFact(item))continue;
+    const option=el('option',[date(item.day),item.title,item.duration].filter(Boolean).join(' · '));
+    option.value=item.resultId;
+    select.append(option);
+  }
+  const dialog=el('dialog',null,'training-exercise-dialog');
+  const close=()=>dialog.close();
+  dialog.addEventListener('close',()=>dialog.remove());
+  const form=el('form',null,'stack');
+  const save=async plan=>{
+    await api('/api/suunto/plan',{week,activity:fact.id,plan});
+    close();
+    await load(week);
+  };
+  if(select.options.length>1){
+    form.append(field('Занятие на этой неделе',select));
+    submit(form,'Привязать',()=>save(select.value));
+  }else form.append(text('На этой неделе нет свободных занятий.'));
+  if(fact.plan){
+    const detach=button('Отвязать',async()=>{
+      detach.disabled=true;
+      try{await save(null);}catch(error){status(error.message);detach.disabled=false;}
+    });
+    form.append(detach);
+  }
+  root.append(append(dialog,stack(heading(fact.plan?'Изменить привязку':'Выбрать занятие'),
+    text('Suunto · '+factDetails(fact)),form,button('Закрыть',close,'subtle'))));
+  dialog.showModal();
+}
 function calendarPage(){
   const from=view.week,to=addDays(from,6);
   const group=location.hash.endsWith('/group');
+  const coach=location.hash.endsWith('/coach')&&view.admin&&view.suunto?.owner;
   const entries=view.calendar.sessions.filter(item=>item.day>=from&&item.day<=to&&(item.kind==='group')===group);
-  const change=days=>{location.hash='#calendar/'+addDays(from,days)+(group?'/group':'');};
-  return stack(heading('Календарь'),append(el('div',null,'row between'),button('‹ Назад',()=>change(-7)),
+  const change=days=>{location.hash='#calendar/'+addDays(from,days)+(group?'/group':coach?'/coach':'');};
+  const unlinked=view.calendar.activities?.filter(item=>!item.plan)||[];
+  return stack(heading(coach?'Календарь тренера':'Календарь'),coach&&text(view.profile.name,'muted'),
+    append(el('div',null,'row between'),button('‹ Назад',()=>change(-7)),
     el('strong',date(from)+' — '+date(to)),button('Дальше ›',()=>change(7))),
-    append(el('div',null,'row'),
+    !coach&&append(el('div',null,'row'),
       button('Мой план',()=>{location.hash='#calendar/'+from;},group?'subtle':'primary'),
       button('Расписание группы',()=>{location.hash='#calendar/'+from+'/group';},group?'primary':'subtle')),
-    ...entries.map(itemLink),!entries.length&&card(text(view.profile.paused?'Тренировочный план на паузе.':'На эту неделю тренировок пока нет.')),
-    !group&&view.calendar.activities?.length&&card(el('h2','Выполнено · Suunto'),
-      ...view.calendar.activities.map(item=>append(el('div',null,'stack'),el('strong',item.title),
-        text([date(item.day),timeLabel.format(new Date(item.start)),Math.floor(item.seconds/60)+' мин '+item.seconds%60+' с',
-          item.meters!=null&&item.meters.toLocaleString('ru-RU',{maximumFractionDigits:2})+' м',
-          item.bpm&&item.bpm+' уд/мин'].filter(Boolean).join(' · '),'muted small')))),
+    ...entries.map(item=>{
+      if(!coach)return itemLink(item);
+      const fact=linkedFact(item);
+      return card(el('strong',item.title),text((item.resultId?'План · ':'')+planSummary(item),'muted small'),
+        item.result&&text([resultLabels[item.result.status],item.result.comment].filter(Boolean).join(' · ')),
+        fact&&text('Suunto · '+factDetails(fact),'fact small'),
+        fact&&button('Изменить привязку',()=>choosePlan(fact)));
+    }),!entries.length&&card(text(view.profile.paused?'Тренировочный план на паузе.':'На эту неделю тренировок пока нет.')),
+    !group&&unlinked.length&&el('h2','Suunto · без привязки'),
+    ...(!group?unlinked.map(item=>card(el('strong',date(item.day)+' · '+timeLabel.format(new Date(item.start))),
+      text(factDetails(item,false),'muted small'),
+      item.id&&item.day<=view.today&&button('Выбрать занятие',()=>choosePlan(item),'subtle'))):[]),
+    coach&&link('К моему плану','#calendar/'+from),
+    !coach&&!group&&view.admin&&view.suunto?.owner&&link('Календарь тренера','#calendar/'+from+'/coach'),
     !view.calendar.available&&!view.profile.paused&&text('Клубное расписание этой недели недоступно.','muted'));
 }
 const resultLabels={completed:'Выполнено',partial:'Выполнено частично',skipped:'Пропущено'};
@@ -138,6 +199,9 @@ function trainingPage(item){
     text([date(item.day),item.start&&timeLabel.format(new Date(item.start)),item.location,item.coach].filter(Boolean).join(' · '),'muted'),
     item.cancelled&&text('Тренировка отменена','error'),
     item.description&&card(el('h2','Задание'),text(item.description,'description'))];
+  const fact=linkedFact(item);
+  if(fact)sections.splice(3,0,card(el('h2','Suunto · '+(fact.auto?'Автоматически':'Вручную')),
+    text(factDetails(fact),'fact'),button('Изменить привязку',()=>choosePlan(fact))));
   if(item.builder?.length)sections.push(card(el('h2','Структура тренировки'),
     ...item.builder.map(step=>text([step.name,step.prescription,step.zone,step.details].filter(Boolean).join(' · '),'description'))));
   if (item.guides.length && item.guideId) sections.push(exerciseGuidePanel({el,append,button,text},item.guides,
@@ -368,6 +432,7 @@ function profilePage(){
   return stack(heading('Мой профиль'),card(el('strong',view.profile.name),text(view.profile.email,'muted break'),
     el('span',view.profile.paused?'На паузе':'Кабинет спортсмена','tag')),
     view.admin&&clubShortcut('Лиды','Суперадмин · заявки и доступы','#admin/leads'),
+    view.admin&&view.suunto?.owner&&clubShortcut('Календарь тренера',view.profile.name,'#calendar/'+view.week+'/coach'),
     view.admin&&view.suunto?.athlete&&clubShortcut('Интеграции','Доступ к Suunto App','#admin/suunto'),
     view.suunto&&clubShortcut('Настройки','Синхронизация аккаунтов','#settings'),
     !view.profile.paused&&clubShortcut('Тесты','Подтверждённые результаты','#tests'),
