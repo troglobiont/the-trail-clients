@@ -82,7 +82,8 @@ const guides={'kickstand-rdl':kickstand,step,'seated-calf-raise':calf,'farmer-ca
 export default {
   scheduled(event,env,ctx){
     ctx.waitUntil(updateCalendar(env));
-    if(new Date(event.scheduledTime).getUTCMinutes()%30===0)ctx.waitUntil(updateSuunto(env));
+    // Share the five-minute calendar trigger, but use only eight Suunto checks a day.
+    if(event.scheduledTime%(3*60*60*1000)===0)ctx.waitUntil(updateSuunto(env));
   },
   async fetch(request, env) {
     const requestURL=new URL(request.url);
