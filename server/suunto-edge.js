@@ -70,7 +70,7 @@ export function createSuuntoHandler({env, fetch:request = fetch, now = Date.now}
     const callback = path === '/oauth/callback';
     if (req.method === 'OPTIONS') return new Response(null, {status:204, headers});
     if (path === '/status' && req.method === 'GET') return reply({status:'ok'});
-    if (!callback && !['/oauth/start','/workouts/preview','/workouts/sync'].includes(path)) return reply({error:'not_found'},404);
+    if (!callback && !['/portal','/oauth/start','/workouts/preview','/workouts/sync'].includes(path)) return reply({error:'not_found'},404);
     if (req.method !== (callback ? 'GET' : 'POST')) return reply({error:'method'},405);
     try {
       const config = JSON.parse(env('TRAIL_SUUNTO_CONFIG'));
@@ -78,6 +78,9 @@ export function createSuuntoHandler({env, fetch:request = fetch, now = Date.now}
       const admin = env('SUPABASE_SERVICE_ROLE_KEY');
       if (!config.owner || !config.clientId || !config.clientSecret || !config.subscriptionKey ||
           !/^[a-f0-9]{64}$/i.test(config.encryptionKey)) throw Error('Invalid config');
+      if(path==='/portal'||callback&&url.searchParams.get('state')?.startsWith('web-')){
+        return await webSuunto(req,url,{...config,base,admin},send,now);
+      }
       const redirect_uri = base + prefix + '/oauth/callback';
       const db = async (method, params, body) => {
         const response = await send(base + '/rest/v1/trail_suunto_pilot?' + new URLSearchParams(params), {
@@ -200,4 +203,108 @@ export function createSuuntoHandler({env, fetch:request = fetch, now = Date.now}
     }
   };
 }
+// Only the closed web beta can request a connection. Owner credentials stay in the original pilot.
+function suuntoUser(access){
+  const value=access.split('.')[1]?.replaceAll('-','+').replaceAll('_','/');
+  const user=JSON.parse(atob(value)).user;
+  if(typeof user!=='string'||!user.trim())throw Error('Missing account identity');
+  return user.trim().toLowerCase();
+}
+
+async function webSuunto(req,url,config,send,now){
+  const base=config.base;
+  const redirect_uri=base+prefix+'/oauth/callback';
+  const rpc=async (action,data)=>{
+    const result=await send(base+'/rest/v1/rpc/trail_suunto_web',{method:'POST',
+      headers:{apikey:config.admin,Authorization:'Bearer '+config.admin,'Content-Type':'application/json'},
+      body:JSON.stringify({p_owner:config.owner,p_action:action,p_data:data})});
+    if(!result.ok)throw Error('Portal access denied');
+    return result.json();
+  };
+  const exchange=async params=>{
+    const result=await send(oauth+'token',{method:'POST',headers:{
+      Authorization:'Basic '+encode(encoder.encode(config.clientId+':'+config.clientSecret)),
+      'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params)});
+    if(!result.ok)throw Error('Authorization failed');
+    const token=await result.json();
+    if(!token.access_token||!(token.expires_in>0))throw Error('Invalid token');
+    return {access:token.access_token,refresh:token.refresh_token,expires:now()+token.expires_in*1000};
+  };
+  const athlete={...config,owner:config.owner+':client-33'};
+  const actor='athlete';
+  if(req.method==='GET'){
+    const state=url.searchParams.get('state'),code=url.searchParams.get('code');
+    if(!/^web-[0-9a-f]{64}$/.test(state)||!code)return reply('Подключение отменено.',400);
+    const pending=await rpc('redeem',{actor,state:await hash(state)});
+    if(!pending?.lease)return reply('Ссылка истекла. Начни заново в кабинете.',400);
+    const token=await exchange({grant_type:'authorization_code',code,redirect_uri});
+    const own=await credentials(config,pending.ownerCredentials,'decrypt');
+    const user=suuntoUser(token.access);
+    if(user===suuntoUser(own.access))return reply('Этот аккаунт уже подключён. Выбери свой аккаунт Suunto.',409);
+    const attached=await rpc('attach',{actor,lease:pending.lease,userHash:await hash(user),
+      credentials:await credentials(athlete,token,'encrypt')});
+    if(!attached)return reply('Нужен тот же аккаунт Suunto. Проверь вход.',409);
+    return new Response(null,{status:303,headers:{...headers,Location:'https://beta.thetrail.space/#settings'}});
+  }
+  const secret=req.headers.get('x-trail-suunto-portal');
+  if(!/^[a-f0-9]{64}$/.test(secret||''))return reply({error:'forbidden'},403);
+  const digest=await hash(secret);
+  const input=await req.json();
+  if(!['owner','athlete'].includes(input.actor))return reply({error:'forbidden'},403);
+  const auth={actor:input.actor,digest};
+  if(input.action==='read'){
+    if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(input.week))return reply({error:'week'},400);
+    return reply(await rpc('read',{...auth,week:input.week}));
+  }
+  if(input.actor!=='athlete')return reply({error:'forbidden'},403);
+  if(input.action==='start'){
+    const state='web-'+hex(crypto.getRandomValues(new Uint8Array(32)));
+    if(!await rpc('start',{...auth,state:await hash(state)}))return reply({error:'already_connected'},409);
+    const query=new URLSearchParams({response_type:'code',client_id:config.clientId,redirect_uri,state});
+    return reply({url:oauth+'authorize?'+query});
+  }
+  if(input.action==='disconnect')return reply({ok:await rpc('disconnect',auth)});
+  if(input.action!=='sync')return reply({error:'invalid'},400);
+  const claim=await rpc('claim',auth);
+  if(!claim)return reply({skipped:true});
+  const finish={...auth,lease:claim.lease};
+  let retry=1800;
+  try {
+    let token=await credentials(athlete,claim.credentials,'decrypt');
+    let refreshed=false;
+    async function renew(){
+      if(refreshed||!token.refresh)throw Error('reauthorize');
+      const next=await exchange({grant_type:'refresh_token',refresh_token:token.refresh});
+      if(await hash(suuntoUser(next.access))!==claim.userHash)throw Error('reauthorize');
+      token={...next,refresh:next.refresh||token.refresh};
+      finish.credentials=await credentials(athlete,token,'encrypt');
+      refreshed=true;
+    }
+    if(token.expires<=now()+60000)await renew();
+    const until=now(), rows=new Map();
+    for(let offset=0;offset<500;offset+=50){
+      const query=new URLSearchParams({since:claim.cursor-86400000,until,limit:50,offset,'filter-by-modification-time':'true'});
+      const request=()=>send('https://cloudapi.suunto.com/v3/workouts?'+query,{headers:{
+        Authorization:'Bearer '+token.access,'Ocp-Apim-Subscription-Key':config.subscriptionKey}});
+      let result=await request();
+      if(result.status===401){await renew();result=await request();}
+      if(result.status===429)retry=Math.max(3600,Number(result.headers.get('Retry-After'))||0);
+      if(!result.ok)throw Error('retry');
+      const list=workoutList(await result.json());
+      for(const workout of list){
+        const {key,start,seconds,meters,bpm,activity}=fact(workout);
+        if(Date.parse(start)>=claim.cursor-86400000)rows.set(key,{start,seconds,meters,bpm,activity});
+      }
+      if(list.length<50){
+        await rpc('finish',{...finish,workouts:Object.fromEntries(rows),cursor:until});
+        return reply({ok:true});
+      }
+    }
+    throw Error('Incomplete page');
+  }catch(error){
+    await rpc('finish',{...finish,issue:error.message==='reauthorize'?'reauthorize':'retry',retry});
+    return reply({error:'sync'},502);
+  }
+}
+
 if (typeof Deno !== 'undefined') Deno.serve(createSuuntoHandler({env:name => Deno.env.get(name)}));

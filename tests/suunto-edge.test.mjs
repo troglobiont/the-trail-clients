@@ -88,3 +88,49 @@ test('automatic sync refreshes credentials, imports the first walk once and read
   assert.equal(stored.get('run').bpm,133);
   assert.equal(refreshes,1);
 });
+
+test('Portal authorization uses a one-time athlete state and leaves the existing owner connection untouched',async()=>{
+  const base='https://example.supabase.co';
+  const config={owner:'owner',clientId:'id',clientSecret:'secret',subscriptionKey:'key',encryptionKey:'ab'.repeat(32)};
+  const env=name=>name==='TRAIL_SUUNTO_CONFIG'?JSON.stringify(config):base;
+  const token=user=>'header.'+btoa(JSON.stringify({user}))+'.signature';
+  let ownerRow={},pending,attachment,account='owner';
+  const handler=createSuuntoHandler({env,fetch:async(url,options)=>{
+    if(url.endsWith('/user'))return Response.json({id:'owner'});
+    if(url.endsWith('/token'))return Response.json({access_token:token(account),expires_in:3600});
+    if(url.endsWith('trail_suunto_web')){
+      const {p_action:action,p_data:data}=JSON.parse(options.body);
+      if(action==='start'){pending=data.state;return Response.json(true);}
+      if(action==='redeem'){
+        if(data.state!==pending)return Response.json(null);
+        pending=null;
+        return Response.json({lease:'lease',ownerCredentials:ownerRow.credentials});
+      }
+      if(action==='attach'){attachment=data;return Response.json(true);}
+      throw Error('unexpected portal call');
+    }
+    if(url.includes('/trail_suunto_pilot?')){
+      Object.assign(ownerRow,JSON.parse(options.body));return Response.json([ownerRow]);
+    }
+    throw Error('unexpected URL');
+  }});
+  const root=base+'/functions/v1/trail-suunto/';
+  const post=(path,data,headers={})=>handler(new Request(root+path,{method:'POST',headers,body:JSON.stringify(data)}));
+  const callback=state=>handler(new Request(root+'oauth/callback?code=demo&state='+state));
+  const begin=async response=>new URL((await response.json()).url).searchParams.get('state');
+  const ownerState=await begin(await post('oauth/start',{}, {Authorization:'Bearer owner'}));
+  assert.equal((await callback(ownerState)).status,200);
+  const saved=structuredClone(ownerRow);
+  const headers={'x-trail-suunto-portal':'b'.repeat(64)};
+  assert.equal((await post('portal',{action:'start',actor:'athlete'})).status,403);
+  assert.equal((await post('portal',{action:'start',actor:'owner'},headers)).status,403);
+  const start=async()=>begin(await post('portal',{action:'start',actor:'athlete'},headers));
+  assert.equal((await callback(await start())).status,409);
+  assert.equal(attachment,undefined);
+  account='athlete';
+  const state=await start();
+  assert.equal((await callback(state)).status,303);
+  assert.equal((await callback(state)).status,400);
+  assert.ok(attachment.credentials.ciphertext);
+  assert.deepEqual(ownerRow,saved);
+});
