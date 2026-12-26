@@ -134,3 +134,45 @@ test('Portal authorization uses a one-time athlete state and leaves the existing
   assert.ok(attachment.credentials.ciphertext);
   assert.deepEqual(ownerRow,saved);
 });
+
+test('Only signed workout notifications reach storage and the sender is matched to the correct account',async()=>{
+  const config={owner:'owner',clientId:'id',clientSecret:'secret',subscriptionKey:'key',encryptionKey:'ab'.repeat(32)};
+  const secret='test-only-notification-secret',base='https://example.supabase.co';
+  const env=name=>name==='TRAIL_SUUNTO_CONFIG'?JSON.stringify(config):name==='TRAIL_SUUNTO_NOTIFICATION_SECRET'?secret:base;
+  let row={};
+  const writes=[];
+  const handler=createSuuntoHandler({env,fetch:async(url,options)=>{
+    if(url.endsWith('/user'))return Response.json({id:'owner'});
+    if(url.endsWith('/token'))return Response.json({access_token:'header.'+btoa(JSON.stringify({user:'owner'}))+'.signature',expires_in:3600});
+    if(url.endsWith('trail_suunto_notification')){
+      writes.push(JSON.parse(options.body));return Response.json('stored');
+    }
+    if(url.includes('/trail_suunto_pilot?')){
+      if(options.body)Object.assign(row,JSON.parse(options.body));
+      return Response.json([row]);
+    }
+    throw Error('Unexpected outbound request');
+  }});
+  const root=base+'/functions/v1/trail-suunto/';
+  const start=await handler(new Request(root+'oauth/start',{method:'POST',headers:{Authorization:'Bearer owner'}}));
+  const state=new URL((await start.json()).url).searchParams.get('state');
+  assert.equal((await handler(new Request(root+'oauth/callback?code=demo&state='+state))).status,200);
+  const post=(body,signature)=>handler(new Request(root+'workouts/notify',{method:'POST',
+    headers:{'Content-Type':'application/json',...(signature&&{'X-HMAC-SHA256-Signature':signature})},body}));
+  const {createHmac}=await import('node:crypto');
+  const sign=body=>createHmac('sha256',secret).update(body).digest('hex');
+  const workout={workoutKey:'abc',activityId:1,startTime:Date.now()-60000,totalTime:60,hrdata:{workoutAvgHR:125},startPosition:{x:1,y:2}};
+  const body=JSON.stringify({type:'WORKOUT_CREATED',username:'owner',workout});
+  assert.equal((await post(body)).status,401);
+  assert.equal((await post(body+' ',sign(body))).status,401);
+  const sleep=JSON.stringify({type:'SUUNTO_247_SLEEP_CREATED'});
+  assert.equal((await post(sleep,sign(sleep))).status,200);
+  assert.equal(writes.length,0);
+  assert.equal((await post(body,sign(body))).status,200);
+  const second=JSON.stringify({type:'WORKOUT_CREATED',username:'athlete',workout});
+  assert.equal((await post(second,sign(second))).status,200);
+  assert.deepEqual(writes.map(w=>w.p_owner_match),[true,false]);
+  assert.equal(writes[1].p_workout.bpm,125);
+  assert.equal(writes[1].p_workout.startPosition,undefined);
+  assert.equal(writes[1].p_user_hash.length,64);
+});

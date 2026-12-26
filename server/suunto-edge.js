@@ -70,7 +70,7 @@ export function createSuuntoHandler({env, fetch:request = fetch, now = Date.now}
     const callback = path === '/oauth/callback';
     if (req.method === 'OPTIONS') return new Response(null, {status:204, headers});
     if (path === '/status' && req.method === 'GET') return reply({status:'ok'});
-    if (!callback && !['/portal','/oauth/start','/workouts/preview','/workouts/sync'].includes(path)) return reply({error:'not_found'},404);
+    if (!callback && !['/workouts/notify','/portal','/oauth/start','/workouts/preview','/workouts/sync'].includes(path)) return reply({error:'not_found'},404);
     if (req.method !== (callback ? 'GET' : 'POST')) return reply({error:'method'},405);
     try {
       const config = JSON.parse(env('TRAIL_SUUNTO_CONFIG'));
@@ -92,6 +92,7 @@ export function createSuuntoHandler({env, fetch:request = fetch, now = Date.now}
         return method === 'POST' ? null : response.json();
       };
       const owner = 'eq.' + config.owner;
+      if(path==='/workouts/notify')return await workoutNotification(req,env('TRAIL_SUUNTO_NOTIFICATION_SECRET'),{...config,base,admin},send,db,owner,now);
       if (callback) {
         const state = url.searchParams.get('state');
         const code = url.searchParams.get('code');
@@ -307,4 +308,36 @@ async function webSuunto(req,url,config,send,now){
   }
 }
 
+async function workoutNotification(req,secret,config,send,db,owner,now){
+  if(!secret)return reply({error:'unavailable'},503);
+  const signature=req.headers.get('x-hmac-sha256-signature');
+  if(!/^[a-f0-9]{64}$/i.test(signature||''))return reply({error:'signature'},401);
+  if(req.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return reply({error:'format'},415);
+  const data=await req.arrayBuffer();
+  if(data.byteLength>262144)return reply({error:'size'},413);
+  const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+  const bytes=Uint8Array.from(signature.match(/../g),s=>parseInt(s,16));
+  if(!await crypto.subtle.verify('HMAC',key,bytes,data))return reply({error:'signature'},401);
+  let message,workout;
+  try {
+    message=JSON.parse(new TextDecoder().decode(data));
+    if(message?.type!=='WORKOUT_CREATED')return reply({ok:true});
+    if(typeof message.username!=='string'||!message.username.trim()||message.username.length>240||
+      !/^[a-zA-Z0-9_-]{1,180}$/.test(message.workout?.workoutKey||''))throw Error('Invalid workout');
+    workout=fact(message.workout);
+    if(!Number.isFinite(workout.seconds)||!Number.isFinite(Date.parse(workout.start))||Date.parse(workout.start)>now()+300000||
+      workout.meters!=null&&(!Number.isFinite(workout.meters)||workout.meters<0)||
+      workout.bpm!=null&&(!Number.isInteger(workout.bpm)||workout.bpm>300))throw Error('Invalid workout');
+  }catch{return reply({error:'workout'},400);}
+  const username=message.username.trim().toLowerCase();
+  const [row]=await db('GET',{owner,select:'credentials'});
+  if(!row?.credentials)return reply({error:'unavailable'},503);
+  const token=await credentials(config,row.credentials,'decrypt');
+  const result=await send(config.base+'/rest/v1/rpc/trail_suunto_notification',{method:'POST',headers:{
+    apikey:config.admin,Authorization:'Bearer '+config.admin,'Content-Type':'application/json'},
+    body:JSON.stringify({p_owner:config.owner,p_owner_match:suuntoUser(token.access)===username,
+      p_user_hash:await hash(username),p_workout:workout})});
+  if(!result.ok)return reply({error:'unavailable'},503);
+  return reply({ok:true});
+}
 if (typeof Deno !== 'undefined') Deno.serve(createSuuntoHandler({env:name => Deno.env.get(name)}));
