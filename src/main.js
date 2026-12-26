@@ -16,6 +16,7 @@ import {createAccountingUI} from './accounting-ui.js';
 import {applyLedger, LEDGER_FORMAT, parseLedgerImport} from './ledger-import.js';
 import {createCloudAPI} from './cloud-api.js';
 import {createCloudSync} from './cloud-sync.js';
+import {deviceSourcesPanel} from './device-sources.js';
 import {createClientDetailsUI} from './client-details-ui.js';
 import {birthdayGreeting,birthdayReminders,normalizeTelegramUsername,pingActivity,profileTelegramUsername,telegramLink,telegramPeer,telegramReminders,GOAL_TYPES} from './client-details.js';
 import {cloudConfig} from './cloud-config.js';
@@ -1719,6 +1720,18 @@ function knowledgeReader(role,person){
     return cloud.knowledgePreview(role,person,section,id);
   };
 }
+function integrationsPanel(client=null){
+  const allowed=()=>client
+    ? isAthlete(ui.role)&&ownAthlete()?.id===client.id
+    : ui.role==='superadmin';
+  const read=async change=>{
+    await cloudReady;
+    if(!allowed()||!cloud||cloud.state().status==='disconnected')throw Error('Войдите в облако THE.TRAIL.');
+    return cloud.deviceSources(client?.id??null,change);
+  };
+  return deviceSourcesPanel({client,allowed,read,authorize:provider=>cloud.deviceAuthorization(provider),
+    clientName:id=>state().clients[id]?.name,el,append,button,row,text,section,modal});
+}
 function knowledgeAccessPage(){
   const requireCloud=async()=>{if(!cloud||ui.role!=='superadmin')throw Error('Подключи облачный аккаунт владельца.');await cloudReady;};
   return knowledgeAdminPage({read:async()=>{await requireCloud();return cloud.knowledgeAdmin();},
@@ -2519,6 +2532,8 @@ function renderSettings(){
   const sections=append(el('div',null,'reference-sections settings-folds'),section('Оформление','settings-appearance',[appearancePanel()]));
   append(page,isAthlete(ui.role)?subpageHeading('Настройки','#profile','К профилю'):el('h1','Настройки'),update,sections);
   if(ui.role!=='superadmin'){
+    const athlete=isAthlete(ui.role)&&ownAthlete();
+    if(athlete?.athlete?.trainingPeaksId==='4587882')sections.append(integrationsPanel(athlete));
     const key=paymentReminderKey(isAthlete(ui.role)?ownAthlete():null);
     if(key){
       const days=input('number',paymentReminderDays(key));days.min=0;days.max=30;
@@ -2736,6 +2751,8 @@ function render(){
   else if(hash==='#tg')root.append(telegramUI.page());
   else if(hash==='#admin')root.append(adminUI.page());
   else if(hash==='#admin/knowledge-access')root.append(knowledgeAccessPage());
+  else if(hash==='#admin/integrations'&&ui.role==='superadmin')root.append(
+    append(el('div',null,'stack-lg admin-subpage'),subpageHeading('Интеграции','#admin','К админу'),integrationsPanel()));
   else if(hash==='#admin/my-account')root.append(adminUI.myAccount());
   else if(hash.startsWith('#admin/team/'))root.append(adminUI.card(hash.split('/')[2]));
   else if(hash.startsWith('#admin/'))root.append(adminUI.sectionPage(hash.split('/')[1]));

@@ -54,6 +54,15 @@ export function createCloudAPI({ url, key, request }) {
     knowledgePreview(role,person,section,id,token) { return post('/rest/v1/rpc/trail_knowledge_preview',{p_role:role,p_person:person,p_section:section,p_id:id},token); },
     knowledgeAdmin(role,person,decision,token) { return post('/rest/v1/rpc/trail_knowledge_admin',{p_role:role,p_person:person,p_decision:decision},token); },
     groupWeek(day, token) { return post('/rest/v1/rpc/trail_group_week_read',{p_day:day},token); },
+    deviceSources(clientId,change,token) {
+      return post('/rest/v1/rpc/trail_device_sources',{
+        p_client:clientId, ...(change&&{p_provider:change.provider,p_enabled:change.enabled})
+      },token);
+    },
+    deviceAuthorization(provider,token) {
+      if(!['polar','suunto'].includes(provider))throw Error('Источник недоступен');
+      return post('/functions/v1/trail-'+provider+'/oauth/start',{},token);
+    },
     polarCalendar(token) { return post('/rest/v1/rpc/trail_polar_calendar',{},token); },
     editActivity(change,token) { return post('/rest/v1/rpc/trail_activity_edit',change,token); },
     suuntoCalendar(token) { return post('/rest/v1/rpc/trail_suunto_calendar',{},token); },

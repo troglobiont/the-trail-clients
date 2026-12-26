@@ -18,6 +18,7 @@ export const ADMIN_SECTIONS=[
   {key:'team',title:'Команда',roles:['superadmin','coach','accountant']},
   {key:'tariffs',title:'Тарифы',roles:['superadmin','accountant']},
   {key:'client-groups',title:'Группы клиентов',roles:['superadmin']},
+  {key:'integrations',title:'Интеграции',roles:['superadmin']},
   {key:'knowledge-access',title:'База знаний · доступы',roles:['superadmin']},
   {key:'training-venues',title:'Места тренировок',roles:['superadmin','coach']},
   {key:'task-types',title:'Типы задач',roles:['superadmin']},
