@@ -7,6 +7,71 @@ import {SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 export const GROUP_STAFFING_ROUTE='#todo/schedule/group-staffing';
 const expectedEvent=({start,end,location,coachName})=>({start,end,location,coachName});
 
+export function groupTrainingEditor({state,context,field,input,row,modal,button,venues,timeRange,writeCalendar,commit,eventKey,message,cancelTraining}){
+  const today=localDate();
+  const name=id=>state().clients[id]?.name||'Тренер';
+  function write(action){
+    if(context().role!=='superadmin')throw Error('Расписание меняет суперадмин');
+    return writeCalendar(action);
+  }
+
+  function chooseCoach(form,initial,label){
+    const choices=previewCoaches(state(),{includeHidden:context().role==='superadmin'}).flatMap(([key,label])=>{
+      const coach=coachContact(state(),key);
+      return assignableGroupCoach(coach)?[[coach.id,label]]:[];
+    });
+    const available=choices.some(([id])=>id===initial);
+    return inlineSelect(form.ownerDocument,[['',choices.length?'Выбери тренера':'Доступных тренеров нет'],...choices],available?initial:'',label);
+  }
+
+  function assignInApp(draft,id,{event,entry},action,coachId,requesterId){
+    const active=context();
+    const coach=coachContact(draft,active.coachId);
+    const role={...active,coachId:coach?.id};
+    let revision=entry?.revision??0;
+    if(action==='approve'&&!requesterId&&!entry?.draftCoachId)
+      revision=updateGroupStaffing(draft,id,event,{action:'draft',coachId,revision},role).revision;
+    return updateGroupStaffing(draft,id,event,{action,coachId,requesterId,revision},role);
+  }
+
+  function editTraining(item,onSaved,confirmCoach=false){
+    const {event,current}=item;
+    const startDay=localDate(new Date(event.start)),startTime=timeRange(event).split('–')[0].trim();
+    modal(event.location||'Групповая тренировка',form=>{
+      const day=input('date',startDay),time=input('time',startTime),place=venues.picker({initial:event.location,required:true});
+      day.min=today;day.required=time.required=true;
+      const coach=chooseCoach(form,current?.id,confirmCoach?'Ответственный тренер':'Предварительно назначить');
+      form.append(row(field('Дата',day),field('Время Белграда',time)),place.element,coach.field,
+        !confirmCoach&&button('Отменить тренировку',()=>cancelTraining(event,onSaved),'subtle danger'));
+      return async()=>{
+        if(!form.reportValidity())throw Error('Проверь дату, время и место');
+        if(confirmCoach&&!coach.value)throw Error('Выбери ответственного тренера');
+        const location=await place.confirm();
+        const changeCoach=coach.value&&(coach.value!==current?.id||
+          confirmCoach&&(item.entry?.draftCoachId||event.assignmentStatus==='draft'));
+        if(changeCoach&&!assignableGroupCoach(state().clients[coach.value]))throw Error('Выбери доступного тренера');
+        if((groupStaffing(state(),event)?.revision??0)!==(item.entry?.revision??0))throw Error('Назначение изменилось. Открой тренировку снова');
+        if(!changeCoach&&day.value===startDay&&time.value===startTime&&location===event.location)return;
+        const result=await write({action:'edit-group',id:event.id,expected:expectedEvent(event),day:day.value,time:time.value,
+          location,...(changeCoach&&{coachName:name(coach.value),status:confirmCoach?'approved':'draft'})});
+        if(result?.event?.id!==event.id)throw Error('Календарь не подтвердил изменение');
+        if(changeCoach){
+          const id=await eventKey(result.event);
+          try{await commit(draft=>{
+            const saved=assignInApp(draft,id,item,'draft',coach.value);
+            if(confirmCoach)assignInApp(draft,id,{event,entry:saved},'approve',coach.value);
+          },false);}
+          catch(error){await onSaved();throw Error('Google Календарь обновлён. '+error.message);}
+        }
+        await onSaved();
+        message(changeCoach&&!confirmCoach?'Предварительное назначение сохранено':'Тренировка обновлена');
+      };
+    });
+  }
+
+  return {chooseCoach,assignInApp,editTraining};
+}
+
 export function createGroupStaffingUI({state,context,el,append,text,button,row,field,modal,section,
   input,formatDate,timeRange,navigate,commit,message,loadWeek,writeCalendar,eventKey,initialWeek,onWeekChange,cancelTraining,venues}){
   const today=localDate();
@@ -44,24 +109,8 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     return {event,entry,current,draft,editable,canApprove,pending};
   }
 
-  function chooseCoach(form,initial,label){
-    const choices=previewCoaches(state(),{includeHidden:admin}).flatMap(([key,label])=>{
-      const coach=coachContact(state(),key);
-      return assignableGroupCoach(coach)?[[coach.id,label]]:[];
-    });
-    const available=choices.some(([id])=>id===initial);
-    return inlineSelect(form.ownerDocument,[['',choices.length?'Выбери тренера':'Доступных тренеров нет'],...choices],available?initial:'',label);
-  }
-
-  function assignInApp(draft,id,{event,entry},action,coachId,requesterId){
-    const active=context();
-    const coach=coachContact(draft,active.coachId);
-    const role={...active,coachId:coach?.id};
-    let revision=entry?.revision??0;
-    if(action==='approve'&&!requesterId&&!entry?.draftCoachId)
-      revision=updateGroupStaffing(draft,id,event,{action:'draft',coachId,revision},role).revision;
-    return updateGroupStaffing(draft,id,event,{action,coachId,requesterId,revision},role);
-  }
+  const {chooseCoach,assignInApp,editTraining}=groupTrainingEditor({state,context,field,input,row,modal,button,venues,
+    timeRange,writeCalendar,commit,eventKey,message,cancelTraining});
 
   function publishAssignment({event},coachId,status){
     return write({action:'assign-group',id:event.id,expected:expectedEvent(event),coachName:name(coachId),status});
@@ -91,33 +140,6 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     },{saveLabel:'Утвердить'});
   }
 
-  function editTraining(item,from){
-    const {event,current}=item;
-    const startDay=localDate(new Date(event.start)),startTime=timeRange(event).split('–')[0].trim();
-    modal(event.location||'Групповая тренировка',form=>{
-      const day=input('date',startDay),time=input('time',startTime),place=venues.picker({initial:event.location,required:true});
-      day.min=today;day.required=time.required=true;
-      const coach=chooseCoach(form,current?.id,'Предварительно назначить');
-      form.append(row(field('Дата',day),field('Время Белграда',time)),place.element,coach.field,
-        button('Отменить тренировку',()=>cancelTraining(event,()=>void refresh(from)),'subtle danger'));
-      return async()=>{
-        if(!form.reportValidity())throw Error('Проверь дату, время и место');
-        const location=await place.confirm();
-        const changeCoach=coach.value&&coach.value!==current?.id;
-        if(!changeCoach&&day.value===startDay&&time.value===startTime&&location===event.location)return;
-        const result=await write({action:'edit-group',id:event.id,expected:expectedEvent(event),day:day.value,time:time.value,
-          location,...(changeCoach&&{coachName:name(coach.value),status:'draft'})});
-        if(changeCoach){
-          const id=await eventKey(result.event);
-          try{await commit(draft=>assignInApp(draft,id,item,'draft',coach.value),false);}
-          catch(error){await refresh(from);throw Error('Google Календарь обновлён. '+error.message);}
-        }
-        await refresh(from);
-        message(changeCoach?'Предварительное назначение сохранено':'Тренировка обновлена');
-      };
-    });
-  }
-
   function card(item,from){
     const {event,entry,current,draft,editable,canApprove,pending}=item;
     const own=entry?.requests[actor?.id];
@@ -136,7 +158,7 @@ export function createGroupStaffingUI({state,context,el,append,text,button,row,f
     },{saveLabel:'Отправить запрос'});
     const requests=Object.entries(entry?.requests||{});
     const actions=admin?row(
-      editable&&button('Изменить',()=>editTraining(item,from),'subtle'),
+      editable&&button('Изменить',()=>editTraining(item,()=>refresh(from)),'subtle'),
       canApprove&&button('Утвердить',()=>approve([{...item,coachId:current.id}],from),'subtle staffing-approve'),
       pending&&button('Обновить',async()=>{
         await publishAssignment(item,current.id,draft?'draft':'approved');

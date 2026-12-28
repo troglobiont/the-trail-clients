@@ -4,7 +4,7 @@ import {accounting, activeService, availablePersonalAdvance, clientServices, mon
 import {createCalendarData} from './calendar-data.js';
 import {assignedCoach,calendarGroupCoach,coachClientVisible,coachContact,groupCoach,OWNER_COACH,previewCoaches,previewGroupScheduleVisible,previewScheduleVisible} from './role-preview.js';
 import {GROUP_REPORT,assignableGroupCoach,attendanceSummary,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,isSaturdayTraining,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
-import {createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
+import {groupTrainingEditor,createGroupStaffingUI,GROUP_STAFFING_ROUTE} from './group-staffing-ui.js';
 import {createScheduleCancellation} from './schedule-cancellation-ui.js';
 import {createScheduleTemplateUI,SCHEDULE_BUILDER_ROUTE} from './schedule-template-ui.js';
 import {inlineSelect} from './inline-select.js';
@@ -642,6 +642,12 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
     }});
   }
 
+  const groupEditor=groupTrainingEditor({state,context:roleContext,field,input,row,modal,button,venues,timeRange,
+    writeCalendar:async action=>{
+      try{return await writeCalendar(action);}
+      finally{dataSource.invalidate();}
+    },commit,eventKey:staffingKey,message});
+
   function groupSchedule(){
     return createGroupStaffingUI({state,context:roleContext,el,append,text,button,row,field,input,modal,section,formatDate,timeRange,
       navigate,commit,message,loadWeek:dataSource.loadWeek,initialWeek:staffingWeek,onWeekChange:day=>{staffingWeek=day;},
@@ -1068,7 +1074,9 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
           text([formatDate(date),timeRange(event)].join(' · '),'calendar-time'),
           venues.link(event.location),actions?.children?.length&&actions,attendancePanel,
           canManage&&mode==='live'&&event.canEdit&&Date.parse(event.start)>Date.now()&&
-            button('Отменить тренировку',()=>cancelGroup(event,()=>navigate(back)),'subtle danger')),
+            row(button('Изменить',()=>groupEditor.editTraining({event,entry:groupStaffing(state(),event),current:expectedCoach},
+              ()=>loadDetails(true),true),'subtle'),
+              button('Отменить тренировку',()=>cancelGroup(event,()=>navigate(back)),'subtle danger'))),
           ...(athlete?[]:[groupProtocol(date)]));
         return;
       }
