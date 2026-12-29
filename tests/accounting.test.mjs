@@ -1019,6 +1019,26 @@ test('unallocated personal advance pays held sessions at both venues without cou
   A.validateAccounting(state);
 });
 
+test('a reconciled receipt closes the agreed amount without funding a later visit or duplicating income',()=>{
+  const state=emptyState(), client=createClient(state,{name:'Спортсмен'},'2026-11-01');
+  const group=enrollment(state,client,{startsOn:'2026-11-01',day:20});
+  const gym=enrollment(state,client,{kind:'personal',block:'personal',startsOn:'2026-12-01',rate:400000,day:null,reminder:false,place:'Зал'});
+  const visit=date=>A.saveOperation(state,{kind:'session',date,serviceId:gym.id,place:'Зал',currency:'RSD',amount:400000,note:''});
+  visit('2026-12-23');
+  const receipt=A.saveOperation(state,{kind:'payment',date:'2026-12-23',currency:'RSD',amount:4000000,payer:'',
+    allocations:[credit(group,'2026-11',800000),credit(group,'2026-12',800000)],
+    advance:{clientId:client.id,scope:'any',amount:2400000,reconciled:2000000},note:'Сверка за прошлый период'});
+  const day='2026-12-28';
+  A.validateAccounting(state);
+  assert.deepEqual(A.outstandingClientDebts(state,day).totals,{});
+  assert.deepEqual(A.clientAdvanceSummary(state,client.id,day).totals,{});
+  assert.equal(A.paidServicePeriodEnd(state,group,day,day),'2027-01-20');
+  assert.equal(A.combinedSummary(state,'2026-12').receipts.RSD,4000000);
+  visit(day);
+  assert.equal(A.serviceBalance(state,gym.id,day).balance,-400000);
+  assert.throws(()=>A.saveOperation(state,{...receipt,advance:{...receipt.advance,reconciled:2500000}},receipt.id),/сверки/);
+});
+
 test('an unrestricted advance can settle an older charge explicitly and then fund group and personal once',()=>{
   const state=emptyState(),client=createClient(state,{name:'Тестовый клиент'},'2026-11-01');
   const group=enrollment(state,client,{startsOn:'2026-11-01',day:9});

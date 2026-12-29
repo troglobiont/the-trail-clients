@@ -212,6 +212,10 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   }
 
   function editClientAdvance(clientId,existing) {
+    if(existing?.advance?.reconciled){
+      message('Поступление закрыто по сверке. Для изменения сначала отмени его.');
+      return;
+    }
     modal(existing?'Изменить аванс':'Внести аванс',(form,enable)=>{
       const doc=form.ownerDocument;
       const date=dateInput(existing?.date),amount=moneyInput(existing?.amount);
@@ -1563,7 +1567,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       const included = ranges.map(([first,last]) => first === last ? monthLabel(first) : monthLabel(first) + ' — ' + monthLabel(last));
       return tariff + (clientId ? 'за ' : '') + included.join(', ');
     });
-    if(advance)details.push('В аванс '+A.money(advance.amount,operation.currency)+' · '+A.ADVANCE_SCOPES[advance.scope].toLowerCase());
+    if(advance?.reconciled)details.push('Сверка · '+A.money(advance.reconciled,operation.currency));
+    if(advance&&advance.amount!==(advance.reconciled??0))details.push('В аванс '+A.money(advance.amount-(advance.reconciled??0),operation.currency)+' · '+A.ADVANCE_SCOPES[advance.scope].toLowerCase());
     return {names,tariffs:[...new Set(details)].join(' / '),amount:items.reduce((sum,item)=>sum+item.part,advance?.amount??0)};
   }
 
@@ -2281,6 +2286,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const charged = visit && {label:'Стоимость занятия',amount:visit.amount,currency:visit.currency,received:false};
     let status;
     if (session) status = 'Проведено и оплачено';
+    else if (payment?.advance?.reconciled) status = 'Аванс · расчёт по сверке';
     else if (payment?.advance) status = payment.allocations.length ? 'Поступление · часть в аванс' : 'Получен аванс';
     else if (!visit) status = application?.advance > 0
       ? application.covered ? 'Поступление · часть в аванс' : 'Получен аванс' : 'Поступление';
@@ -2316,6 +2322,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       if(!entry)return null;
       return append(el('div',null,'stack'),
         ...entry.uses.map(use=>line(serviceTitle(findService(use.serviceId)),formatDate(use.date)+' · Списано из аванса',A.money(use.amount,payment.currency))),
+        payment.advance.reconciled&&line('Закрыто по договорённости','Сверка за прошлый период',A.money(payment.advance.reconciled,payment.currency)),
         line('Остаток от поступления','',A.money(entry.remaining,payment.currency)));
     } : null;
     const context = visit ? '' : info.tariffs;
@@ -2327,7 +2334,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         (()=>editDebtAdjustment([{service:findService(visit.serviceId),session:visit,remaining:settlement.remaining}])),
       notes:readOnly?[]:[...new Set([visit?.note,payment?.note])],voided,edit:readOnly?[]:[
         visit && ['Изменить занятие',()=>editSession({existing:visit})],
-        payment && ['Изменить оплату',()=>payment.advance?editClientAdvance(payment.advance.clientId,payment):editPayment({existing:payment})]
+        payment && !payment.advance?.reconciled && ['Изменить оплату',()=>payment.advance?editClientAdvance(payment.advance.clientId,payment):editPayment({existing:payment})]
       ].filter(Boolean)});
   }
 

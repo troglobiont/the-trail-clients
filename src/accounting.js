@@ -155,6 +155,8 @@ function checkOperation(book, operation) {
     if (!validNote(payer) || !Array.isArray(allocations) || (!allocations.length&&!advance) || allocations.length > 120) throw Error('Укажи, что покрывает оплата');
     if (advance !== undefined && (!validKey(advance?.clientId) || !has(ADVANCE_SCOPES,advance.scope) ||
         !validMoney(advance.amount))) throw Error('Проверь сумму и назначение аванса');
+    if (advance?.reconciled !== undefined && (!validMoney(advance.reconciled) ||
+        advance.reconciled > advance.amount || !note.trim())) throw Error('Проверь сумму и основание сверки аванса');
     let allocated = advance?.amount ?? 0;
     const targets = new Set();
     for (const allocation of allocations) {
@@ -887,7 +889,9 @@ function settleClientFunds(state, through, clientId, {credits,replacedId,exclude
     if (advance && (!clientId || advance.clientId===clientId)) {
       const key=personalPoolKey({clientId:advance.clientId,currency:operation.currency});
       if (!wallets.has(key)) wallets.set(key,[]);
-      wallets.get(key).push({receipt:operation,date:operation.date,scope:advance.scope,remaining:advance.amount,uses:[]});
+      // A settlement closes part of the receipt without booking a second payment or a fictitious visit.
+      wallets.get(key).push({receipt:operation,date:operation.date,scope:advance.scope,
+        remaining:advance.amount-(advance.reconciled??0),uses:[]});
     }
     for (const allocation of operation.allocations) {
       const account=accounts.get(allocation.serviceId);
@@ -1052,6 +1056,7 @@ export function advanceDebtOptions(state, clientId, currency, through=localDate(
 
 export function saveClientAdvance(state,{clientId,date,currency,amount,scope,note='',debt,expected},today=localDate()) {
   const book=accounting(state),client=state.clients[clientId],current=expected&&book.operations[expected.id];
+  if(current?.advance?.reconciled)throw Error('Поступление закрыто по сверке. Для изменения сначала отмени его.');
   if (client?.role!=='Клиент'||client.mergedInto||!validDate(date)||date>today||!validMoney(amount)||
       !CURRENCIES.includes(currency)||!has(ADVANCE_SCOPES,scope)) throw Error('Проверь клиента, дату, валюту и назначение аванса');
   if(expected&&(!current?.advance||current.advance.clientId!==clientId||JSON.stringify(current)!==JSON.stringify(expected)))
