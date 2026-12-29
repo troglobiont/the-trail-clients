@@ -2072,6 +2072,10 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const includedVisits=A.premiumVisits(state(),client.id);
     const unpaidVisits = services.filter(s=>s.oneOff).map(s=>({service:s,debt:-A.serviceBalance(state(),s.id).balance})).filter(x=>x.debt>0);
     const history = A.clientAccountHistory(state(),client.id,today());
+    const settlements = A.personalVisitSettlements(state(),client.id,date);
+    const servicesNotFullyPaid = new Set([...settlements.values()]
+      .filter(visit => visit.adjusted || visit.remaining)
+      .map(visit => visit.session.serviceId));
     const historyByTariff = A.clientHistoryByTariff(state(),history,client.id);
     const statuses = A.currentPaymentStatuses(state(),today(),client.id);
     const outstanding = new Map(A.personalReceivables(state(),today(),client.id).map(item => [item.service.id,item]));
@@ -2115,7 +2119,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           const count = Math.floor(balance / s.rate);
           status = 'Остаток аванса' + (count ? ' · хватит на ' + count + ' зан.' : '');
           value = A.money(balance, s.currency);
-        } else if (used) status = 'Все занятия закрыты';
+        } else if (used) {
+          status = readOnly && !servicesNotFullyPaid.has(s.id) ? 'Все занятия оплачены' : 'Все занятия закрыты';
+        }
         else {
           status = 'За занятие';
           value = A.money(s.rate, s.currency);
@@ -2144,7 +2150,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       append(el('section',null,'stack account-section'),el('h2','Оплаты и занятия'),advanceLine,...active.map(currentStatus),
         ...unpaidVisits.map(({service,debt})=>line(serviceCaption(service),'К оплате',A.money(debt,service.currency))),
         !active.length&&!unpaidVisits.length&&text('Нет действующих услуг')),
-      group('История оплат и занятий',clientHistory(history,client.id,historyByTariff,{readOnly:true})));
+      group('История оплат и занятий',clientHistory(history,client.id,historyByTariff,settlements,{readOnly:true})));
     }
     const payments = quickOptions(client.id,active,statuses);
     const previous = services.filter(s => !s.oneOff && s.startsOn <= date && !active.includes(s))
@@ -2186,7 +2192,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       return [withRestore(line(label,lastSession ? 'Последнее занятие · '+formatDate(lastSession) :
         lastPayment ? 'Последняя оплата · '+formatDate(lastPayment) : ''),A.TARIFF_LABELS[tariff],restore)];
     });
-    const historySection=section('История оплат и занятий', `${client.id}-account-history`, [clientHistory(history,client.id,historyByTariff)]);
+    const historySection=section('История оплат и занятий', `${client.id}-account-history`, [clientHistory(history,client.id,historyByTariff,settlements)]);
     historySection.id='account-history-client-panel';
     historySection.tabIndex=-1;
     const gaps=A.monthlyBillingGaps(state(),date,client.id);
@@ -2290,6 +2296,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     }
     const received = payment && {label:'Поступило',amount:info.amount,currency:payment.currency,received:true};
     const charged = visit && {label:'Стоимость занятия',amount:visit.amount,currency:visit.currency,received:false};
+    const showAdvanceOnly = readOnly && !payment && visit && settlement &&
+      !settlement.remaining && !settlement.adjusted && settlement.fromAdvance === visit.amount;
     let status;
     if (session) status = 'Проведено и оплачено';
     else if (payment?.advance?.reconciled) status = 'Аванс · расчёт по сверке';
@@ -2301,13 +2309,14 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     else if (settlement.adjusted) status = settlement.remaining ? 'Проведено · остаток к оплате' : 'Проведено · закрыто с корректировкой';
     else if (settlement.remaining) status = 'Проведено · частично оплачено';
     else if (settlement.paidOn > visit.date) status = 'Проведено · оплачено позже';
+    else if (showAdvanceOnly) status = 'Оплачено из аванса';
     else if (settlement.fromAdvance === visit.amount) status = 'Проведено · оплачено из аванса';
     else status = 'Проведено и оплачено';
     let details;
     if (application && payment) {
       details = [application.covered>0 && 'Погашено '+A.money(application.covered,application.currency),
         application.advance>0 && application.covered>0 && 'В аванс '+A.money(application.advance,application.currency)].filter(Boolean).join(' · ');
-    } else if (settlement && visit) {
+    } else if (settlement && visit && !showAdvanceOnly) {
       const shared = settlement.fromOtherAdvance || 0;
       const clientAdvance=settlement.fromClientAdvance||0;
       const own = settlement.fromAdvance - shared - clientAdvance;
@@ -2318,7 +2327,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         settlement.remaining>0 && 'К оплате '+A.money(settlement.remaining,visit.currency),
         !settlement.remaining && !settlement.adjusted && settlement.paidOn > visit.date && 'Оплачено '+formatDate(settlement.paidOn)].filter(Boolean).join(' · ');
     }
-    const extra = !payment && settlement?.fromAdvance>0 ? () => {
+    const extra = !readOnly && !payment && settlement?.fromAdvance>0 ? () => {
       const balance = settlement.fromOtherAdvance||settlement.fromClientAdvance
         ? A.availablePersonalAdvance(state(),book().services[visit.serviceId],visit.date,visit.place)
         : A.serviceBalance(state(),visit.serviceId,visit.date).balance;
@@ -2400,9 +2409,8 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       edit:!readOnly&&editableImportedPayment(source) ? [['Изменить оплату',()=>editImportedPayment(source)]] : []});
   }
 
-  function clientHistory(history, clientId, historyByTariff,{readOnly=false}={}) {
+  function clientHistory(history, clientId, historyByTariff,settlements,{readOnly=false}={}) {
     const operationDetails = A.personalOperationHistory(state(),clientId);
-    const settlements = A.personalVisitSettlements(state(),clientId,today());
     const recorded = history.filter(item => item.type === 'operation').map(item => item.operation);
     const byId = new Map(recorded.map(operation => [operation.id, operation]));
     const pairs = new Map();
