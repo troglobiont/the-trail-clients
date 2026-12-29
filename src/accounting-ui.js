@@ -675,7 +675,19 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       query.setAttribute('aria-label','Поиск клиента');
       query.autofocus = true;
       const list = el('div',null,'stack account-picker');
+      const people = A.reimbursementsByClient(state()).people;
+      const recent = searchClients('').map(client => ({
+        client,
+        expense: people.get(client.id)?.entries.find(entry => entry.status !== 'void')
+      })).filter(item => item.expense)
+        .sort((a,b) => b.expense.date.localeCompare(a.expense.date) || b.expense.at.localeCompare(a.expense.at));
       const update = () => {
+        if (!query.value.trim()) {
+          list.replaceChildren(...recent.slice(0,5).map(({client,expense}) =>
+            line(client.name,formatDate(expense.date)+' · '+expense.note,'›',()=>addReimbursement(client.id))));
+          if (!recent.length) list.append(text('Введи имя или фамилию клиента'));
+          return;
+        }
         const matches = searchClients(query.value);
         list.replaceChildren(...matches.slice(0,10).map(client=>line(client.name,'','›',()=>addReimbursement(client.id))));
         if (!matches.length) list.append(text('Клиенты не найдены'));
@@ -762,6 +774,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
 
   function reimbursementsPanel({manage=false,clientId,period}={}) {
     const {people,outstanding} = A.reimbursementsByClient(state(),clientId);
+    const eligible = new Set(manage && !clientId ? searchClients('').map(client => client.id) : []);
     const entryLine = entry=>line(entry.note,[formatDate(entry.date),A.REIMBURSEMENT_STATUSES[entry.status],
       entry.status==='paid'&&formatDate(entry.statusOn)].filter(Boolean).join(' · '),A.money(entry.amount,entry.currency),()=>editReimbursement(entry));
     const sorted = [...people].sort(([a],[b])=>clientName(a).localeCompare(clientName(b),'ru'));
@@ -776,7 +789,12 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         const list = append(el('div',null,'account-history-list'),...entries.map(({entry,remaining})=>line(entry.note,
           [formatDate(entry.date),remaining<entry.amount&&'Остаток из '+A.money(entry.amount,entry.currency)].filter(Boolean).join(' · '),
           A.money(remaining,entry.currency),()=>addReimbursement(id,entry))));
-        const children = [list,button('Возместить',()=>receiveReimbursement(id,person),'subtle')];
+        const actions = el('div',null,'row');
+        if (eligible.has(id)) {
+          actions.append(button('+ Записать расход',()=>addReimbursement(id),'subtle'));
+        }
+        actions.append(button('Возместить',()=>receiveReimbursement(id,person),'subtle'));
+        const children = [list,actions];
         open.push(clientId ? append(el('div',null,'stack'),...children)
           : summaryFold(clientName(id)+' · '+totals(person.outstanding),'account-reimbursement-'+id,children));
       }
@@ -785,6 +803,9 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         if(settled.length)children.push(summaryFold('Возмещённые расходы','account-reimbursement-settled-'+id,
           settled.map(({entry})=>line(entry.note,formatDate(entry.date),A.money(entry.amount,entry.currency),()=>addReimbursement(id,entry)))));
         if(Object.keys(person.unallocated).length)children.push(text('Получено сверх расходов · '+totals(person.unallocated)));
+        if (eligible.has(id) && !entries.length) {
+          children.push(button('+ Записать расход',()=>addReimbursement(id),'subtle'));
+        }
         closed.push(clientId?append(el('div',null,'stack'),...children)
           :summaryFold(clientName(id),'account-reimbursement-past-'+id,children));
       }
