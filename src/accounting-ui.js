@@ -12,6 +12,11 @@ const statementLabels = {belgrade:'Групповые · Белград', online
 const totals = amounts => A.CURRENCIES.filter(c => c in amounts).map(c => A.money(amounts[c], c)).join(' · ') || '—';
 const monthFormat = new Intl.DateTimeFormat('ru-RU', { month:'long',year:'numeric',timeZone:'UTC' });
 const monthLabel = month => monthFormat.format(new Date(month + '-15T12:00:00Z')).replace(/\s*г\.$/, '');
+const monthName = month => monthLabel(month).replace(/\s\d{4}$/, '');
+const capitalize = value => value[0].toUpperCase() + value.slice(1);
+const longDateFormat = new Intl.DateTimeFormat('ru-RU', {day:'numeric',month:'long',timeZone:'UTC'});
+const longDate = date => longDateFormat.format(new Date(date + 'T12:00:00Z'));
+const monthList = new Intl.ListFormat('ru-RU', {type:'conjunction'});
 const isMonthly = service => service.kind !== 'personal';
 const paymentLabels = {paid:'Закрыто',upcoming:'Срок впереди',due:'К оплате',overdue:'Просрочено'};
 const tariffOptions = Object.entries(A.TARIFF_LABELS).map(([key,label])=>[key,
@@ -1569,7 +1574,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     });
     if(advance?.reconciled)details.push('Сверка · '+A.money(advance.reconciled,operation.currency));
     if(advance&&advance.amount!==(advance.reconciled??0))details.push('В аванс '+A.money(advance.amount-(advance.reconciled??0),operation.currency)+' · '+A.ADVANCE_SCOPES[advance.scope].toLowerCase());
-    return {names,tariffs:[...new Set(details)].join(' / '),amount:items.reduce((sum,item)=>sum+item.part,advance?.amount??0)};
+    return {items,names,tariffs:[...new Set(details)].join(' / '),amount:items.reduce((sum,item)=>sum+item.part,advance?.amount??0)};
   }
 
   function todoItems(days,{clientId,reminderDays}={}) {
@@ -2096,8 +2101,11 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
       let status, detail, value;
       let tone = info.type;
       if (isMonthly(s)) {
-        const period = monthLabel(info.month).replace(/\s\d{4}$/, '');
-        if (info.type === 'paid') {
+        const period = monthName(info.month);
+        if (readOnly && info.type === 'paid' && !info.adjusted && !info.coverageOnly) {
+          status = capitalize(period) + ' оплачен';
+          detail = info.nextDue && 'Следующая оплата ' + longDate(info.nextDue);
+        } else if (info.type === 'paid') {
           status = info.adjusted ? 'Месяц закрыт с корректировкой' : 'Месяц оплачен';
           detail = [period, 'срок ' + formatDate(info.due),
             info.nextDue && 'следующий срок ' + formatDate(info.nextDue)].filter(Boolean).join(' · ');
@@ -2290,9 +2298,19 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const info = payment && paymentBreakdown(payment,clientId,tariff);
     if (readOnly && payment?.advance?.clientId === clientId && !voided) {
       const full = tariff === 'all';
-      const label = full ? 'Аванс внесён' : tariff === 'belgrade' ? 'Из аванса за группу' : 'Из аванса';
+      let label = full ? 'Аванс внесён' : 'Из аванса';
+      if (tariff === 'belgrade') {
+        label = 'Из аванса за группу';
+        if (info.items.length && info.items.every(item => item.month && item.credit >= findService(item.serviceId).rate)) {
+          const months = [...new Set(info.items.map(item => item.month))].sort();
+          const sameYear = months.every(month => month.slice(0,4) === months[0].slice(0,4));
+          const period = monthList.format(months.map(sameYear ? monthName : monthLabel));
+          label = capitalize(period) + (months.length === 1 ? ' оплачен' : ' оплачены') + ' из аванса';
+        }
+      }
       const amount = A.money(info.amount, payment.currency);
-      return line(when, label, el('span', amount, 'money-amount' + (full ? ' history-received' : '')));
+      return line(tariff === 'belgrade' ? longDate(operation.date) : when, label,
+        el('span', amount, 'money-amount' + (full ? ' history-received' : '')));
     }
     const received = payment && {label:'Поступило',amount:info.amount,currency:payment.currency,received:true};
     const charged = visit && {label:'Стоимость занятия',amount:visit.amount,currency:visit.currency,received:false};
