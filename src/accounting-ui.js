@@ -2282,6 +2282,12 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const voided = operation.voided;
     const when = formatDate(operation.date);
     const info = payment && paymentBreakdown(payment,clientId,tariff);
+    if (readOnly && payment?.advance?.clientId === clientId && !voided) {
+      const full = tariff === 'all';
+      const label = full ? 'Аванс внесён' : tariff === 'belgrade' ? 'Из аванса за группу' : 'Из аванса';
+      const amount = A.money(info.amount, payment.currency);
+      return line(when, label, el('span', amount, 'money-amount' + (full ? ' history-received' : '')));
+    }
     const received = payment && {label:'Поступило',amount:info.amount,currency:payment.currency,received:true};
     const charged = visit && {label:'Стоимость занятия',amount:visit.amount,currency:visit.currency,received:false};
     let status;
