@@ -699,7 +699,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:null});
   }
 
-  function reimbursementReason(form, clientId, existing) {
+  function reimbursementReason(form, clientId, existing, amount, currency) {
     const entries = A.reimbursementsByClient(state(),clientId).people.get(clientId)?.entries ?? [];
     const reasons = new Map();
     for (const entry of entries) {
@@ -714,7 +714,18 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     const options = [['','Выбрать расход'], ...[...reasons.values()].map(reason=>[reason,reason]), [null,'+ Добавить новое']];
     const choice = inlineSelect(form.ownerDocument,options,existing?.note.trim(),'За что');
     noteField.hidden = true;
+    let suggested = false;
+    amount.addEventListener('input',()=>{ suggested = false; });
+    const suggestAmount = () => {
+      if (existing) return;
+      const last = entries.find(entry => entry.status !== 'void' &&
+        entry.currency === currency.value && entry.note.trim() === choice.value);
+      if (last || suggested) amount.value = last ? String(last.amount / 100) : '';
+      suggested = Boolean(last);
+    };
+    currency.element.addEventListener('change',suggestAmount);
     choice.element.addEventListener('change',()=>{
+      suggestAmount();
       noteField.hidden = choice.value !== null;
       if (!noteField.hidden) {
         note.value = '';
@@ -731,7 +742,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     modal(existing?'Изменить расход':'Расход за клиента', form => {
       const date = dateInput(existing?.date), amount = moneyInput(existing?.amount);
       const currency = inlineSelect(form.ownerDocument,currencyOptions,existing?.currency??'RSD','Валюта');
-      const reason = reimbursementReason(form,clientId,existing);
+      const reason = reimbursementReason(form,clientId,existing,amount,currency);
       append(form,text(clientName(clientId),'account-form-client'),field('Дата расхода',date),
         append(el('div',null,'account-fields'),field('Сумма',amount),currency.field),reason.field);
       return async () => {
