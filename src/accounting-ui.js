@@ -699,16 +699,45 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     },{saveLabel:null});
   }
 
+  function reimbursementReason(form, clientId, existing) {
+    const entries = A.reimbursementsByClient(state(),clientId).people.get(clientId)?.entries ?? [];
+    const reasons = new Map();
+    for (const entry of entries) {
+      if (entry.status === 'void' && entry.id !== existing?.id) continue;
+      const key = entry.note.trim().toLocaleLowerCase('ru');
+      if (!reasons.has(key)) reasons.set(key,entry.note.trim());
+    }
+    const [noteField,note] = memo(reasons.size ? 'Новый расход' : 'За что',existing?.note);
+    note.placeholder = 'Например, вода';
+    if (!reasons.size) return {field:noteField, value:()=>note.value};
+
+    const options = [['','Выбрать расход'], ...[...reasons.values()].map(reason=>[reason,reason]), [null,'+ Добавить новое']];
+    const choice = inlineSelect(form.ownerDocument,options,existing?.note.trim(),'За что');
+    noteField.hidden = true;
+    choice.element.addEventListener('change',()=>{
+      noteField.hidden = choice.value !== null;
+      if (!noteField.hidden) {
+        note.value = '';
+        note.focus();
+      }
+    });
+    return {
+      field:append(el('div',null,'stack'),choice.field,noteField),
+      value:()=>choice.value === null ? note.value : choice.value
+    };
+  }
+
   function addReimbursement(clientId, existing) {
     modal(existing?'Изменить расход':'Расход за клиента', form => {
       const date = dateInput(existing?.date), amount = moneyInput(existing?.amount);
       const currency = inlineSelect(form.ownerDocument,currencyOptions,existing?.currency??'RSD','Валюта');
-      const [noteField,note] = memo('За что',existing?.note);
-      note.placeholder = 'Например, вода';
+      const reason = reimbursementReason(form,clientId,existing);
       append(form,text(clientName(clientId),'account-form-client'),field('Дата расхода',date),
-        append(el('div',null,'account-fields'),field('Сумма',amount),currency.field),noteField);
+        append(el('div',null,'account-fields'),field('Сумма',amount),currency.field),reason.field);
       return async () => {
-        const values={date:recordedDate(date),amount:A.amountMinor(amount.value),currency:currency.value,note:note.value};
+        const note = reason.value().trim();
+        if (!note) throw Error('Выбери расход или добавь новый');
+        const values={date:recordedDate(date),amount:A.amountMinor(amount.value),currency:currency.value,note};
         await commit(s=>existing?A.correctReimbursement(s,existing,values):A.saveReimbursement(s,{clientId,...values}));
         message(existing?'Расход изменён':'Расход записан к возмещению');
       };
