@@ -192,7 +192,8 @@ const calendarUI=createCalendarUI({state,service,roleContext,el,append,button,ro
   },
   saveCalendar:value=>store.mutate(s=>{s.settings.calendarCache=value;},{trackCloud:false}),
   searchClients:query=>C.filterClients(state(),{query,role:'Клиент'}).filter(clientVisible),
-  scheduledSession:accountingUI.scheduledSession,addScheduledTariff:accountingUI.addScheduledTariff,groupProtocol:trainingWeekUI.groupProtocol});
+  scheduledSession:accountingUI.scheduledSession,trainingExpenses:accountingUI.trainingExpenses,
+  addScheduledTariff:accountingUI.addScheduledTariff,groupProtocol:trainingWeekUI.groupProtocol});
 const partnersUI=createPartnersUI({state,el,append,button,row,text,field,input,select,section,modal,commit,navigate,formatDate,message,
   canManageAccess:()=>ui.role==='superadmin',
   openList:()=>navigate(isAthlete(ui.role)?'#partners':'#admin/partners')});

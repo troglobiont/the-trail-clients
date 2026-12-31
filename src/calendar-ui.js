@@ -1,6 +1,7 @@
 import {addDays, id, localDate, TIMEZONE, validDate} from './model-utils.js';
 import {linkCalendarTask, normalizeSearch} from './core.js';
 import {accounting, activeService, availablePersonalAdvance, clientServices, money, personalVisitSettlements, servicePackage, premiumService, premiumVisits, recordPremiumVisit, PERSONAL_COMPLETION, personalOutcomeSessionId, serviceBalance, tariffLabel} from './accounting.js';
+import {saveTrainingExpenses, trainingDayExpenses} from './accounting.js';
 import {createCalendarData} from './calendar-data.js';
 import {assignedCoach,calendarGroupCoach,coachClientVisible,coachContact,groupCoach,OWNER_COACH,previewCoaches,previewGroupScheduleVisible,previewScheduleVisible} from './role-preview.js';
 import {GROUP_REPORT,assignableGroupCoach,attendanceSummary,groupAttendanceSuggestions,groupCompletion,groupEventReference,groupRecords,groupStaffing,isSaturdayTraining,saveGroupCancellation,saveGroupCompletion} from './coach-accounting.js';
@@ -233,7 +234,7 @@ export function calendarTodayEvents(state,events,day=localDate()){
 }
 
 export function createCalendarUI({state, service, readCalendar, readSuunto, readPolar, editActivity, writeCalendar, saveCalendar, roleContext=()=>({role:'superadmin'}), el, append, button, row, field, input, select, text, section, modal, commit, formatDate,
-    navigate, openClient, message, searchClients, scheduledSession, addScheduledTariff, groupProtocol, venues, canNotifyTelegram, telegramConnectionForSend, sendCancellationOperation}) {
+    navigate, openClient, message, searchClients, scheduledSession, trainingExpenses, addScheduledTariff, groupProtocol, venues, canNotifyTelegram, telegramConnectionForSend, sendCancellationOperation}) {
   const dataSource = createCalendarData({read:readCalendar,saved:()=>state().settings.calendarCache,save:saveCalendar});
   const selectedClients = new Map();
   const aligning = new Set();
@@ -1179,15 +1180,24 @@ export function createCalendarUI({state, service, readCalendar, readSuunto, read
           canReviewPersonal&&button(skipped?'Вернуть на проверку':'Не состоялась',markPersonal,'subtle')));
       if (!client||skipped) return;
       const actions = el('section',null,'stack calendar-actions');
+      const expenses = (recorded || premiumRecorded) && trainingDayExpenses(s,client.id,date)
+        .filter(entry=>entry.sessionId===ids.sessionId);
+      if (expenses?.length) {
+        content.append(append(el('section',null,'panel stack'),el('h2','Расходы на тренировке'),
+          ...expenses.map(entry=>row(text(entry.note),el('strong',money(entry.amount,entry.currency),'money-amount')))));
+      }
       if(event.premiumServiceId&&!recorded){
         const premium=premiumService(s,client.id,date,event.premiumServiceId);
         append(actions,el('h2','Включено в Премиум'),text(premiumRecorded?'Занятие учтено. Дополнительная оплата не требуется.':
           'Одна совместная персональная встреча в месяц входит в тариф.'));
         if(!premiumRecorded&&mode==='live'){
           const complete=button('Тренировка состоялась',()=>modal('Подтвердить тренировку',form=>{
-            form.append(text(client.name+' · '+formatDate(date)),text('Занятие входит в Премиум. Начисления и аванс не изменятся.'));
+            const costs=trainingExpenses(form,client.id,{date,sessionId:ids.sessionId});
+            form.append(text(client.name+' · '+formatDate(date)),text('Занятие входит в Премиум. Начисления и аванс не изменятся.'),costs.field);
             return ()=>commit(draft=>{if(roleContext().role!=='superadmin')throw Error('Отметку меняет суперадмин');
-              recordPremiumVisit(draft,{clientId:client.id,serviceId:event.premiumServiceId,sessionId:ids.sessionId,event,place});});
+              recordPremiumVisit(draft,{clientId:client.id,serviceId:event.premiumServiceId,sessionId:ids.sessionId,event,place});
+              saveTrainingExpenses(draft,costs.read());
+            });
           },{saveLabel:'Подтвердить'}),'primary');
           complete.disabled=!hasEnded(event)||!premium;
           append(actions,complete,!premium&&text('Проверь действующий тариф Премиум на дату встречи.'));

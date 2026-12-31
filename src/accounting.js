@@ -216,6 +216,7 @@ function checkAccountEvent(state, entry) {
     throw Error('Проверь клиента, сумму, дату и описание');
   }
   if (entry.type === REIMBURSEMENT) {
+    if (entry.sessionId !== undefined && !validKey(entry.sessionId)) throw Error('Проверь связь расхода с тренировкой');
     if (!has(REIMBURSEMENT_STATUSES,entry.status) || !validDate(entry.statusOn) || entry.statusOn < entry.date) throw Error('Проверь статус возмещения');
     return;
   }
@@ -261,11 +262,32 @@ export function voidDebtAdjustment(state, adjustmentId) {
   return writeAccountEvent(state,{...entry,voided:true,updatedAt:new Date().toISOString()},index);
 }
 
-export function saveReimbursement(state, {clientId,date,currency,amount,note}, today=localDate()) {
+export function saveReimbursement(state, {clientId,date,currency,amount,note,sessionId}, today=localDate()) {
   if (date > today || state.clients[clientId]?.mergedInto) throw Error('Выбери клиента и дату фактического расхода');
   const at = new Date().toISOString();
   return writeAccountEvent(state,{id:id('reimbursement'),type:REIMBURSEMENT,at,updatedAt:at,
+    ...(sessionId !== undefined && {sessionId}),
     clientId,date,currency,amount,note:typeof note==='string'?note.trim():note,status:'open',statusOn:today});
+}
+
+export function trainingDayExpenses(state, clientId, date) {
+  return state.events.filter(entry=>entry.type===REIMBURSEMENT && entry.clientId===clientId &&
+    entry.date===date && entry.status!=='void');
+}
+
+export function saveTrainingExpenses(state, {clientId,date,sessionId,expenses,previous}) {
+  if (!expenses.length) return [];
+  const current = trainingDayExpenses(state,clientId,date);
+  if (current.length !== previous.length || current.some((entry,index)=>entry.id!==previous[index].id ||
+      entry.updatedAt!==previous[index].updatedAt)) {
+    throw Error('Расходы за этот день изменились. Открой тренировку заново');
+  }
+  const draft = {...state,events:[]};
+  for (const {note,amount,currency} of expenses) {
+    saveReimbursement(draft,{clientId,date,sessionId,note,amount,currency});
+  }
+  state.events.push(...draft.events);
+  return draft.events;
 }
 
 export function correctReimbursement(state, expected, {date,currency,amount,note}, today=localDate()) {

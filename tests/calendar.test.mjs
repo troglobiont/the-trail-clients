@@ -264,6 +264,28 @@ test('completing a calendar session uses advance once and can record a separate 
   assert.throws(()=>A.recordCalendarSession(s,sameDay),/уже есть оплата/u);
 });
 
+test('training expenses remain separate from the advance and preserve repeated purchases', () => {
+  const s = emptyState(), date = localDate();
+  const client = createClient(s,{name:'Тестовый клиент'},date);
+  const service = A.saveService(s,{clientId:client.id,kind:'personal',block:'personal',place:'Зал',currency:'RSD',
+    rate:400000,startsOn:date,endsOn:null,day:null,reminder:false,openingCredit:{date,amount:800000}});
+  const session = {clientId:client.id,serviceId:service.id,place:service.place,amount:service.rate,currency:service.currency,
+    date,sessionId:'calendar-session-one',paymentId:'calendar-payment-one'};
+  const water = {note:'Вода',currency:'RSD',amount:10000};
+  const costs = {...session,previous:[],expenses:[{...water,note:'Зал',amount:75000},water,water]};
+  assert.throws(()=>A.saveTrainingExpenses(s,{...costs,expenses:[water,{...water,amount:0}]}));
+  assert.equal(A.trainingDayExpenses(s,client.id,date).length,0);
+  A.recordCalendarSession(s,session);
+  const saved = A.saveTrainingExpenses(s,costs);
+  assert.equal(new Set(saved.map(entry=>entry.id)).size,3);
+  assert.ok(saved.every(entry=>entry.sessionId===session.sessionId));
+  assert.throws(()=>A.saveTrainingExpenses(s,costs),/изменились/);
+  assert.equal(A.serviceBalance(s,service.id).balance,400000);
+  assert.deepEqual(A.reimbursementsByClient(s,client.id).outstanding,{RSD:95000});
+  assert.deepEqual(A.combinedSummary(s,date.slice(0,7)).receipts,{});
+  A.validateAccounting(s);
+});
+
 test('taking money first preserves a separate session and prevents a duplicate receipt', () => {
   const s = emptyState(), date = localDate();
   const client = createClient(s,{name:'Тестовый клиент'},date);

@@ -301,6 +301,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     let confirmation;
     modal(title, (form, setSaveEnabled) => {
       const details = el('div',null,'stack');
+      const expenses = scheduled && trainingExpenses(form,clientId,scheduled);
       let selected = options[0];
       let selectedDate = scheduled?.date || selection?.date || today();
       let save;
@@ -341,6 +342,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
         },'subtle');
         const recalc = () => {
           const session = recordSession.checked;
+          if (expenses) expenses.field.hidden = !session;
           const payment = !canRecordSession || paid.checked;
           setSaveEnabled(session || payment);
           receivedField.hidden = !payment;
@@ -399,10 +401,16 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           const payment = !canRecordSession || paid.checked;
           if (!session && !payment) throw Error('Отметь занятие или оплату');
           const amount = payment && A.amountMinor(received.value);
+          const costs = session && expenses ? expenses.read() : null;
+          let added = [];
           const saved = await commit(s => {
-            if (scheduled) return A.recordCalendarSession(s,{...scheduled,clientId,serviceId:service.id,
-              currency:service.currency,amount:service.rate,place:service.place,received:amount,
-              receivedOn:payment&&recordedDate(receivedOn),separate:separate.checked,performed:session});
+            if (scheduled) {
+              const operations = A.recordCalendarSession(s,{...scheduled,clientId,serviceId:service.id,
+                currency:service.currency,amount:service.rate,place:service.place,received:amount,
+                receivedOn:payment&&recordedDate(receivedOn),separate:separate.checked,performed:session});
+              if (costs) added = A.saveTrainingExpenses(s,costs);
+              return operations;
+            }
             const fresh = A.accounting(s).services[service.id];
             if (!fresh || fresh.clientId !== clientId || fresh.kind !== service.kind || fresh.currency !== service.currency) {
               throw Error('Условия услуги изменились. Открой запись заново');
@@ -415,10 +423,20 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
             return [A.saveOperation(s,{kind:'payment',date:actualDate,amount,currency:service.currency,payer:'',note:'',
               allocations:[{serviceId:service.id,month:monthly ? period.value : null,part:amount,credit:amount}]})];
           });
-          const label = session ? payment ? 'Занятие и оплата записаны' : 'Занятие записано' : 'Оплата записана';
+          const label = added.length ? 'Занятие и расходы к возмещению записаны' :
+            session ? payment ? 'Занятие и оплата записаны' : 'Занятие записано' : 'Оплата записана';
           const undo = () => commit(s => {
             for (const item of saved) {
               if (JSON.stringify(A.accounting(s).operations[item.id]) !== JSON.stringify(item)) throw Error('Запись уже изменилась. Открой историю для исправления');
+            }
+            if (added.length) {
+              const open = A.reimbursementsByClient(s,clientId).people.get(clientId)?.open ?? [];
+              for (const entry of added) {
+                const current = open.find(item=>item.entry.id===entry.id);
+                if (!current || current.remaining!==entry.amount || current.entry.status!=='open' ||
+                    current.entry.updatedAt!==entry.updatedAt) throw Error('Расход уже изменён или возмещён. Проверь историю');
+                A.setReimbursementStatus(s,entry.id,'void','open');
+              }
             }
             for (const item of saved) A.setVoided(s,item.id,true);
           });
@@ -439,7 +457,7 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
           selected = options.find(option => option.service.id === id);
           show();
           return id;
-        }),details);
+        }),details,expenses?.field);
       show();
       return () => save();
     },{onSaved:fromAccount ? () => quickClientPicker(confirmation) : selection?.onSaved});
@@ -738,17 +756,62 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
     };
   }
 
-  function addReimbursement(clientId, existing) {
-    modal(existing?'Изменить расход':'Расход за клиента', form => {
-      const date = dateInput(existing?.date), amount = moneyInput(existing?.amount);
-      const currency = inlineSelect(form.ownerDocument,currencyOptions,existing?.currency??'RSD','Валюта');
-      const reason = reimbursementReason(form,clientId,existing,amount,currency);
-      append(form,text(clientName(clientId),'account-form-client'),field('Дата расхода',date),
-        append(el('div',null,'account-fields'),field('Сумма',amount),currency.field),reason.field);
-      return async () => {
+  function expenseFields(form, clientId, existing) {
+    const amount = moneyInput(existing?.amount);
+    const currency = inlineSelect(form.ownerDocument,currencyOptions,existing?.currency??'RSD','Валюта');
+    const reason = reimbursementReason(form,clientId,existing,amount,currency);
+    return {
+      field:append(el('div',null,'stack'),reason.field,
+        append(el('div',null,'account-fields'),field('Сумма',amount),currency.field)),
+      read(){
         const note = reason.value().trim();
         if (!note) throw Error('Выбери расход или добавь новый');
-        const values={date:recordedDate(date),amount:A.amountMinor(amount.value),currency:currency.value,note};
+        return {amount:A.amountMinor(amount.value),currency:currency.value,note};
+      }
+    };
+  }
+
+  function trainingExpenses(form, clientId, {date,sessionId}) {
+    const previous = A.trainingDayExpenses(state(),clientId,date);
+    const required = input('checkbox');
+    const rows = el('div',null,'stack');
+    const expenses = new Set();
+    const add = () => {
+      const expense = expenseFields(form,clientId);
+      expenses.add(expense);
+      const remove = button('Убрать расход',()=>{
+        expense.field.remove();
+        expenses.delete(expense);
+        if (!expenses.size && !previous.length) {
+          required.checked = false;
+          body.hidden = true;
+        }
+      },'subtle');
+      rows.append(append(expense.field,remove));
+    };
+    const body = append(el('div',null,'stack'),
+      previous.length && text('Уже записано за '+formatDate(date)),
+      ...previous.map(entry=>line(entry.note,'',A.money(entry.amount,entry.currency))),
+      rows,button(previous.length?'+ Добавить ещё расход':'+ Ещё расход',add,'subtle'));
+    body.hidden = true;
+    required.addEventListener('change',()=>{
+      body.hidden = !required.checked;
+      if (required.checked && !previous.length && !expenses.size) add();
+    });
+    return {
+      field:append(el('div',null,'stack'),
+        append(el('label',null,'checkbox'),required,el('span','Требуется возмещение')),body),
+      read:()=>({clientId,date,sessionId,previous,expenses:required.checked ? [...expenses].map(item=>item.read()) : []})
+    };
+  }
+
+  function addReimbursement(clientId, existing) {
+    modal(existing?'Изменить расход':'Расход за клиента', form => {
+      const date = dateInput(existing?.date);
+      const expense = expenseFields(form,clientId,existing);
+      append(form,text(clientName(clientId),'account-form-client'),field('Дата расхода',date),expense.field);
+      return async () => {
+        const values={date:recordedDate(date),...expense.read()};
         await commit(s=>existing?A.correctReimbursement(s,existing,values):A.saveReimbursement(s,{clientId,...values}));
         message(existing?'Расход изменён':'Расход записан к возмещению');
       };
@@ -2582,6 +2645,6 @@ export function createAccountingUI({ state, el, append, button, row, field, inpu
   }
 
   return { page, clientPanel, tariffsPanel, selectAdminTariff:key=>{if(Object.hasOwn(A.TARIFF_LABELS,key))adminTariff=key;}, todoItems, settingsPanel, quickEntry, quickOptions, assistantVisit, activeClientIds, resumeClient,
-    reimbursementsPanel,
+    reimbursementsPanel, trainingExpenses,
     scheduledSession, addScheduledTariff:(clientId,scheduled)=>editService(clientId,undefined,{scheduled}) };
 }
